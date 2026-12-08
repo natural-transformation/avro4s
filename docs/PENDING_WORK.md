@@ -15,13 +15,26 @@ usage compatible with Java 21. Supporting 25 does not replace support for 21.
    preserve runtime schema ordering, renamed/transient fields, defaults, recursive
    types, custom codecs and wrapper serialization. Retain a general fallback if
    specialization cannot support the complete contract.
-3. **Broaden benchmark coverage.** Include records with more than 22 fields,
-   reference values, strings, options, sealed traits, evolving writer schemas and
-   representative streaming payloads. The existing wide fixture has 12 fields.
+3. **Broaden benchmark coverage.** `CoverageBenchmarks.scala` now covers a
+   30-field record with strings, sealed traits (record union and case-object
+   enum), present and absent options, and evolving writer schemas (older,
+   reordered, alternating and Avro-resolved binary). Their reference baseline
+   still has to be measured with the Nix JDK on the controlled machine. Still
+   missing: reference values (shared object graphs) and representative streaming
+   payloads (`AvroOutputStream`/`AvroInputStream` over many records).
 4. **Retain rejected experiments as deferred work.** Generic iterator collection
    decoding, indexed-sequence encoding and map presizing had regressions or
    inconclusive measurements. Revisit only with a new hypothesis and evidence
    across empty, small and large inputs.
+5. **Fix the case-object enum decoder (tests first, separate from benchmark
+   changes).** In `decoders/sealedtraits.scala`:
+   - Symbols map to subtypes by position in the schema passed to `decode`, not
+     by name. Prepared with writer symbols `[Red, Purple, Green]` for a trait of
+     `Red` and `Green`, `Purple` decodes as `Green` and `Green` throws
+     `NoSuchElementException` (reproduced 2026-12-08).
+   - Every decoded value prepares the subtype decoder again
+     (`tc.decode(value.getSchema)`); `SealedTraitBenchmarks.decodeSealed`
+     includes that cost. Prepare once per symbol, then measure.
 
 For every Scala optimization, add tests/benchmarks first, measure the unchanged
 baseline, implement the candidate, then retain it only when correctness and the
