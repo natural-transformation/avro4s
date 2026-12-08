@@ -25,7 +25,7 @@ object Build extends AutoPlugin {
 
   def releaseVersion: String = sys.env.getOrElse("RELEASE_VERSION", "")
   def isRelease: Boolean = releaseVersion != ""
-  private val BaseVersion: String = "5.2.0"
+  private val BaseVersion: String = "5.4.0"
   def publishVersion: String = if (isRelease) releaseVersion else s"$BaseVersion-SNAPSHOT"
 
   private val UseMavenLocalEnvVar: String = "AVRO4S_USE_MAVEN_LOCAL"
