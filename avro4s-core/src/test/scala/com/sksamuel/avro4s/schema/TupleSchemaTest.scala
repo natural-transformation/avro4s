@@ -10,6 +10,7 @@ class TupleSchemaTest extends AnyFunSuite with Matchers {
   case class Test3(z: (String, Int, Boolean))
   case class Test4(z: (String, Int, Boolean, Double))
   case class Test5(z: (String, Int, Boolean, Double, Long))
+  case class Test6(z: (String, Int, Boolean, Double, Long, Float))
 
   test("tuple 2 schema") {
     val expected = new org.apache.avro.Schema.Parser().parse(getClass.getResourceAsStream("/tuple2.json"))
@@ -32,6 +33,12 @@ class TupleSchemaTest extends AnyFunSuite with Matchers {
   test("tuple 5 schema") {
     val expected = new org.apache.avro.Schema.Parser().parse(getClass.getResourceAsStream("/tuple5.json"))
     val schema = AvroSchema[Test5]
+    schema.toString(true) shouldBe expected.toString(true)
+  }
+
+  test("tuple 6 schema") {
+    val expected = new org.apache.avro.Schema.Parser().parse(getClass.getResourceAsStream("/tuple6.json"))
+    val schema = AvroSchema[Test6]
     schema.toString(true) shouldBe expected.toString(true)
   }
 }
