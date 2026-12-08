@@ -4,8 +4,8 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "The release version"
-        default: '5.1.'
+        description: "The release version, e.g. 5.4.0 or 5.4.0-RC1"
+        default: ''
         required: true
       branch:
         description: "The branch to release from"
@@ -53,15 +53,21 @@ jobs:
           RELEASE_TAG: ${{ github.event.release.tag_name }}
         run: |
           # If triggered by workflow_dispatch, use the input 'version';
-          # otherwise, derive version from the GitHub release tag, stripping any leading "v".
+          # otherwise, derive version from the GitHub release tag.
           if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ] && [ -n "$REQUESTED_VERSION" ]; then
-            echo "version=$REQUESTED_VERSION" >> "$GITHUB_OUTPUT"
+            VERSION="$REQUESTED_VERSION"
           else
-            # Remove leading 'v' from tag, e.g., 'v5.1.2' becomes '5.1.2'
-            TAG="$RELEASE_TAG"
-            TAG="${TAG#v}"
-            echo "version=$TAG" >> $GITHUB_OUTPUT
+            VERSION="$RELEASE_TAG"
           fi
+          # Strip any leading 'v' on both paths, e.g. 'v5.4.0' becomes '5.4.0'.
+          VERSION="${VERSION#v}"
+          # Refuse anything that is not X.Y.Z with an optional pre-release suffix
+          # (e.g. 5.4.0-RC1), so a partial input such as '5.4.' cannot be published.
+          if ! printf '%s' "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$'; then
+            echo "::error::Release version must look like X.Y.Z or X.Y.Z-SUFFIX (e.g. 5.4.0, 5.4.0-RC1)."
+            exit 1
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
 
       - name: Install Nix (with flake support)
         uses: cachix/install-nix-action@75c75c31ebece974e48ebc36b4ad125bd97bd97b # v31.11.3
