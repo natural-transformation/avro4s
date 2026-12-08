@@ -63,16 +63,43 @@ class TransientFieldDecoder[T](param: magnolia1.CaseClass.Param[Decoder, T], use
 
 /**
   * Decodes normal fields based on the schema.
+  *
+  * The field is located in the prepared schema, and in each record's own schema when that differs,
+  * by its name and then by its `@AvroAlias` aliases. A field that is absent takes the Scala default,
+  * or null for a nullable field such as an Option; otherwise decoding fails with a message naming it.
   */
 class SchemaFieldDecoder[T](param: magnolia1.CaseClass.Param[Decoder, T], schema: Schema) extends FieldDecoder[T] :
   require(schema.getType == Schema.Type.RECORD)
 
-  private val fieldName = Annotations(param.annotations).name.getOrElse(param.label)
-  private val fieldPosition = schema.getFields.asScala.indexWhere(_.name() == fieldName)
-  private val field =
-    Option(schema.getField(fieldName))
-      .getOrElse(throw new Avro4sDecodingException(s"""Field "$fieldName" not found in schema $schema""", fieldName))
-  private val decoder = param.typeclass.asInstanceOf[Decoder[T]].decode(field.schema())
+  private val annos = Annotations(param.annotations)
+  private val fieldName = annos.name.getOrElse(param.label)
+  private val field: Schema.Field = SchemaFieldDecoder.findField(schema, fieldName, annos.aliases)
+  // names to try, in order, when a record's schema is not the prepared one
+  private val names: Array[String] =
+    (fieldName +: (annos.aliases ++ Option(field).toList.flatMap(_.aliases.asScala))).distinct.toArray
+  private val fieldPosition = if (field == null) -1 else field.pos
+
+  // Evaluated on each use, so a default such as UUID.randomUUID() is fresh for every record.
+  private val defaultThunk: Option[() => Any] = param.evaluateDefault
+  private val isOption = param.typeclass.isInstanceOf[OptionDecoder[?]]
+
+  // A field absent from the prepared schema can only take its Scala default or None,
+  // unless a record from another schema carries it.
+  if (field == null && defaultThunk.isEmpty && !isOption)
+    throw new Avro4sDecodingException(
+      s"""Field "$fieldName" not found in schema $schema and it has no default value. """ +
+        "To read data written with an older schema, supply the reader schema, for example " +
+        "AvroInputStream.data[T].from(in).buildWithReaderSchema(AvroSchema[T])",
+      fieldName)
+
+  private val decoder: Any => Any =
+    if (field == null) null else param.typeclass.asInstanceOf[Decoder[T]].decode(field.schema())
+
+  private val nullable: Boolean = field != null && SchemaFieldDecoder.isNullable(field.schema())
+
+  // For a field absent from the prepared schema: the decoder for the last field schema seen in a record.
+  // One immutable pair, so a decoder shared across threads never sees a schema with another's decoder.
+  @transient @volatile private var otherDecoder: (Schema, Any => Any) = null
 
   override def decode(record: IndexedRecord): Any = {
     // testing schema based on reference equality, as value equality on schemas is probably more expensive to check
@@ -89,27 +116,57 @@ class SchemaFieldDecoder[T](param: magnolia1.CaseClass.Param[Decoder, T], schema
   }
 
   def fastDecodeFieldValue(record: IndexedRecord): Any =
-    if (fieldPosition == -1) defaultFieldValue
-    else tryDecode(record.get(fieldPosition))
+    if (fieldPosition == -1) missingValue(schema) else tryDecode(decoder, record.get(fieldPosition))
 
-  def safeDecodeFieldValue(record: IndexedRecord): Any =
-    if (fieldPosition == -1) defaultFieldValue
-    else {
-      val schemaField = record.getSchema.getField(fieldName)
-      if (schemaField == null) defaultFieldValue else tryDecode(record.get(schemaField.pos))
+  def safeDecodeFieldValue(record: IndexedRecord): Any = {
+    val recordSchema = record.getSchema
+    var schemaField: Schema.Field = null
+    var i = 0
+    while (schemaField == null && i < names.length) {
+      schemaField = recordSchema.getField(names(i))
+      i += 1
     }
+    if (schemaField == null) missingValue(recordSchema)
+    else if (decoder != null) tryDecode(decoder, record.get(schemaField.pos))
+    else tryDecode(decoderFor(schemaField.schema()), record.get(schemaField.pos))
+  }
 
-  @inline
-  def defaultFieldValue: Any = param.default match {
-    case Some(default) => default
-    // there is no default, so the field must be an option
-    case None => decoder.apply(null)
+  private def decoderFor(fieldSchema: Schema): Any => Any = {
+    val cached = otherDecoder
+    if (cached != null && (cached._1 eq fieldSchema)) cached._2
+    else {
+      val decode = param.typeclass.asInstanceOf[Decoder[T]].decode(fieldSchema)
+      otherDecoder = (fieldSchema, decode)
+      decode
+    }
+  }
+
+  private def missingValue(recordSchema: Schema): Any = defaultThunk match {
+    case Some(default) => default()
+    case None if nullable => decoder.apply(null)
+    case None if field == null && isOption => None
+    case None =>
+      throw new Avro4sDecodingException(
+        s"""Field "$fieldName" is missing from record ${recordSchema.getFullName} and has no default value""",
+        fieldName)
   }
 
   @inline
-  def tryDecode(value: Any): Any =
+  def tryDecode(decode: Any => Any, value: Any): Any =
     try {
-      decoder.apply(value)
+      decode.apply(value)
     } catch {
-      case NonFatal(ex) => param.default.getOrElse(throw ex)
+      case NonFatal(ex) => defaultThunk.fold(throw ex)(_())
     }
+
+object SchemaFieldDecoder:
+  private[decoders] def findField(schema: Schema, name: String, aliases: Seq[String]): Schema.Field =
+    Option(schema.getField(name))
+      .orElse(aliases.iterator.map(schema.getField).find(_ != null))
+      .orNull
+
+  private[decoders] def isNullable(schema: Schema): Boolean = schema.getType match {
+    case Schema.Type.NULL => true
+    case Schema.Type.UNION => schema.getTypes.asScala.exists(_.getType == Schema.Type.NULL)
+    case _ => false
+  }

@@ -45,9 +45,22 @@ separate from codec changes when attributing performance results.
 - Keep benchmark compilation and fixture smoke checks in the Java 21/25 CI matrix.
   Use a controlled machine for performance comparisons; shared-runner timings
   should not become pass/fail performance thresholds.
-- Revisit the commented-out general schema-evolution suite as a separate behavior
-  project. The live alternating-schema regression tests do not implement general
-  Avro schema resolution.
+- Schema evolution follow-ups. `SchemaEvolutionTest` is live again; byte streams
+  with a reader schema use Avro's resolver, and the GenericRecord path matches
+  fields by name and `@AvroAlias`. Still not covered on the GenericRecord path:
+  schema-only defaults (a reader field default with no Scala default), enum symbol
+  defaults and union branch matching. Add tests first if a user needs them.
+- Pre-existing decoding issues found in the schema-evolution review:
+  - `SchemaFieldDecoder.tryDecode` replaces a present but undecodable value with
+    the Scala default instead of failing. Decided (2026-12-08): add strict decoding
+    as an opt-in in a separate PR, and make it the default in the next major. Keep
+    the lenient path until then: it lets readers survive a writer adding an enum
+    symbol (`color: Color = Red` reads an unknown `Purple` as `Red`).
+  - `AvroDataInputStream.tryIterator` skips the rest of a block after an
+    `AvroRuntimeException` without reporting the skipped records.
+  - `RecordDecoder` turns a `GenericData.EnumSymbol` into a case class by passing
+    magnolia `Param` objects as field values.
+  - `TransientFieldDecoder` reuses one memoized Scala default for every record.
 - Fix the pre-existing Tuple6 schema bug (`_6` currently uses the fifth element's
   schema). Add a heterogeneous six-element round-trip regression first. Keep this
   independent of the dependency update's name-validation contract.
