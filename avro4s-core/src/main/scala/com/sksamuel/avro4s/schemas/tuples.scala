@@ -46,6 +46,6 @@ trait TupleSchemas:
     fields.add(new Schema.Field("_3", c.schema))
     fields.add(new Schema.Field("_4", d.schema))
     fields.add(new Schema.Field("_5", e.schema))
-    fields.add(new Schema.Field("_6", e.schema))
+    fields.add(new Schema.Field("_6", f.schema))
     Schema.createRecord("Tuple6", null, "scala", false, fields)
   }
