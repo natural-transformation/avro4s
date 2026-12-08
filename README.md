@@ -1,13 +1,13 @@
 # Avro4s Fork
 
-This repository is an actively maintained fork of the original [avro4s](https://github.com/sksamuel/avro4s). Our fork focuses on supporting modern requirements—namely **Java 21**, **Scala 3**, and **Nix**—and may include changes that are not backward compatible with earlier Java or Scala versions.
+This repository is an actively maintained fork of the original [avro4s](https://github.com/sksamuel/avro4s). Our fork focuses on supporting modern requirements—namely **Java 21+** (tested on 21 and 25), **Scala 3**, and **Nix**—and may include changes that are not backward compatible with earlier Java or Scala versions.
 
 ## Disclaimer
 You are free to copy any features or improvements from this fork back into the original avro4s project. Please note that this repository is optimized for our own production needs, so it may diverge substantially from the original.
 
 ## Why This Fork?
 We created this fork to meet specific enterprise and client requirements that demand:
-1. **Java 21 Support** (production-ready)
+1. **Java 21+ Support** (production-ready; tested on Java 21 and 25)
 2. **Scala 3 Support** (production-ready)
 3. **Nix Support** for reproducible builds and environments
 
@@ -18,10 +18,20 @@ These updates may introduce breaking changes for projects using older Java or Sc
 To integrate Avro4s Fork into your Scala project, add the following dependency to your build.sbt:
 
 ```scala
-libraryDependencies += "com.natural-transformation" %% "avro4s-core" % "5.1.0"
+libraryDependencies += "com.natural-transformation" %% "avro4s-core" % "5.3.0"
 ```
 
-If you need to work with [cats](https://github.com/typelevel/cats), you also need to add `avro4s-cats` to your dependencies.
+If you need to work with [cats](https://github.com/typelevel/cats), you also need to add `avro4s-cats` to your dependencies:
+
+```scala
+libraryDependencies += "com.natural-transformation" %% "avro4s-cats" % "5.3.0"
+```
+
+For a Kafka `Serde` built on avro4s (`GenericSerde`, without Confluent schema registry integration), add `avro4s-kafka`:
+
+```scala
+libraryDependencies += "com.natural-transformation" %% "avro4s-kafka" % "5.3.0"
+```
 
 ### Example
 
@@ -136,6 +146,6 @@ We provide a strong guarantee of reproducibility and security by utilizing Nix f
 ## Contributing and Issue Reporting
 We welcome all contributions—bug reports, feature requests, and pull requests. Before contributing, please:
 - Check existing [issues](../../issues) and [pull requests](../../pulls) to avoid duplication
-- Ensure any changes align with this project’s focus on Java 21, Scala 3, and Nix support
+- Ensure any changes align with this project’s focus on Java 21+, Scala 3, and Nix support
 
 We appreciate your feedback and help in making this fork even better!
