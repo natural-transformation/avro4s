@@ -144,7 +144,9 @@ class SchemaFieldDecoder[T](param: magnolia1.CaseClass.Param[Decoder, T], schema
   private def missingValue(recordSchema: Schema): Any = defaultThunk match {
     case Some(default) => default()
     case None if nullable => decoder.apply(null)
-    case None if field == null && isOption => None
+    // Test the position, not `field`: a reference here would keep the Schema.Field in this
+    // decoder, and Schema.Field is not serializable.
+    case None if fieldPosition == -1 && isOption => None
     case None =>
       throw new Avro4sDecodingException(
         s"""Field "$fieldName" is missing from record ${recordSchema.getFullName} and has no default value""",

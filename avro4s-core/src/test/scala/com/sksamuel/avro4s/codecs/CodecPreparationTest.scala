@@ -2,7 +2,7 @@ package com.sksamuel.avro4s.codecs
 
 import com.sksamuel.avro4s.*
 import org.apache.avro.{Schema, SchemaBuilder}
-import org.apache.avro.generic.IndexedRecord
+import org.apache.avro.generic.{GenericData, IndexedRecord}
 import org.scalatest.funsuite.AnyFunSuite
 import org.scalatest.matchers.should.Matchers
 
@@ -13,6 +13,9 @@ import scala.util.Using
 
 object CodecPreparationTest {
   case class Pair(first: Int, second: Int)
+
+  // A later version of a record: `second` and `third` are absent from data written with the first version.
+  case class Evolved(first: Int, second: Int = 7, third: Option[Int])
 
   // A serializable codec may allocate process-local state when it is prepared.
   final class PreparedState(val offset: Int)
@@ -180,6 +183,27 @@ class CodecPreparationTest extends AnyFunSuite with Matchers {
     val restoredTo = roundTrip(to)
     val restoredFrom = roundTrip(from)
     restoredFrom.from(restoredTo.to(Pair(3003, 4004))) shouldBe Pair(3003, 4004)
+  }
+
+  // A prepared decoder function can be shipped to another JVM, for example inside a Spark closure.
+  test("a prepared record decoder round trips through Java serialization") {
+    val recordSchema = AvroSchema[Evolved]
+    val record = ToRecord[Evolved](recordSchema).to(Evolved(1001, 2002, Some(3003)))
+    val decode = roundTrip(Decoder[Evolved].decode(recordSchema))
+    decode(record) shouldBe Evolved(1001, 2002, Some(3003))
+  }
+
+  test("a record decoder prepared with an older schema round trips through Java serialization") {
+    val olderSchema = SchemaBuilder.record("Evolved").fields().requiredInt("first").endRecord()
+    val older = new GenericData.Record(olderSchema)
+    older.put("first", 1001)
+    val decode = roundTrip(Decoder[Evolved].decode(olderSchema))
+    // Fields absent from the prepared schema take the Scala default, or None for an Option.
+    decode(older) shouldBe Evolved(1001, 7, None)
+    // A record from a newer schema carries those fields, and they are still read after the restore.
+    val currentSchema = AvroSchema[Evolved]
+    val current = ToRecord[Evolved](currentSchema).to(Evolved(1001, 2002, Some(3003)))
+    decode(current) shouldBe Evolved(1001, 2002, Some(3003))
   }
 
   test("ToRecord excludes prepared state from serialization and prepares lazily after restore") {
