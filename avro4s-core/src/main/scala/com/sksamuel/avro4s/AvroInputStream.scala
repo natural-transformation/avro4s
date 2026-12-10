@@ -64,12 +64,25 @@ class AvroInputStreamBuilder[T: Decoder](format: AvroFormat) {
 class AvroInputStreamBuilderWithSource[T: Decoder](format: AvroFormat, in: InputStream) {
 
   /**
-    * Builds an [[AvroInputStream]] with the specified writer schema.
+    * Builds an [[AvroInputStream]] with the specified writer schema, resolving
+    * each value to the reader schema with Avro's schema resolution rules.
     */
   def build(writerSchema: Schema, readerSchema: Schema) = format match {
-    case AvroFormat.Data => new AvroDataInputStream[T](in, Some(writerSchema, readerSchema))
+    case AvroFormat.Data => new AvroDataInputStream[T](in, Some(writerSchema), Some(readerSchema))
     case AvroFormat.Binary => new AvroBinaryInputStream[T](in, writerSchema, readerSchema)
-    case AvroFormat.Json => new AvroJsonInputStream[T](in, writerSchema)
+    case AvroFormat.Json => new AvroJsonInputStream[T](in, writerSchema, readerSchema)
+  }
+
+  /**
+    * Builds an [[AvroInputStream]] that reads the writer schema present in the file and resolves
+    * each value to the given reader schema, usually AvroSchema[T], with Avro's schema resolution
+    * rules. Use this to read files written with an older or newer version of T's schema.
+    * This method does not work for binary or json formats because those
+    * formats do not store the schema.
+    */
+  def buildWithReaderSchema(readerSchema: Schema) = format match {
+    case AvroFormat.Data => new AvroDataInputStream[T](in, None, Some(readerSchema))
+    case _ => throw new Avro4sConfigurationException("Must specify a writer schema for binary or json formats")
   }
 
   /**
@@ -78,7 +91,7 @@ class AvroInputStreamBuilderWithSource[T: Decoder](format: AvroFormat, in: Input
     * formats do not store the schema.
     */
   def build = format match {
-    case AvroFormat.Data => new AvroDataInputStream[T](in, None)
+    case AvroFormat.Data => new AvroDataInputStream[T](in, None, None)
     case _ => throw new Avro4sConfigurationException("Must specify a schema for binary or json formats")
   }
 }

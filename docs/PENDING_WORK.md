@@ -31,7 +31,8 @@ usage compatible with Java 21. Supporting 25 does not replace support for 21.
    - Symbols map to subtypes by position in the schema passed to `decode`, not
      by name. Prepared with writer symbols `[Red, Purple, Green]` for a trait of
      `Red` and `Green`, `Purple` decodes as `Green` and `Green` throws
-     `NoSuchElementException` (reproduced 2026-12-08).
+     `NoSuchElementException` (reproduced 2026-12-08). The encoder maps them by
+     position too. The fix gets its own pull request.
    - Every decoded value prepares the subtype decoder again
      (`tc.decode(value.getSchema)`); `SealedTraitBenchmarks.decodeSealed`
      includes that cost. Prepare once per symbol, then measure.
@@ -58,9 +59,38 @@ separate from codec changes when attributing performance results.
 - Keep benchmark compilation and fixture smoke checks in the Java 21/25 CI matrix.
   Use a controlled machine for performance comparisons; shared-runner timings
   should not become pass/fail performance thresholds.
-- Revisit the commented-out general schema-evolution suite as a separate behavior
-  project. The live alternating-schema regression tests do not implement general
-  Avro schema resolution.
+- Schema evolution follow-ups. `SchemaEvolutionTest` is live again; byte streams
+  with a reader schema use Avro's resolver, and the GenericRecord path matches
+  fields by name and `@AvroAlias`. Still not covered on the GenericRecord path:
+  schema-only defaults (a reader field default with no Scala default), enum symbol
+  defaults and union branch matching. Add tests first if a user needs them.
+- Pre-existing decoding issues found in the schema-evolution review:
+  - `SchemaFieldDecoder.tryDecode` replaces a present but undecodable value with
+    the Scala default instead of failing. Decided (2026-12-08): add strict decoding
+    as an opt-in in a separate PR, and make it the default in the next major. Keep
+    the lenient path until then: it lets readers survive a writer adding an enum
+    symbol (`color: Color = Red` reads an unknown `Purple` as `Red`).
+  - `AvroDataInputStream` skips the rest of a block after a first record that
+    cannot be read, without reporting the skipped records. After a later record
+    that cannot be read it ends, so the blocks after it are not read either. To
+    read the file block by block, with `nextBlock`, would let it go on with them.
+  - `AvroDataInputStream` does not notice a file that is cut off inside the first
+    number of a block, its count of records. Avro reports that as the end.
+  - A `BigDecimal` default is wrong through a reader schema. The derived schema
+    has its text as the default, and Avro takes that for the unscaled bytes:
+    `fee: BigDecimal = 0` is read as 0.48. The fix changes derived schemas.
+  - With a reader schema, binary and data streams read a timestamp, time or
+    decimal in the unit of the reader schema, not the one it was written in.
+  - Avro 1.12.2 cannot read a short list of whole numbers as `float` or `double`
+    from a byte array: "Collection claims 3 elements with at least 8 bytes each".
+    It expects the size of the reader's numbers. JSON streams are not affected.
+  - The `Boolean` and `Byte` decoders read null as `false` and 0.
+  - A data file with a `LocalDateTime` or `LocalTime` needs a reader schema. The
+    decoders know only avro4s's own logical type objects, and a schema from a
+    file does not have those.
+  - `RecordDecoder` turns a `GenericData.EnumSymbol` into a case class by passing
+    magnolia `Param` objects as field values.
+  - `TransientFieldDecoder` reuses one memoized Scala default for every record.
 - Rerun the complete resolved dependency vulnerability scan regularly and when
   dependencies change. A clean scan means no known matching advisories in that
   database at scan time, not immunity from future discoveries.

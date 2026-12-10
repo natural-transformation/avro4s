@@ -18,11 +18,19 @@ trait Decoder[T] extends Serializable {
 
   def decode(schema: Schema): Any => T
 
+  /**
+    * The value of a record field of this type that the data does not have at all, for example
+    * None for an Option. Most types have no such value.
+    */
+  private[avro4s] def absentValue: Option[() => T] = None
+
   final def map[U](f: T => U): Decoder[U] = new Decoder[U] {
     override def decode(schema: Schema): Any => U = {
       val decodeT = self.decode(schema)
       input => f(decodeT(input))
     }
+
+    override private[avro4s] def absentValue: Option[() => U] = self.absentValue.map(value => () => f(value()))
   }
 }
 

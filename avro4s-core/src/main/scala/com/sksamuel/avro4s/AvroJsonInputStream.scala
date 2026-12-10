@@ -1,35 +1,66 @@
 package com.sksamuel.avro4s
 
+import com.sksamuel.avro4s.decoders.FieldSchemas
 import org.apache.avro.Schema
 import org.apache.avro.generic.GenericDatumReader
 import org.apache.avro.io.DecoderFactory
 
-import java.io.InputStream
-import scala.util.Try
+import java.io.{EOFException, InputStream}
+import scala.util.{Failure, Success, Try}
 
+/**
+  * Reads values of type T from Avro JSON. The JSON is parsed with the writer schema, and resolved
+  * to the reader schema using Avro's schema resolution rules.
+  *
+  * Each JSON value is taken from the input up to its end, and only then read by Avro. So a value that
+  * Avro cannot read is one failure, and the values after it are still read. Malformed JSON is one
+  * failure as well, and ends the stream, because the position in the input is unknown after it.
+  */
 final case class AvroJsonInputStream[T](in: InputStream,
-                                        writerSchema: Schema)
+                                        writerSchema: Schema,
+                                        readerSchema: Schema)
                                        (using decoder: Decoder[T]) extends AvroInputStream[T] {
 
-  private val datumReader = new GenericDatumReader[AnyRef](writerSchema)
-  private val deserializer = DecoderFactory.get.jsonDecoder(writerSchema, in)
-  private val decodeT = decoder.decode(writerSchema)
+  def this(in: InputStream, writerSchema: Schema)(using decoder: Decoder[T]) = this(in, writerSchema, writerSchema)
 
-  private def next = Try {
-    datumReader.read(null, deserializer)
+  FieldSchemas.misread(writerSchema, readerSchema).foreach { (written, read) =>
+    throw new Avro4sConfigurationException(
+      s"Values written as $written would be read wrong as $read. Use the same logical type in the reader schema, " +
+        "or pass the writer schema as the reader schema too")
   }
 
-  def iterator: Iterator[T] = Iterator.continually(next)
-    .takeWhile(_.isSuccess)
-    .map(_.get)
-    .map(decodeT.apply(_))
+  private val jsonValues = new JsonValues(in, writerSchema)
+  private val decodeT = decoder.decode(readerSchema)
 
-  def tryIterator: Iterator[Try[T]] = Iterator.continually(next)
-    .takeWhile(_.isSuccess)
-    .map(_.get)
-    .map(record => Try(decodeT.apply(record)))
+  private val arraySchema = Schema.createArray(writerSchema)
+  private val jsonDecoder = DecoderFactory.get.jsonDecoder(arraySchema, "")
+  private val datumReader = new GenericDatumReader[java.util.List[AnyRef]](arraySchema, Schema.createArray(readerSchema))
 
-  def singleEntity: Try[T] = next.map(decodeT.apply(_))
+  // Avro does not look at the end of a value, and reads nothing at all for a record without values.
+  // As the only element of an array, a value must be there and be complete.
+  private def read(json: String): T = decodeT(datumReader.read(null, jsonDecoder.configure(s"[$json]")).get(0))
+
+  // All iterators of this stream share this one, so that a value one of them looked at is not lost.
+  private val values: Iterator[Try[T]] = Iterator.unfold(false) { malformed =>
+    if (malformed) None
+    else Try(jsonValues.next()) match {
+      case Success(json) => json.map(value => (Try(read(value)), false))
+      case Failure(error) => Some((Failure(error), true))
+    }
+  }
+
+  def iterator: Iterator[T] = values.map(_.get)
+
+  def tryIterator: Iterator[Try[T]] = values
+
+  def singleEntity: Try[T] = values.nextOption().getOrElse(Failure(new EOFException))
 
   override def close(): Unit = in.close()
+}
+
+
+object AvroJsonInputStream {
+
+  def apply[T](in: InputStream, writerSchema: Schema)(using decoder: Decoder[T]): AvroJsonInputStream[T] =
+    new AvroJsonInputStream[T](in, writerSchema, writerSchema)
 }

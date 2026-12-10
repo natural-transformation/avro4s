@@ -135,6 +135,38 @@ class AvroUtilSpec extends AnyWordSpecLike with Matchers {
 }
 
 ```
+### Schema evolution
+
+To read data written with an older or newer version of a case class, give the input stream the
+reader schema. Values are then resolved with Avro's own schema resolution rules: added fields take
+their defaults, removed fields are skipped, `@AvroAlias` on a field matches the old field name,
+and numeric types are promoted.
+
+```scala
+// data files carry the writer schema
+AvroInputStream.data[PersonV2].from(bytes).buildWithReaderSchema(AvroSchema[PersonV2])
+
+// binary and json need the writer schema too
+AvroInputStream.binary[PersonV2].from(bytes).build(writerSchema, AvroSchema[PersonV2])
+AvroInputStream.json[PersonV2].from(bytes).build(writerSchema, AvroSchema[PersonV2])
+```
+
+If a class was renamed or moved to another namespace, annotate it with
+`@AvroAlias("old.namespace.OldName")`. Without that, Avro ignores the aliases of its fields, and they
+take their defaults.
+
+With a reader schema, an added `Option` field needs `= None`, because Avro knows only the defaults in
+the schema. Avro's resolver also ignores logical types. So both schemas must have the same unit for a
+timestamp or a time, and the same scale for a decimal. JSON streams fail if they do not.
+
+`AvroInputStream.data[T].from(bytes).build` without a schema, and decoding a `GenericRecord`
+directly, match fields by name and then by `@AvroAlias`. A field missing from the data takes its
+Scala default, or `None` for an `Option`; otherwise decoding fails with an error naming the field.
+Timestamps and decimals are read in the unit and type they were written in. But a `LocalDateTime` or
+`LocalTime` in a data file needs a reader schema. So does an enum whose symbols have changed: without
+one, the file's symbols are matched by position, and a value can be read as another one without an
+error. These paths do not apply the other Avro resolution rules, such as enum defaults.
+
 **Note**: Although the library is published under the group ID `com.natural-transformation`, the package imports remain the same as the original Avro4s library (`com.sksamuel.avro4s`). This ensures backward compatibility with existing codebases, requiring no changes to import statements.
 
 ## Commercial Support
