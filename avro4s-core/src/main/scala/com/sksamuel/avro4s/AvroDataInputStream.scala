@@ -2,7 +2,7 @@ package com.sksamuel.avro4s
 
 import java.io.InputStream
 
-import org.apache.avro.Schema
+import org.apache.avro.{AvroRuntimeException, Schema}
 import org.apache.avro.file.DataFileStream
 import org.apache.avro.generic.GenericData
 import org.apache.avro.io.DatumReader
@@ -50,11 +50,18 @@ class AvroDataInputStream[T](in: InputStream,
 
   private def decode(record: Any) = decodeT.getOrElse(decodeWithWriterSchema).apply(record)
 
+  // When the input ends, Avro says that there are no more records, even inside a block. But then the
+  // records of that block are still to come, so it says yes when it is asked again.
+  private def hasRecord: Boolean = dataFileReader.hasNext || {
+    if (dataFileReader.hasNext) throw new AvroRuntimeException("The file is likely corrupted or truncated")
+    false
+  }
+
   // All iterators of this stream share this one. It ends when the position in the file is lost: after
   // a block that cannot be read, or a record that cannot be read when its block cannot be skipped.
   private val values: Iterator[Try[T]] = Iterator.unfold(false) { lost =>
     if (lost) None
-    else Try(dataFileReader.hasNext) match {
+    else Try(hasRecord) match {
       case Success(false) => None
       case Success(true) => Try(dataFileReader.next) match {
         case Success(record) => Some((Try(decode(record)), false))

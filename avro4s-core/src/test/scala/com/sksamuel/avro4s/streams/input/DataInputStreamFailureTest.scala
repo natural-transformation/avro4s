@@ -7,7 +7,8 @@ import org.apache.avro.generic.{GenericData, GenericDatumWriter, GenericRecord}
 import org.scalatest.funsuite.AnyFunSuite
 import org.scalatest.matchers.should.Matchers
 
-import java.io.ByteArrayOutputStream
+import java.io.{BufferedInputStream, ByteArrayOutputStream}
+import java.nio.file.Files
 import scala.util.{Failure, Success, Try}
 
 object DataInputStreamFailureTest {
@@ -139,6 +140,36 @@ class DataInputStreamFailureTest extends AnyFunSuite with Matchers {
         cars.hasNext shouldBe false
       }
     }
+  }
+
+  test("a file that is cut off, at any byte and from any source") {
+    val whole = file(Seq("Red", "Green"), Seq("Red"), Seq("Green", "Red", "Red"))
+    // The header and each block end with the same sync marker. After the header and each block, this many cars are complete.
+    val marker = whole.takeRight(16)
+    val ends = (16 to whole.length).filter(end => whole.slice(end - 16, end).sameElements(marker))
+    val complete = ends.zip(Seq(0, 2, 3, 6)).toMap
+    ends should have size 4
+
+    val path = Files.createTempFile("cut-off", ".avro")
+    val builder = AvroInputStream.data[Plate](using plateDecoder)
+    try for (length <- ends.head to whole.length) {
+      val bytes = whole.take(length)
+      Files.write(path, bytes)
+      val cars = List.tabulate(complete(ends.filter(_ <= length).max))(Some(_))
+      val expected = if (ends.contains(length)) cars else cars :+ None
+      def sources = Seq("bytes" -> builder.from(bytes), "path" -> builder.from(path), "stream" -> builder.from(new BufferedInputStream(Files.newInputStream(path))))
+      for ((name, source) <- sources) withClue(s"$length of ${whole.length} bytes, from $name: ") {
+        val stream = source.build
+        ids(stream.tryIterator) shouldBe expected
+        stream.close()
+      }
+      for ((name, source) <- sources if expected.contains(None)) withClue(s"$length of ${whole.length} bytes, from $name, iterator: ") {
+        val stream = source.build
+        // Mostly "corrupted or truncated". Avro has no good error for a block that ends after its first number.
+        intercept[RuntimeException](stream.iterator.toList)
+        stream.close()
+      }
+    } finally Files.delete(path)
   }
 
   test("bytes that are not records") {

@@ -74,6 +74,8 @@ separate from codec changes when attributing performance results.
     cannot be read, without reporting the skipped records. After a later record
     that cannot be read it ends, so the blocks after it are not read either. To
     read the file block by block, with `nextBlock`, would let it go on with them.
+  - `AvroDataInputStream` does not notice a file that is cut off inside the first
+    number of a block, its count of records. Avro reports that as the end.
   - A `BigDecimal` default is wrong through a reader schema. The derived schema
     has its text as the default, and Avro takes that for the unscaled bytes:
     `fee: BigDecimal = 0` is read as 0.48. The fix changes derived schemas.
