@@ -162,9 +162,10 @@ timestamp or a time, and the same scale for a decimal. JSON streams fail if they
 `AvroInputStream.data[T].from(bytes).build` without a schema, and decoding a `GenericRecord`
 directly, match fields by name and then by `@AvroAlias`. A field missing from the data takes its
 Scala default, or `None` for an `Option`; otherwise decoding fails with an error naming the field.
-Enum symbols are matched by name, whatever their order; a renamed case object needs
-`@AvroAlias("OldName")`. Timestamps and decimals are read in the unit and type they were written in.
-These paths do not apply the other Avro resolution rules, such as enum defaults.
+Timestamps and decimals are read in the unit and type they were written in. But a `LocalDateTime` or
+`LocalTime` in a data file needs a reader schema. So does an enum whose symbols have changed: without
+one, the file's symbols are matched by position, and a value can be read as another one without an
+error. These paths do not apply the other Avro resolution rules, such as enum defaults.
 
 **Note**: Although the library is published under the group ID `com.natural-transformation`, the package imports remain the same as the original Avro4s library (`com.sksamuel.avro4s`). This ensures backward compatibility with existing codebases, requiring no changes to import statements.
 

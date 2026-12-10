@@ -1,7 +1,9 @@
 package com.sksamuel.avro4s.decoders
 
-import org.apache.avro.{LogicalTypes, Schema}
+import org.apache.avro.{LogicalTypes, Resolver, Schema}
+import org.apache.avro.Resolver.{Action, Container, ReaderUnion, RecordAdjust, WriterUnion}
 
+import scala.collection.mutable
 import scala.jdk.CollectionConverters.*
 
 /** Compares the schemas of one value: the one a decoder was prepared with, and the one of the data. */
@@ -25,7 +27,7 @@ private[avro4s] object FieldSchemas {
     */
   def unitsDiffer(a: Schema, b: Schema): Boolean = differ(a, b) { (x, y) =>
     x.getLogicalType != null && y.getLogicalType != null &&
-      (unit(x) != unit(y) || x.getObjectProp("scale") != y.getObjectProp("scale"))
+      (unit(x) != unit(y) || scale(x) != scale(y))
   }
 
   /** True when the values have different types: decimals as bytes and as fixed, for example. */
@@ -49,23 +51,31 @@ private[avro4s] object FieldSchemas {
     * schema. The resolver ignores units, and it takes the text of a decimal for its bytes.
     */
   def misread(writer: Schema, reader: Schema): Option[(Schema, Schema)] = {
+    // Records can hold themselves, and the resolver has one action for all uses of a record.
+    val seen = mutable.Set.empty[Action]
+
+    def find(action: Action): Option[(Schema, Schema)] =
+      if (!seen.add(action)) None
+      else action match {
+        case record: RecordAdjust => findFirst(record.fieldActions)
+        case union: WriterUnion => findFirst(union.actions)
+        case union: ReaderUnion => find(union.actualAction)
+        case container: Container => find(container.elementAction)
+        // A field that is skipped, or a value that is not read at all.
+        case _ if action.`type` == Action.Type.SKIP || action.`type` == Action.Type.ERROR => None
+        case _ => Option.when(isMisread(action.writer, action.reader))((action.writer, action.reader))
+      }
+
+    def findFirst(actions: Array[Action]): Option[(Schema, Schema)] = actions.iterator.flatMap(find).nextOption()
+
+    if (writer == reader) None
+    else find(Resolver.resolve(Schema.applyAliases(writer, reader), reader))
+  }
+
+  private def isMisread(written: Schema, read: Schema): Boolean = {
     def isDecimal(schema: Schema) = schema.getLogicalType.isInstanceOf[LogicalTypes.Decimal]
     def isText(schema: Schema) = schema.getType == Schema.Type.STRING
-
-    def find(w: Schema, r: Schema, parents: Set[String]): Option[(Schema, Schema)] = (notNull(w), notNull(r)) match {
-      case (List(x), List(y)) if bothAre(Schema.Type.RECORD, x, y) =>
-        if (parents(y.getFullName)) None
-        else y.getFields.asScala.iterator
-          .flatMap(field => Option(x.getField(field.name)).flatMap(written => find(written.schema, field.schema, parents + y.getFullName)))
-          .nextOption()
-      case (List(x), List(y)) if bothAre(Schema.Type.ARRAY, x, y) => find(x.getElementType, y.getElementType, parents)
-      case (List(x), List(y)) if bothAre(Schema.Type.MAP, x, y) => find(x.getValueType, y.getValueType, parents)
-      case (List(x), List(y)) =>
-        Option.when(unitsDiffer(x, y) || isText(x) && isDecimal(y) || isDecimal(x) && isText(y))((x, y))
-      case (xs, ys) =>
-        (for (x <- xs.iterator; y <- ys.iterator if x.getFullName == y.getFullName; found <- find(x, y, parents)) yield found).nextOption()
-    }
-    find(Schema.applyAliases(writer, reader), reader, Set.empty)
+    unitsDiffer(written, read) || isText(written) && isDecimal(read) || isDecimal(written) && isText(read)
   }
 
   // Compares two schemas, or the elements of two arrays, or the values of two maps. Records are not
@@ -86,4 +96,10 @@ private[avro4s] object FieldSchemas {
 
   // A local timestamp has the unit of the other timestamp of its name.
   private def unit(schema: Schema): String = schema.getLogicalType.getName.stripPrefix("local-")
+
+  // The scale of a decimal, which is 0 when its schema does not say. Other types have none.
+  private def scale(schema: Schema): Option[Int] = schema.getLogicalType match {
+    case decimal: LogicalTypes.Decimal => Some(decimal.getScale)
+    case _ => None
+  }
 }

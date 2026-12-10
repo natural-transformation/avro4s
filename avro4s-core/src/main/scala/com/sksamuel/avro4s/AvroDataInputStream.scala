@@ -2,12 +2,12 @@ package com.sksamuel.avro4s
 
 import java.io.InputStream
 
-import org.apache.avro.{AvroRuntimeException, Schema}
+import org.apache.avro.Schema
 import org.apache.avro.file.DataFileStream
 import org.apache.avro.generic.GenericData
 import org.apache.avro.io.DatumReader
 
-import scala.util.{Failure, Try}
+import scala.util.{Failure, Success, Try}
 
 /**
   * An implementation of [[AvroInputStream]] that reads values of type T
@@ -50,23 +50,24 @@ class AvroDataInputStream[T](in: InputStream,
 
   private def decode(record: Any) = decodeT.getOrElse(decodeWithWriterSchema).apply(record)
 
-  override def iterator: Iterator[T] = new Iterator[T] {
-    override def hasNext: Boolean = dataFileReader.hasNext
-    override def next(): T = {
-      val record = dataFileReader.next
-      decode(record)
+  // All iterators of this stream share this one. It ends when the position in the file is lost: after
+  // a block that cannot be read, or a record that cannot be read when its block cannot be skipped.
+  private val values: Iterator[Try[T]] = Iterator.unfold(false) { lost =>
+    if (lost) None
+    else Try(dataFileReader.hasNext) match {
+      case Success(false) => None
+      case Success(true) => Try(dataFileReader.next) match {
+        case Success(record) => Some((Try(decode(record)), false))
+        // in case of exception, skip to next block. Avro can do that only at the first record of a block.
+        case Failure(error) => Some((Failure(error), Try(dataFileReader.nextBlock()).isFailure))
+      }
+      case Failure(error) => Some((Failure(error), true))
     }
   }
 
-  override def tryIterator: Iterator[Try[T]] = new Iterator[Try[T]] {
-    override def hasNext: Boolean = dataFileReader.hasNext
-    override def next(): Try[T] =
-      Try(decode(dataFileReader.next)).recoverWith {
-        case t: AvroRuntimeException =>
-          dataFileReader.nextBlock() // in case of exception, skip to next block
-          Failure(t)
-      }
-  }
+  override def iterator: Iterator[T] = values.map(_.get)
+
+  override def tryIterator: Iterator[Try[T]] = values
 
   override def close(): Unit = in.close()
 }
