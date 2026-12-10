@@ -28,27 +28,27 @@ final case class AvroJsonInputStream[T](in: InputStream,
   // creates its decoder, and a malformed first token is to be reported like any later one. A
   // failure is kept: trying again would start in the middle of the malformed input.
   private lazy val reader: Try[() => AnyRef] = Try {
-    if (AvroJsonInputStream.hasNoValues(writerSchema)) readWithoutValues()
-    else {
+    if (AvroJsonInputStream.holdsValues(writerSchema)) {
       val deserializer = DecoderFactory.get.jsonDecoder(writerSchema, in)
       () => datumReader.read(null, deserializer)
-    }
+    } else readOneByOne()
   }
 
-  // Avro's decoder moves on in the input only when it reads a value. For a writer record without
-  // any values it stays where it is, and returns the same record for ever. So each JSON value is
-  // taken from the input here, and read as the only element of an array. The array is a value, so
-  // Avro's decoder reads up to its end, and checks the record against the writer schema.
-  private def readWithoutValues(): () => AnyRef = {
+  // Avro's decoder finds the end of a value only for a record that holds values. For a record
+  // without any it stays where it is, and returns the same record for ever. For other types it
+  // looks at what follows, and if that is malformed, the value is lost. So each JSON value is taken
+  // from the input here, and read as the only element of an array, up to the end of that array.
+  private def readOneByOne(): () => AnyRef = {
     val arraySchema = Schema.createArray(writerSchema)
     val arrayReader = new GenericDatumReader[java.util.List[AnyRef]](arraySchema, Schema.createArray(readerSchema))
+    val arrayDecoder = DecoderFactory.get.jsonDecoder(arraySchema, "[]")
     val json = new JsonFactory()
     val parser = json.createParser(in)
     () => {
       if (parser.nextToken() == null) throw new EOFException
       val value = new StringWriter
-      Using.resource(json.createGenerator(value))(_.copyCurrentStructure(parser))
-      arrayReader.read(null, DecoderFactory.get.jsonDecoder(arraySchema, s"[$value]")).get(0)
+      Using.resource(json.createGenerator(value))(_.copyCurrentStructureExact(parser))
+      arrayReader.read(null, arrayDecoder.configure(s"[$value]")).get(0)
     }
   }
 
@@ -92,11 +92,12 @@ final case class AvroJsonInputStream[T](in: InputStream,
 
 object AvroJsonInputStream {
 
-  // True for a record that holds nothing but other such records. A record that contains itself
-  // has no end, so it does not count.
-  private def hasNoValues(schema: Schema, parents: Set[String] = Set.empty): Boolean =
-    schema.getType == Schema.Type.RECORD && !parents(schema.getFullName) &&
-      schema.getFields.asScala.forall(field => hasNoValues(field.schema, parents + schema.getFullName))
+  // True for a record with a value somewhere in it: a field that is not a record, or a record
+  // that holds values. A record that contains itself adds none.
+  private def holdsValues(schema: Schema, parents: Set[String] = Set.empty): Boolean =
+    schema.getType == Schema.Type.RECORD && !parents(schema.getFullName) && schema.getFields.asScala.exists { field =>
+      field.schema.getType != Schema.Type.RECORD || holdsValues(field.schema, parents + schema.getFullName)
+    }
 
   def apply[T](in: InputStream, writerSchema: Schema)(using decoder: Decoder[T]): AvroJsonInputStream[T] =
     new AvroJsonInputStream[T](in, writerSchema, writerSchema)

@@ -83,6 +83,24 @@ class JsonInputStreamTest extends AnyFunSuite with Matchers {
     single("").failed.get shouldBe an[EOFException]
   }
 
+  test("every complete value is returned before malformed input is reported") {
+    def read[T: Decoder](json: String, schema: Schema): List[Option[T]] =
+      AvroInputStream.json[T].from(json.getBytes("UTF-8")).build(schema, schema).tryIterator.take(10).map(_.toOption).toList
+    val int = SchemaBuilder.builder.intType
+    val string = SchemaBuilder.builder.stringType
+    val double = SchemaBuilder.builder.doubleType
+    val optional = SchemaBuilder.unionOf.nullType.and.intType.endUnion
+    read[Int]("1 2 ?", int) shouldBe List(Some(1), Some(2), None)
+    read[Int]("1 2", int) shouldBe List(Some(1), Some(2))
+    read[Int]("1 \"x\" 2", int) shouldBe List(Some(1), None)
+    read[String](""""a" "é\u00e9" ?""", string) shouldBe List(Some("a"), Some("éé"), None)
+    read[Double]("1.5 1.7976931348623157E308 0.1 ?", double) shouldBe List(Some(1.5), Some(Double.MaxValue), Some(0.1), None)
+    read[List[Int]]("[1,2] [] [3,", SchemaBuilder.array.items(int)) shouldBe List(Some(List(1, 2)), Some(Nil), None)
+    read[Map[String, Int]]("""{"a":1} {} ?""", SchemaBuilder.map.values(int)) shouldBe List(Some(Map("a" -> 1)), Some(Map.empty), None)
+    read[Option[Int]]("""{"int":1} null ?""", optional) shouldBe List(Some(Some(1)), Some(None), None)
+    read[Reading]("""{"text":"a"} {"text":"b"} ?""", readingSchema)(using readingDecoder) shouldBe List(Some(Reading("a")), Some(Reading("b")), None)
+  }
+
   test("a malformed first token is reported by the read, as a later one is") {
     val good = """{"text":"a"}"""
     for (bad <- Seq("?", "{\"text\":", "}")) withClue(s"'$bad': ") {

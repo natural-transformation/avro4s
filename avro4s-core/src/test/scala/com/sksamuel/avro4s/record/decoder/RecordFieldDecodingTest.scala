@@ -156,6 +156,24 @@ class RecordFieldDecodingTest extends AnyFunSuite with Matchers {
     }
   }
 
+  test("a decoder prepared with a schema that requires an optional field") {
+    val required = SchemaBuilder.record("Written").fields().requiredString("a").requiredString("b").endRecord()
+    val decode = Decoder[Optional].decode(required)
+    decode(record(required, "a" -> "x", "b" -> "bar")) shouldBe Optional("x", Some("bar"))
+    decode(record(onlyA, "a" -> "x")) shouldBe Optional("x", None)
+    // A record in another unit, and one where the field is optional.
+    val decodeEvent = Decoder[OptionalEvent].decode(recordOf("time", millis))
+    decodeEvent(record(recordOf("time", micros), "time" -> 1000000L)) shouldBe OptionalEvent(Some(second))
+    decodeEvent(record(recordOf("time", nullable(micros)), "time" -> 1000000L)) shouldBe OptionalEvent(Some(second))
+    decodeEvent(record(recordOf("time", nullable(micros)), "time" -> null)) shouldBe OptionalEvent(None)
+  }
+
+  test("an optional field that can only be null") {
+    val schema = SchemaBuilder.record("Written").fields().requiredString("a").name("b").`type`().nullType().noDefault().endRecord()
+    for (prepared <- Seq(schema, onlyA))
+      Decoder[Optional].decode(prepared)(record(schema, "a" -> "x", "b" -> null)) shouldBe Optional("x", None)
+  }
+
   test("a decoder prepared with a schema that lacks a required field reads it from a record where it is optional") {
     val schema = SchemaBuilder.record("Written").fields().requiredString("a")
       .name("b").`type`(nullable(millis)).noDefault().endRecord()

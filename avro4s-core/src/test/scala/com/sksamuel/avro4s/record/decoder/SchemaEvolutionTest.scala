@@ -46,6 +46,17 @@ object SchemaEvolutionTest {
   @AvroName("Person") @AvroNamespace("elsewhere")
   case class MovedPerson(name: String)
 
+  // fields that were required in older data, and fields that were optional
+  @AvroName("Person") @AvroNamespace("evolution")
+  case class PersonWithNickname(name: String, nickname: String)
+
+  @AvroName("Person") @AvroNamespace("evolution")
+  case class PersonAllOptional(@AvroAlias("name") fullName: Option[String], age: Option[Int])
+
+  case class Required(tags: List[String], scores: Map[String, Int], person: PersonV1)
+  @AvroName("Required")
+  case class Relaxed(tags: List[Option[String]], scores: Map[String, Option[Int]], person: Option[PersonV1])
+
   @AvroName("Person") @AvroNamespace("evolution")
   case class PersonWithId(name: String, id: java.util.UUID = java.util.UUID.randomUUID())
 
@@ -130,6 +141,23 @@ class SchemaEvolutionTest extends AnyFunSuite with Matchers {
   test("data stream without schemas follows a field alias") {
     val bytes = data(PersonV1("ann"))
     AvroInputStream.data[PersonV3].from(bytes).build.iterator.toList shouldBe List(PersonV3("ann", 18))
+  }
+
+  test("data stream without schemas reads fields that became optional") {
+    val bytes = data(PersonRequiredAge("ann", 42), PersonRequiredAge("bob", 43))
+    AvroInputStream.data[PersonAllOptional].from(bytes).build.iterator.toList shouldBe
+      List(PersonAllOptional(Some("ann"), Some(42)), PersonAllOptional(Some("bob"), Some(43)))
+  }
+
+  test("data stream without schemas reads elements, map values and records that became optional") {
+    val bytes = data(Required(List("a"), Map("x" -> 1), PersonV1("ann")))
+    AvroInputStream.data[Relaxed].from(bytes).build.iterator.toList shouldBe
+      List(Relaxed(List(Some("a")), Map("x" -> Some(1)), Some(PersonV1("ann"))))
+  }
+
+  test("data stream without schemas reads a field that became required, where it has a value") {
+    val bytes = data(PersonWithOption("ann", Some("annie")))
+    AvroInputStream.data[PersonWithNickname].from(bytes).build.iterator.toList shouldBe List(PersonWithNickname("ann", "annie"))
   }
 
   test("data stream without schemas reports an added required field by name") {

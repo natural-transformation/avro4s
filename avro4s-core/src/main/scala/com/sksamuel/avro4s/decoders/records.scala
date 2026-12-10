@@ -96,7 +96,17 @@ class SchemaFieldDecoder[T](param: magnolia1.CaseClass.Param[Decoder, T], schema
   // another's decoder. Null at first, and after Java deserialization.
   @transient @volatile private var otherDecoders: List[(Schema, Any => Any)] = null
 
-  private def prepare(fieldSchema: Schema): Any => Any = param.typeclass.asInstanceOf[Decoder[T]].decode(fieldSchema)
+  // A value that is required here can have been optional in the data. Most decoders reject the union
+  // with null that it then has, so they are prepared for the values that are not null.
+  private def prepare(fieldSchema: Schema): Any => Any = {
+    val decoder = param.typeclass.asInstanceOf[Decoder[T]]
+    try decoder.decode(fieldSchema)
+    catch { case NonFatal(ex) =>
+      val required = FieldSchemas.withoutNulls(fieldSchema)
+      if (required == fieldSchema) throw ex
+      try decoder.decode(required) catch { case NonFatal(_) => throw ex }
+    }
+  }
 
   override def decode(record: IndexedRecord): Any = {
     // testing schema based on reference equality, as value equality on schemas is probably more expensive to check
@@ -143,25 +153,14 @@ class SchemaFieldDecoder[T](param: magnolia1.CaseClass.Param[Decoder, T], schema
   // type. A unit the decoder does not know is an error, because the value would be read wrong. For
   // another type there is the prepared decoder, which takes or rejects the value as it always did.
   private def prepareOther(other: Schema): Any => Any =
-    if (fieldSchema == null) prepareNew(other)
-    else if (FieldSchemas.unitsDiffer(other, fieldSchema)) prepare(FieldSchemas.withNullsOf(fieldSchema, other))
-    else if (FieldSchemas.typesDiffer(other, fieldSchema))
-      try prepare(FieldSchemas.withNullsOf(fieldSchema, other)) catch { case NonFatal(_) => decoder }
+    if (fieldSchema == null || FieldSchemas.unitsDiffer(other, fieldSchema)) prepare(other)
+    else if (FieldSchemas.typesDiffer(other, fieldSchema)) try prepare(other) catch { case NonFatal(_) => decoder }
     else decoder
-
-  // For a field that the record has and the prepared schema lacks. It can be optional here and
-  // required there, or the other way round.
-  private def prepareNew(other: Schema): Any => Any =
-    if (param.typeclass.absentValue.isDefined) prepare(FieldSchemas.withNull(other))
-    else
-      try prepare(other)
-      catch { case NonFatal(_) if FieldSchemas.isNullable(other) => prepare(FieldSchemas.withoutNull(other)) }
 
   private def missingValue(recordSchema: Schema): Any = scalaDefault() match {
     case Some(default) => default
     case None if nullable => decoder.apply(null)
-    case None if fieldPosition == -1 => param.typeclass.absentValue.fold(throw missingField(recordSchema))(_())
-    case None => throw missingField(recordSchema)
+    case None => param.typeclass.absentValue.fold(throw missingField(recordSchema))(_())
   }
 
   // The field is also absent from the prepared schema, when that is an older one. Then a reader schema helps.
