@@ -9,7 +9,7 @@ import org.scalatest.matchers.should.Matchers
 
 import java.io.{BufferedInputStream, ByteArrayOutputStream}
 import java.nio.file.Files
-import scala.util.{Failure, Success, Try}
+import scala.util.{Failure, Success, Try, Using}
 
 object DataInputStreamFailureTest {
   sealed trait Colour
@@ -157,17 +157,15 @@ class DataInputStreamFailureTest extends AnyFunSuite with Matchers {
       Files.write(path, bytes)
       val cars = List.tabulate(complete(ends.filter(_ <= length).max))(Some(_))
       val expected = if (ends.contains(length)) cars else cars :+ None
-      def sources = Seq("bytes" -> builder.from(bytes), "path" -> builder.from(path), "stream" -> builder.from(new BufferedInputStream(Files.newInputStream(path))))
-      for ((name, source) <- sources) withClue(s"$length of ${whole.length} bytes, from $name: ") {
-        val stream = source.build
-        ids(stream.tryIterator) shouldBe expected
-        stream.close()
-      }
-      for ((name, source) <- sources if expected.contains(None)) withClue(s"$length of ${whole.length} bytes, from $name, iterator: ") {
-        val stream = source.build
+      // Functions, because a source opens its file as soon as it is made.
+      val sources: Seq[(String, () => AvroInputStream[Plate])] = Seq(
+        "bytes" -> (() => builder.from(bytes).build),
+        "path" -> (() => builder.from(path).build),
+        "stream" -> (() => builder.from(new BufferedInputStream(Files.newInputStream(path))).build))
+      for ((name, open) <- sources) withClue(s"$length of ${whole.length} bytes, from $name: ") {
+        Using.resource(open())(stream => ids(stream.tryIterator) shouldBe expected)
         // Mostly "corrupted or truncated". Avro has no good error for a block that ends after its first number.
-        intercept[RuntimeException](stream.iterator.toList)
-        stream.close()
+        if (expected.contains(None)) intercept[RuntimeException](Using.resource(open())(_.iterator.toList))
       }
     } finally Files.delete(path)
   }
