@@ -44,6 +44,13 @@ class RecordDecoder[T](ctx: magnolia1.CaseClass[Decoder, T]) extends Decoder[T] 
   }
 }
 
+/**
+  * A required field is missing, and the schema that the decoder was prepared with lacks it too. So
+  * the class does not fit the data. The default of a field around it must not hide that.
+  */
+private[decoders] final class MissingFieldException(message: String, fieldName: String)
+  extends Avro4sDecodingException(message, fieldName)
+
 trait FieldDecoder[+T] extends Serializable {
   def decode(record: IndexedRecord): Any
 }
@@ -72,12 +79,14 @@ class TransientFieldDecoder[T](param: magnolia1.CaseClass.Param[Decoder, T], use
 class SchemaFieldDecoder[T](param: magnolia1.CaseClass.Param[Decoder, T], schema: Schema) extends FieldDecoder[T] :
   require(schema.getType == Schema.Type.RECORD)
 
-  private val annos = Annotations(param.annotations)
-  private val fieldName = annos.name.getOrElse(param.label)
-  private val field: Schema.Field = SchemaFieldDecoder.findField(schema, fieldName, annos.aliases)
-  // names to try, in order, when a record's schema is not the prepared one
-  private val names: Array[String] =
-    (fieldName +: (annos.aliases ++ Option(field).toList.flatMap(_.aliases.asScala))).distinct.toArray
+  private val fieldName = Annotations(param.annotations).name.getOrElse(param.label)
+  private val field: Schema.Field = SchemaFieldDecoder.findField(schema, fieldName, param.annotations)
+  // Other names to try, in order, in a record whose schema lacks the field name. Lazy, because some
+  // callers prepare a decoder for every message, and few of them need these names.
+  private lazy val otherNames: List[String] = {
+    val prepared = SchemaFieldDecoder.findField(schema, fieldName, param.annotations)
+    Annotations(param.annotations).aliases.toList ++ Option(prepared).toList.flatMap(_.aliases.asScala)
+  }
   private val fieldPosition = if (field == null) -1 else field.pos
   // the prepared schema of the field, or null when the prepared schema lacks it
   private val fieldSchema: Schema = if (field == null) null else field.schema
@@ -89,7 +98,8 @@ class SchemaFieldDecoder[T](param: magnolia1.CaseClass.Param[Decoder, T], schema
 
   private val decoder: Any => Any = if (field == null) null else prepare(fieldSchema)
 
-  private val nullable: Boolean = field != null && FieldSchemas.isNullable(fieldSchema)
+  // True when only a value of another type can need another decoder than the prepared one.
+  private val plain: Boolean = fieldSchema != null && FieldSchemas.isPlain(fieldSchema)
 
   // Decoders for this field in records with another schema than the prepared one: the last few field
   // schemas seen. An immutable list, so a decoder shared across threads never sees a schema with
@@ -127,26 +137,25 @@ class SchemaFieldDecoder[T](param: magnolia1.CaseClass.Param[Decoder, T], schema
 
   def safeDecodeFieldValue(record: IndexedRecord): Any = {
     val recordSchema = record.getSchema
-    var schemaField: Schema.Field = null
-    var i = 0
-    while (schemaField == null && i < names.length) {
-      schemaField = recordSchema.getField(names(i))
-      i += 1
-    }
+    val sameName = recordSchema.getField(fieldName)
+    val schemaField =
+      if (sameName != null) sameName else otherNames.iterator.map(recordSchema.getField).find(_ != null).orNull
     if (schemaField == null) missingValue(recordSchema)
     else tryDecode(decoderFor(schemaField.schema()), record.get(schemaField.pos))
   }
 
-  private def decoderFor(other: Schema): Any => Any = {
-    val known = if (otherDecoders == null) Nil else otherDecoders
-    val found = SchemaFieldDecoder.find(known, other)
-    if (found != null) found
+  private def decoderFor(other: Schema): Any => Any =
+    if (plain && other.getType == fieldSchema.getType) decoder
     else {
-      val decode = prepareOther(other)
-      otherDecoders = ((other, decode) :: known).take(SchemaFieldDecoder.MaxOtherDecoders)
-      decode
+      val known = if (otherDecoders == null) Nil else otherDecoders
+      val found = SchemaFieldDecoder.find(known, other)
+      if (found != null) found
+      else {
+        val decode = prepareOther(other)
+        otherDecoders = ((other, decode) :: known).take(SchemaFieldDecoder.MaxOtherDecoders)
+        decode
+      }
     }
-  }
 
   // The prepared decoder takes values of other schemas too, and finds enum symbols and nested fields
   // by name. So it is kept, unless the schema itself says how to read the value: its unit, or its
@@ -159,19 +168,15 @@ class SchemaFieldDecoder[T](param: magnolia1.CaseClass.Param[Decoder, T], schema
 
   private def missingValue(recordSchema: Schema): Any = scalaDefault() match {
     case Some(default) => default
-    case None if nullable => decoder.apply(null)
+    case None if fieldSchema != null && FieldSchemas.isNullable(fieldSchema) => decoder.apply(null)
     case None => param.typeclass.absentValue.fold(throw missingField(recordSchema))(_())
   }
 
-  // The field is also absent from the prepared schema, when that is an older one. Then a reader schema helps.
   private def missingField(recordSchema: Schema): Avro4sDecodingException = {
-    val hint =
-      if (fieldPosition != -1) ""
-      else ". To read data written with an older schema, supply the reader schema, for example " +
-        "AvroInputStream.data[T].from(in).buildWithReaderSchema(AvroSchema[T])"
-    new Avro4sDecodingException(
-      s"""Field "$fieldName" is missing from record ${recordSchema.getFullName} and has no default value$hint""",
-      fieldName)
+    val message = s"""Field "$fieldName" is missing from record ${recordSchema.getFullName} and has no default value. """ +
+      "To read such data, give the field a default value, make it an Option, or add @AvroAlias with its old name"
+    if (fieldPosition == -1) new MissingFieldException(message, fieldName)
+    else new Avro4sDecodingException(message, fieldName)
   }
 
   @inline
@@ -179,17 +184,19 @@ class SchemaFieldDecoder[T](param: magnolia1.CaseClass.Param[Decoder, T], schema
     try {
       decode.apply(value)
     } catch {
+      case ex: MissingFieldException => throw ex
       case NonFatal(ex) => scalaDefault().getOrElse(throw ex)
     }
 
 object SchemaFieldDecoder:
-  // Enough for the versions of a schema that are in use at one time.
-  private val MaxOtherDecoders = 8
+  // Enough for the versions of a schema that are in use at one time, and for the copies of a schema
+  // that the clients of a schema registry in one JVM can have.
+  private val MaxOtherDecoders = 32
 
-  private[decoders] def findField(schema: Schema, name: String, aliases: Seq[String]): Schema.Field =
-    Option(schema.getField(name))
-      .orElse(aliases.iterator.map(schema.getField).find(_ != null))
-      .orNull
+  private[decoders] def findField(schema: Schema, name: String, annotations: Seq[Any]): Schema.Field = {
+    val field = schema.getField(name)
+    if (field != null) field else Annotations(annotations).aliases.iterator.map(schema.getField).find(_ != null).orNull
+  }
 
   /** The decoder stored for this schema instance, or null. */
   @tailrec private def find(decoders: List[(Schema, Any => Any)], schema: Schema): Any => Any = decoders match {

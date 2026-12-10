@@ -46,6 +46,14 @@ object SchemaEvolutionTest {
   @AvroName("Person") @AvroNamespace("elsewhere")
   case class MovedPerson(name: String)
 
+  // a required field was added to a nested record
+  @AvroName("Address") @AvroNamespace("evolution") case class AddressV1(street: String)
+  @AvroName("Address") @AvroNamespace("evolution") case class AddressV2(street: String, zip: String)
+  @AvroName("Client") @AvroNamespace("evolution")
+  case class ClientV1(id: Int, address: Option[AddressV1] = None, others: List[AddressV1] = Nil)
+  @AvroName("Client") @AvroNamespace("evolution")
+  case class ClientV2(id: Int, address: Option[AddressV2] = None, others: List[AddressV2] = Nil)
+
   // fields that were required in older data, and fields that were optional
   @AvroName("Person") @AvroNamespace("evolution")
   case class PersonWithNickname(name: String, nickname: String)
@@ -166,7 +174,19 @@ class SchemaEvolutionTest extends AnyFunSuite with Matchers {
       AvroInputStream.data[PersonRequiredAge].from(bytes).build.iterator.toList
     }
     e.getMessage should include("\"age\"")
-    e.getMessage should include("buildWithReaderSchema")
+    e.getMessage should include("@AvroAlias")
+  }
+
+  test("data stream without schemas reports a required field that was added to a nested record") {
+    val bytes = data(ClientV1(1, Some(AddressV1("Main st")), List(AddressV1("Side st"))))
+    val e = intercept[Avro4sDecodingException] {
+      AvroInputStream.data[ClientV2].from(bytes).build.iterator.toList
+    }
+    // Not the default of the field with the record.
+    e.getMessage should include("\"zip\"")
+    AvroInputStream.data[ClientV2].from(bytes).build.tryIterator.take(10).map(_.isFailure).toList shouldBe List(true)
+    // Without a nested record there is nothing missing.
+    AvroInputStream.data[ClientV2].from(data(ClientV1(1, None, Nil))).build.iterator.toList shouldBe List(ClientV2(1, None, Nil))
   }
 
   test("data stream with explicit writer and reader schemas follows a field alias") {

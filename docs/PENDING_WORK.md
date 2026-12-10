@@ -26,15 +26,11 @@ usage compatible with Java 21. Supporting 25 does not replace support for 21.
    decoding, indexed-sequence encoding and map presizing had regressions or
    inconclusive measurements. Revisit only with a new hypothesis and evidence
    across empty, small and large inputs.
-5. **Fix the case-object enum decoder (tests first, separate from benchmark
-   changes).** In `decoders/sealedtraits.scala`:
-   - Symbols map to subtypes by position in the schema passed to `decode`, not
-     by name. Prepared with writer symbols `[Red, Purple, Green]` for a trait of
-     `Red` and `Green`, `Purple` decodes as `Green` and `Green` throws
-     `NoSuchElementException` (reproduced 2026-12-08).
-   - Every decoded value prepares the subtype decoder again
-     (`tc.decode(value.getSchema)`); `SealedTraitBenchmarks.decodeSealed`
-     includes that cost. Prepare once per symbol, then measure.
+5. **Speed up the case-object enum decoder (tests first, separate from benchmark
+   changes).** In `decoders/sealedtraits.scala`, every decoded value prepares the
+   subtype decoder again (`tc.decode(value.getSchema)`);
+   `SealedTraitBenchmarks.decodeSealed` includes that cost. Prepare once per
+   symbol, then measure.
 
 For every Scala optimization, add tests/benchmarks first, measure the unchanged
 baseline, implement the candidate, then retain it only when correctness and the
@@ -70,7 +66,18 @@ separate from codec changes when attributing performance results.
     the lenient path until then: it lets readers survive a writer adding an enum
     symbol (`color: Color = Red` reads an unknown `Purple` as `Red`).
   - `AvroDataInputStream.tryIterator` skips the rest of a block after an
-    `AvroRuntimeException` without reporting the skipped records.
+    `AvroRuntimeException` without reporting the skipped records. If the record is
+    not the first of its block, it reports "Not at block start" instead of the
+    error, can return a record that was never written, and may never end.
+  - A `BigDecimal` default is wrong through a reader schema. The derived schema
+    has its text as the default, and Avro takes that for the unscaled bytes:
+    `fee: BigDecimal = 0` is read as 0.48. The fix changes derived schemas.
+  - With a reader schema, binary and data streams read a timestamp, time or
+    decimal in the unit of the reader schema, not the one it was written in.
+  - The `Boolean` and `Byte` decoders read null as `false` and 0.
+  - A data file with a `LocalDateTime` or `LocalTime` needs a reader schema. The
+    decoders know only avro4s's own logical type objects, and a schema from a
+    file does not have those.
   - `RecordDecoder` turns a `GenericData.EnumSymbol` into a case class by passing
     magnolia `Param` objects as field values.
   - `TransientFieldDecoder` reuses one memoized Scala default for every record.
