@@ -47,6 +47,20 @@ class JsonInputStreamTest extends AnyFunSuite with Matchers {
       .iterator.take(10).toList shouldBe List(Outer(), Outer())
   }
 
+  test("a record without values must still be what the writer schema says") {
+    def read(json: String) =
+      AvroInputStream.json[Outer](using outerDecoder).from(json.getBytes("UTF-8")).build(emptyOuterSchema, outerSchema)
+        .tryIterator.take(10).toList
+    for (bad <- Seq("{}", """{"inner":7}""", """{"inner":null}""", """{"inner":[]}""", """{"other":{}}"""))
+      withClue(s"'$bad': ") {
+        val results = read(bad)
+        results.map(_.isSuccess) shouldBe List(false)
+        results.head.failed.get shouldBe an[AvroTypeException]
+        // The bad record ends the stream, and the good one before it is kept.
+        read("""{"inner":{}}""" + bad + """{"inner":{}}""").map(_.isSuccess) shouldBe List(true, false)
+      }
+  }
+
   test("a writer record whose fields the reader does not have") {
     val writer = SchemaBuilder.record("Reading").namespace(readingSchema.getNamespace).fields().requiredInt("old").endRecord()
     read("""{"old":1}{"old":2}""", writer) shouldBe List.fill(2)(Success(Reading("fallback")))

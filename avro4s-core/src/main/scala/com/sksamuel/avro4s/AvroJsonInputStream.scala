@@ -1,14 +1,14 @@
 package com.sksamuel.avro4s
 
-import com.fasterxml.jackson.core.{JsonFactory, JsonToken}
-import org.apache.avro.{AvroTypeException, Schema}
+import com.fasterxml.jackson.core.JsonFactory
+import org.apache.avro.Schema
 import org.apache.avro.generic.GenericDatumReader
 import org.apache.avro.io.DecoderFactory
 
 import java.io.InputStream
-import java.io.EOFException
+import java.io.{EOFException, StringWriter}
 import scala.jdk.CollectionConverters.*
-import scala.util.{Failure, Try}
+import scala.util.{Failure, Try, Using}
 
 /**
   * Reads values of type T from Avro JSON. The JSON is parsed with the writer schema, and resolved
@@ -36,17 +36,19 @@ final case class AvroJsonInputStream[T](in: InputStream,
   }
 
   // Avro's decoder moves on in the input only when it reads a value. For a writer record without
-  // any values it stays where it is, and returns the same record for ever. So each JSON object is
-  // taken from the input here, and stands for one record.
+  // any values it stays where it is, and returns the same record for ever. So each JSON value is
+  // taken from the input here, and read as the only element of an array. The array is a value, so
+  // Avro's decoder reads up to its end, and checks the record against the writer schema.
   private def readWithoutValues(): () => AnyRef = {
-    val parser = new JsonFactory().createParser(in)
+    val arraySchema = Schema.createArray(writerSchema)
+    val arrayReader = new GenericDatumReader[java.util.List[AnyRef]](arraySchema, Schema.createArray(readerSchema))
+    val json = new JsonFactory()
+    val parser = json.createParser(in)
     () => {
-      parser.nextToken() match {
-        case null => throw new EOFException
-        case JsonToken.START_OBJECT => parser.skipChildren()
-        case token => throw new AvroTypeException(s"Expected record-start. Got $token")
-      }
-      datumReader.read(null, DecoderFactory.get.jsonDecoder(writerSchema, "{}"))
+      if (parser.nextToken() == null) throw new EOFException
+      val value = new StringWriter
+      Using.resource(json.createGenerator(value))(_.copyCurrentStructure(parser))
+      arrayReader.read(null, DecoderFactory.get.jsonDecoder(arraySchema, s"[$value]")).get(0)
     }
   }
 

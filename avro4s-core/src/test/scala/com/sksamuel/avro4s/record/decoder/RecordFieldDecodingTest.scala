@@ -16,14 +16,23 @@ object RecordFieldDecodingTest {
 
   case class Counted(name: String, id: Int = RecordFieldDecodingTest.defaults.incrementAndGet())
   case class NoDefault(name: String, id: Int = sys.error("the default failed"))
+
+  // A default that works only once.
+  val ids: Iterator[Int] = Iterator.single(42)
+  case class Once(name: String, id: Int = RecordFieldDecodingTest.ids.next())
   case class Person(name: String, age: Int)
   case class Family(head: String, child: Option[Person])
   case class Optional(a: String, b: Option[String])
+  case class Required(a: String, b: Instant)
 
   case class Event(@AvroAlias("oldTime") time: Instant)
   case class OptionalEvent(@AvroAlias("oldTime") time: Option[Instant])
   case class Events(@AvroAlias("oldTimes") times: List[Instant])
+  case class OptionalEvents(@AvroAlias("oldTimes") times: List[Option[Instant]])
+  case class EventsByName(@AvroAlias("oldTimes") times: Map[String, Option[Instant]])
   case class Price(@AvroAlias("oldAmount") amount: BigDecimal)
+  case class PriceOrZero(@AvroAlias("oldAmount") amount: BigDecimal = 0)
+  case class Prices(@AvroAlias("oldAmounts") amounts: List[Option[BigDecimal]])
 
   sealed trait Size
   case object Small extends Size
@@ -77,9 +86,20 @@ class RecordFieldDecodingTest extends AnyFunSuite with Matchers {
     val decode = Decoder[Counted].decode(nameAndId)
     val before = defaults.get
     val ids = List.fill(3)(decode(record(nameOnly, "name" -> "a")).id)
-    ids.distinct shouldBe ids
-    // Magnolia runs a default once more, before its first use, to find out whether there is one.
-    defaults.get - before should be <= 4
+    ids shouldBe List(before + 1, before + 2, before + 3)
+    defaults.get shouldBe before + 3
+  }
+
+  test("a scala default runs once for a record that lacks the field") {
+    Decoder[Once].decode(nameAndId)(record(nameOnly, "name" -> "a")) shouldBe Once("a", 42)
+  }
+
+  test("a scala default runs once for a value that cannot be decoded") {
+    val textId = SchemaBuilder.record("Written").fields().requiredString("name").requiredString("id").endRecord()
+    val decode = Decoder[Counted].decode(nameAndId)
+    val before = defaults.get
+    decode(record(textId, "name" -> "a", "id" -> "not a number")) shouldBe Counted("a", before + 1)
+    defaults.get shouldBe before + 1
   }
 
   test("a scala default that fails only matters to a record that lacks the field") {
@@ -122,6 +142,24 @@ class RecordFieldDecodingTest extends AnyFunSuite with Matchers {
     val standard = new OptionDecoder[String](summon[Decoder[String]])
     given Decoder[Option[String]] = standard.map(_.orElse(Some("none")))
     Decoder[Optional].decode(onlyA)(record(onlyA, "a" -> new Utf8("x"))) shouldBe Optional("x", Some("none"))
+  }
+
+  test("a decoder prepared with a schema that lacks an optional field reads it from a record that requires it") {
+    val both = SchemaBuilder.record("Written").fields().requiredString("a").requiredString("b").endRecord()
+    val optionalB = SchemaBuilder.record("Written").fields().requiredString("a").optionalString("b").endRecord()
+    val decode = Decoder[Optional].decode(onlyA)
+    for (_ <- 1 to 2) {
+      decode(record(onlyA, "a" -> "x")) shouldBe Optional("x", None)
+      decode(record(both, "a" -> "x", "b" -> "bar")) shouldBe Optional("x", Some("bar"))
+      decode(record(optionalB, "a" -> "x", "b" -> "bar")) shouldBe Optional("x", Some("bar"))
+      decode(record(optionalB, "a" -> "x", "b" -> null)) shouldBe Optional("x", None)
+    }
+  }
+
+  test("a decoder prepared with a schema that lacks a required field reads it from a record where it is optional") {
+    val schema = SchemaBuilder.record("Written").fields().requiredString("a")
+      .name("b").`type`(nullable(millis)).noDefault().endRecord()
+    Decoder[Required].decode(onlyA)(record(schema, "a" -> "x", "b" -> 1000L)) shouldBe Required("x", second)
   }
 
   // ---- units ----
@@ -176,6 +214,47 @@ class RecordFieldDecodingTest extends AnyFunSuite with Matchers {
   test("the unit of the elements of a list") {
     val decode = Decoder[Events].decode(recordOf("times", Schema.createArray(millis)))
     decode(record(recordOf("oldTimes", Schema.createArray(micros)), "oldTimes" -> java.util.List.of(1000000L))) shouldBe Events(List(second))
+  }
+
+  test("the unit of elements that are optional now and were required when the record was written") {
+    val decode = Decoder[OptionalEvents].decode(recordOf("times", Schema.createArray(nullable(millis))))
+    val written = recordOf("oldTimes", Schema.createArray(micros))
+    decode(record(written, "oldTimes" -> java.util.List.of(1000000L))) shouldBe OptionalEvents(List(Some(second)))
+    val optional = recordOf("oldTimes", nullable(Schema.createArray(nullable(micros))))
+    decode(record(optional, "oldTimes" -> java.util.Arrays.asList(1000000L, null))) shouldBe OptionalEvents(List(Some(second), None))
+  }
+
+  test("the unit of map values that are optional now and were required when the record was written") {
+    val decode = Decoder[EventsByName].decode(recordOf("times", Schema.createMap(nullable(millis))))
+    val written = recordOf("oldTimes", Schema.createMap(micros))
+    decode(record(written, "oldTimes" -> java.util.Map.of("a", 1000000L))) shouldBe EventsByName(Map("a" -> Some(second)))
+  }
+
+  test("the unit of elements that are required now and were optional when the record was written") {
+    val decode = Decoder[Events].decode(recordOf("times", Schema.createArray(millis)))
+    val written = recordOf("oldTimes", Schema.createArray(nullable(micros)))
+    decode(record(written, "oldTimes" -> java.util.List.of(1000000L))) shouldBe Events(List(second))
+  }
+
+  test("a decimal is decoded from the type its record was written in") {
+    val unscaled = java.nio.ByteBuffer.allocate(4).putInt(1234).array()
+    val fixed = LogicalTypes.decimal(8, 2).addToSchema(SchemaBuilder.fixed("Amount").size(4))
+    val text = Schema.create(Schema.Type.STRING)
+    // Every way to write 12.34. A failed decimal would be read as its default.
+    val written = Seq(fixed -> new GenericData.Fixed(fixed, unscaled), decimal(2) -> decimalBytes("12.34", decimal(2)), text -> new Utf8("12.34"))
+    for ((prepared, _) <- written; (schema, value) <- written) withClue(s"prepared with $prepared, written as $schema: ") {
+      Decoder[PriceOrZero].decode(recordOf("amount", prepared))(record(recordOf("oldAmount", schema), "oldAmount" -> value)) shouldBe
+        PriceOrZero(BigDecimal("12.34"))
+    }
+    val decode = Decoder[Prices].decode(recordOf("amounts", Schema.createArray(nullable(decimal(2)))))
+    decode(record(recordOf("oldAmounts", Schema.createArray(fixed)), "oldAmounts" -> java.util.List.of(new GenericData.Fixed(fixed, unscaled)))) shouldBe
+      Prices(List(Some(BigDecimal("12.34"))))
+  }
+
+  test("a value of another type that the decoder takes anyway") {
+    // Written as an Int, with no unit. The decoder cannot be prepared for that, and need not be.
+    val decode = Decoder[Event].decode(recordOf("time", millis))
+    decode(record(recordOf("oldTime", Schema.create(Schema.Type.INT)), "oldTime" -> 1000)) shouldBe Event(second)
   }
 
   test("the scale of a decimal") {

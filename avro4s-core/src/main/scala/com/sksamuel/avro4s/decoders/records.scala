@@ -82,14 +82,14 @@ class SchemaFieldDecoder[T](param: magnolia1.CaseClass.Param[Decoder, T], schema
   // the prepared schema of the field, or null when the prepared schema lacks it
   private val fieldSchema: Schema = if (field == null) null else field.schema
 
-  // Evaluated on each use, so a default such as UUID.randomUUID() is fresh for every record.
-  // Lazy, because Magnolia runs the default once just to find out whether there is one. A default
-  // can have side effects or fail, so it must not run before a record needs it.
-  private lazy val defaultThunk: Option[() => Any] = param.evaluateDefault
+  // Runs the Scala default, if there is one. Evaluated on each use, so a default such as
+  // UUID.randomUUID() is fresh for every record. A default can have side effects or fail, so it
+  // runs only for a record that needs it. Whether there is one is not known before.
+  private lazy val scalaDefault: () => Option[Any] = ScalaDefault.evaluator(param)
 
   private val decoder: Any => Any = if (field == null) null else prepare(fieldSchema)
 
-  private val nullable: Boolean = field != null && SchemaFieldDecoder.isNullable(fieldSchema)
+  private val nullable: Boolean = field != null && FieldSchemas.isNullable(fieldSchema)
 
   // Decoders for this field in records with another schema than the prepared one: the last few field
   // schemas seen. An immutable list, so a decoder shared across threads never sees a schema with
@@ -138,16 +138,27 @@ class SchemaFieldDecoder[T](param: magnolia1.CaseClass.Param[Decoder, T], schema
     }
   }
 
-  // The prepared decoder takes values of other schemas too, and finds enum symbols and nested
-  // fields by name. Only the unit of a number is in the schema alone, for example the difference
-  // between a timestamp in milliseconds and one in microseconds.
+  // The prepared decoder takes values of other schemas too, and finds enum symbols and nested fields
+  // by name. So it is kept, unless the schema itself says how to read the value: its unit, or its
+  // type. A unit the decoder does not know is an error, because the value would be read wrong. For
+  // another type there is the prepared decoder, which takes or rejects the value as it always did.
   private def prepareOther(other: Schema): Any => Any =
-    if (fieldSchema == null) prepare(other)
-    else if (SchemaFieldDecoder.unitsDiffer(other, fieldSchema)) prepare(SchemaFieldDecoder.withNullAs(fieldSchema, other))
+    if (fieldSchema == null) prepareNew(other)
+    else if (FieldSchemas.unitsDiffer(other, fieldSchema)) prepare(FieldSchemas.withNullsOf(fieldSchema, other))
+    else if (FieldSchemas.typesDiffer(other, fieldSchema))
+      try prepare(FieldSchemas.withNullsOf(fieldSchema, other)) catch { case NonFatal(_) => decoder }
     else decoder
 
-  private def missingValue(recordSchema: Schema): Any = defaultThunk match {
-    case Some(default) => default()
+  // For a field that the record has and the prepared schema lacks. It can be optional here and
+  // required there, or the other way round.
+  private def prepareNew(other: Schema): Any => Any =
+    if (param.typeclass.absentValue.isDefined) prepare(FieldSchemas.withNull(other))
+    else
+      try prepare(other)
+      catch { case NonFatal(_) if FieldSchemas.isNullable(other) => prepare(FieldSchemas.withoutNull(other)) }
+
+  private def missingValue(recordSchema: Schema): Any = scalaDefault() match {
+    case Some(default) => default
     case None if nullable => decoder.apply(null)
     case None if fieldPosition == -1 => param.typeclass.absentValue.fold(throw missingField(recordSchema))(_())
     case None => throw missingField(recordSchema)
@@ -169,7 +180,7 @@ class SchemaFieldDecoder[T](param: magnolia1.CaseClass.Param[Decoder, T], schema
     try {
       decode.apply(value)
     } catch {
-      case NonFatal(ex) => defaultThunk.fold(throw ex)(_())
+      case NonFatal(ex) => scalaDefault().getOrElse(throw ex)
     }
 
 object SchemaFieldDecoder:
@@ -181,48 +192,8 @@ object SchemaFieldDecoder:
       .orElse(aliases.iterator.map(schema.getField).find(_ != null))
       .orNull
 
-  private[decoders] def isNullable(schema: Schema): Boolean = schema.getType match {
-    case Schema.Type.NULL => true
-    case Schema.Type.UNION => schema.getTypes.asScala.exists(_.getType == Schema.Type.NULL)
-    case _ => false
-  }
-
   /** The decoder stored for this schema instance, or null. */
   @tailrec private def find(decoders: List[(Schema, Any => Any)], schema: Schema): Any => Any = decoders match {
     case (known, decode) :: rest => if (known eq schema) decode else find(rest, schema)
     case Nil => null
   }
-
-  // The branches of a schema without null: several for a union, otherwise one.
-  private def notNull(schema: Schema): List[Schema] =
-    if (schema.getType == Schema.Type.UNION) schema.getTypes.asScala.toList.filter(_.getType != Schema.Type.NULL)
-    else List(schema)
-
-  /**
-    * True when both schemas give the numbers in a value a meaning, and not the same one: timestamps
-    * in milliseconds and in microseconds, or decimals with different scales. Nested records are left
-    * out, because their fields are compared when they are decoded.
-    */
-  private[decoders] def unitsDiffer(a: Schema, b: Schema): Boolean = (notNull(a), notNull(b)) match {
-    case (List(x), List(y)) =>
-      if (x.getType == Schema.Type.ARRAY && y.getType == Schema.Type.ARRAY) unitsDiffer(x.getElementType, y.getElementType)
-      else if (x.getType == Schema.Type.MAP && y.getType == Schema.Type.MAP) unitsDiffer(x.getValueType, y.getValueType)
-      else x.getLogicalType != null && y.getLogicalType != null &&
-        (unit(x) != unit(y) || x.getObjectProp("scale") != y.getObjectProp("scale"))
-    case _ => false
-  }
-
-  // A local timestamp has the unit of the other timestamp of its name.
-  private def unit(schema: Schema): String = schema.getLogicalType.getName.stripPrefix("local-")
-
-  /**
-    * `schema` with a null branch if `model` has one, and without it otherwise. A decoder depends on
-    * it: an Option needs the union, and other types reject it.
-    */
-  private[decoders] def withNullAs(model: Schema, schema: Schema): Schema =
-    if (isNullable(model) == isNullable(schema)) schema
-    else if (isNullable(model)) Schema.createUnion((Schema.create(Schema.Type.NULL) :: notNull(schema)).asJava)
-    else notNull(schema) match {
-      case List(single) => single
-      case several => Schema.createUnion(several.asJava)
-    }
