@@ -8,6 +8,8 @@ import scala.jdk.CollectionConverters.*
 
 class OptionDecoder[T](decoder: Decoder[T]) extends Decoder[Option[T]] {
 
+  override private[avro4s] def absentValue: Option[() => Option[T]] = Some(() => None)
+
   override def decode(schema: Schema): Any => Option[T] = {
     // nullables must be encoded with a union of 2 elements, one of which is null
     require(schema.getType == Schema.Type.UNION, {

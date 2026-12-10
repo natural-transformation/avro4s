@@ -151,8 +151,9 @@ AvroInputStream.binary[PersonV2].from(bytes).build(writerSchema, AvroSchema[Pers
 AvroInputStream.json[PersonV2].from(bytes).build(writerSchema, AvroSchema[PersonV2])
 ```
 
-Avro matches records by full name. If the record type itself was renamed, annotate the new class
-with `@AvroAlias("old.namespace.OldName")`.
+Avro matches records by name, without the namespace. If the record type itself was renamed, annotate
+the new class with `@AvroAlias("old.namespace.OldName")`. A class that only moved to another
+namespace needs no alias.
 
 `AvroInputStream.data[T].from(bytes).build` without a schema, and decoding a `GenericRecord`
 directly, match fields by name and then by `@AvroAlias`. A field missing from the data takes its

@@ -43,6 +43,9 @@ object SchemaEvolutionTest {
   @AvroNamespace("evolution") @AvroAlias("evolution.Person")
   case class AliasedCustomer(@AvroAlias("name") fullName: String)
 
+  @AvroName("Person") @AvroNamespace("elsewhere")
+  case class MovedPerson(name: String)
+
   @AvroName("Person") @AvroNamespace("evolution")
   case class PersonWithId(name: String, id: java.util.UUID = java.util.UUID.randomUUID())
 
@@ -151,6 +154,12 @@ class SchemaEvolutionTest extends AnyFunSuite with Matchers {
     }
     AvroInputStream.data[AliasedCustomer].from(bytes).buildWithReaderSchema(AvroSchema[AliasedCustomer])
       .iterator.toList shouldBe List(AliasedCustomer("ann"))
+  }
+
+  test("a record type that only moved to another namespace needs no alias") {
+    val bytes = data(PersonV1("ann"))
+    AvroInputStream.data[MovedPerson].from(bytes).buildWithReaderSchema(AvroSchema[MovedPerson])
+      .iterator.toList shouldBe List(MovedPerson("ann"))
   }
 
   // ---- binary and json (writer schema supplied by the caller) ----

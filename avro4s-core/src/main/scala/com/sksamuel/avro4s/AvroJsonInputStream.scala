@@ -1,11 +1,13 @@
 package com.sksamuel.avro4s
 
-import org.apache.avro.Schema
+import com.fasterxml.jackson.core.{JsonFactory, JsonToken}
+import org.apache.avro.{AvroTypeException, Schema}
 import org.apache.avro.generic.GenericDatumReader
 import org.apache.avro.io.DecoderFactory
 
 import java.io.InputStream
 import java.io.EOFException
+import scala.jdk.CollectionConverters.*
 import scala.util.{Failure, Try}
 
 /**
@@ -20,12 +22,35 @@ final case class AvroJsonInputStream[T](in: InputStream,
   def this(in: InputStream, writerSchema: Schema)(using decoder: Decoder[T]) = this(in, writerSchema, writerSchema)
 
   private val datumReader = new GenericDatumReader[AnyRef](writerSchema, readerSchema)
-  private val deserializer = DecoderFactory.get.jsonDecoder(writerSchema, in)
   private val decodeT = decoder.decode(readerSchema)
 
-  private def readOne = Try {
-    datumReader.read(null, deserializer)
+  // Reads one value. Created by the first read, because Avro parses the first token as soon as it
+  // creates its decoder, and a malformed first token is to be reported like any later one. A
+  // failure is kept: trying again would start in the middle of the malformed input.
+  private lazy val reader: Try[() => AnyRef] = Try {
+    if (AvroJsonInputStream.hasNoValues(writerSchema)) readWithoutValues()
+    else {
+      val deserializer = DecoderFactory.get.jsonDecoder(writerSchema, in)
+      () => datumReader.read(null, deserializer)
+    }
   }
+
+  // Avro's decoder moves on in the input only when it reads a value. For a writer record without
+  // any values it stays where it is, and returns the same record for ever. So each JSON object is
+  // taken from the input here, and stands for one record.
+  private def readWithoutValues(): () => AnyRef = {
+    val parser = new JsonFactory().createParser(in)
+    () => {
+      parser.nextToken() match {
+        case null => throw new EOFException
+        case JsonToken.START_OBJECT => parser.skipChildren()
+        case token => throw new AvroTypeException(s"Expected record-start. Got $token")
+      }
+      datumReader.read(null, DecoderFactory.get.jsonDecoder(writerSchema, "{}"))
+    }
+  }
+
+  private def readOne: Try[AnyRef] = reader.flatMap(read => Try(read()))
 
   // Reads until the end of the input. A failure other than the end of input, such as malformed
   // JSON or a writer schema that cannot be resolved to the reader schema, is returned and ends
@@ -64,6 +89,13 @@ final case class AvroJsonInputStream[T](in: InputStream,
 
 
 object AvroJsonInputStream {
+
+  // True for a record that holds nothing but other such records. A record that contains itself
+  // has no end, so it does not count.
+  private def hasNoValues(schema: Schema, parents: Set[String] = Set.empty): Boolean =
+    schema.getType == Schema.Type.RECORD && !parents(schema.getFullName) &&
+      schema.getFields.asScala.forall(field => hasNoValues(field.schema, parents + schema.getFullName))
+
   def apply[T](in: InputStream, writerSchema: Schema)(using decoder: Decoder[T]): AvroJsonInputStream[T] =
     new AvroJsonInputStream[T](in, writerSchema, writerSchema)
 }

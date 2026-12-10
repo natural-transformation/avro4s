@@ -1,0 +1,85 @@
+package com.sksamuel.avro4s.streams.input
+
+import com.sksamuel.avro4s.*
+import org.apache.avro.{AvroTypeException, Schema, SchemaBuilder}
+import org.scalatest.funsuite.AnyFunSuite
+import org.scalatest.matchers.should.Matchers
+
+import java.io.EOFException
+import scala.util.{Success, Try}
+
+object JsonInputStreamTest {
+  case class Reading(text: String = "fallback")
+  case class Outer(inner: Reading = Reading())
+
+  val readingSchema: Schema = AvroSchema[Reading]
+  // Older versions of the records above, without any values in them.
+  val emptySchema: Schema = SchemaBuilder.record("Reading").namespace(readingSchema.getNamespace).fields().endRecord()
+  val outerSchema: Schema = AvroSchema[Outer]
+  val emptyOuterSchema: Schema = SchemaBuilder.record("Outer").namespace(outerSchema.getNamespace).fields()
+    .name("inner").`type`(emptySchema).noDefault().endRecord()
+
+  val readingDecoder: Decoder[Reading] = Decoder[Reading]
+  val outerDecoder: Decoder[Outer] = Decoder[Outer]
+}
+
+/** Where a JSON stream starts, where it ends, and how it reports malformed JSON. */
+class JsonInputStreamTest extends AnyFunSuite with Matchers {
+  import JsonInputStreamTest.*
+
+  private def stream(json: String, writer: Schema): AvroInputStream[Reading] =
+    AvroInputStream.json[Reading](using readingDecoder).from(json.getBytes("UTF-8")).build(writer, readingSchema)
+
+  // More than any input here holds, so that an endless iterator fails the test instead of hanging it.
+  private def read(json: String, writer: Schema): List[Try[Reading]] = stream(json, writer).tryIterator.take(10).toList
+
+  test("a writer record without values gives one value per JSON object") {
+    for ((json, count) <- Seq("" -> 0, "  " -> 0, "{}" -> 1, "{}{}" -> 2, "{}\n{ } {}" -> 3))
+      withClue(s"'$json': ") {
+        read(json, emptySchema) shouldBe List.fill(count)(Success(Reading("fallback")))
+        stream(json, emptySchema).iterator.take(10).toList shouldBe List.fill(count)(Reading("fallback"))
+      }
+  }
+
+  test("a writer record that only holds a record without values") {
+    val json = """{"inner":{}} {"inner":{}}"""
+    AvroInputStream.json[Outer](using outerDecoder).from(json.getBytes("UTF-8")).build(emptyOuterSchema, outerSchema)
+      .iterator.take(10).toList shouldBe List(Outer(), Outer())
+  }
+
+  test("a writer record whose fields the reader does not have") {
+    val writer = SchemaBuilder.record("Reading").namespace(readingSchema.getNamespace).fields().requiredInt("old").endRecord()
+    read("""{"old":1}{"old":2}""", writer) shouldBe List.fill(2)(Success(Reading("fallback")))
+  }
+
+  test("input that is not a JSON object, for a writer record without values, is one failure") {
+    for (json <- Seq("{", "[1]", "1 {}", "?")) withClue(s"'$json': ") {
+      val results = read(json, emptySchema)
+      results should have size 1
+      results.head.isFailure shouldBe true
+    }
+    read("{} ?", emptySchema).map(_.isSuccess) shouldBe List(true, false)
+    intercept[AvroTypeException](stream("[1]", emptySchema).iterator.next())
+  }
+
+  test("one value from a stream of records without values") {
+    def single(json: String) =
+      AvroJsonInputStream[Reading](new java.io.ByteArrayInputStream(json.getBytes("UTF-8")), emptySchema, readingSchema)(using readingDecoder).singleEntity
+    single("{}") shouldBe Success(Reading("fallback"))
+    single("").failed.get shouldBe an[EOFException]
+  }
+
+  test("a malformed first token is reported by the read, as a later one is") {
+    val good = """{"text":"a"}"""
+    for (bad <- Seq("?", "{\"text\":", "}")) withClue(s"'$bad': ") {
+      val first = stream(bad, readingSchema)
+      val results = first.tryIterator.take(10).toList
+      results should have size 1
+      // Reading again does not start in the middle of the malformed input.
+      first.tryIterator.take(10).toList.filter(_.isSuccess) shouldBe Nil
+      read(good + bad, readingSchema).map(_.isSuccess) shouldBe List(true, false)
+      val thrown = stream(bad, readingSchema)
+      intercept[Exception](thrown.iterator.next()).getClass shouldBe results.head.failed.get.getClass
+    }
+  }
+}

@@ -206,6 +206,24 @@ class CodecPreparationTest extends AnyFunSuite with Matchers {
     decode(current) shouldBe Evolved(1001, 2002, Some(3003))
   }
 
+  test("a record decoder that was used round trips through Java serialization") {
+    val olderSchema = SchemaBuilder.record("Evolved").fields().requiredInt("first").endRecord()
+    val older = new GenericData.Record(olderSchema)
+    older.put("first", 1001)
+    val currentSchema = AvroSchema[Evolved]
+    val current = ToRecord[Evolved](currentSchema).to(Evolved(1001, 2002, Some(3003)))
+    def check(decode: Any => Evolved): Unit = {
+      decode(older) shouldBe Evolved(1001, 7, None)
+      decode(current) shouldBe Evolved(1001, 2002, Some(3003))
+    }
+    // Both records leave something behind in a decoder: the default, and the decoder of another schema.
+    for (prepared <- Seq(olderSchema, currentSchema)) {
+      val decode = Decoder[Evolved].decode(prepared)
+      check(decode)
+      check(roundTrip(decode))
+    }
+  }
+
   test("ToRecord excludes prepared state from serialization and prepares lazily after restore") {
     val encoder = new StatefulEncoder
     val to = ToRecord[Int](schema)(using encoder)
