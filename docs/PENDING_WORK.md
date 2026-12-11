@@ -100,10 +100,9 @@ separate from codec changes when attributing performance results.
     magnolia `Param` objects as field values.
   - `TransientFieldDecoder` reuses one memoized Scala default for every record.
 - Pre-existing issues found while making the direct binary codecs. They still behave the same:
-  - Avro 1.12.2 keeps 2 to 5 KB for ever for each new schema object that its
-    generic reader sees. So a program that opens many data files without a reader
-    schema runs out of memory. The direct codecs do not meet it, except where they
-    fall back to the generic path. `new GenericData` for each reader avoids it.
+  - Recursive schemas can still be retained with Avro's fast reader disabled or
+    with `DefaultAwareDatumReader`. Streams and direct codec fallbacks use
+    `ReleasingData` to avoid retaining schemas in Avro's fast reader cache.
   - `ByteBufferHelper.asArray` returns the whole backing array, and ignores the
     position, the limit and the offset of the buffer.
   - Tuple encoders prepare element `i` with the schema of field `i`, but put values by

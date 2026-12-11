@@ -1,8 +1,8 @@
 package com.sksamuel.avro4s
 
 import org.apache.avro.Schema
-import org.apache.avro.generic.{GenericData, GenericDatumReader}
-import org.apache.avro.io.{BinaryDecoder, DatumReader, DecoderFactory}
+import org.apache.avro.generic.GenericDatumReader
+import org.apache.avro.io.{BinaryDecoder, DecoderFactory}
 
 import java.io.InputStream
 import scala.util.Try
@@ -41,7 +41,7 @@ class AvroBinaryInputStream[T] private[avro4s](in: InputStream,
 
   // The generic reader and decode function, built only for the generic path.
   private val datumReader =
-    if (directReader != null) null else new GenericDatumReader[Any](writerSchema, readerSchema, GenericData.get)
+    if (directReader != null) null else new GenericDatumReader[Any](writerSchema, readerSchema, ReleasingData)
   private val decodeT = if (directReader != null) null else decoder.decode(readerSchema)
 
   private def hasNextValue: Boolean = !avroDecoder.isEnd

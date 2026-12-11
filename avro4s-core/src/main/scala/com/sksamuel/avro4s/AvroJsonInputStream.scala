@@ -34,7 +34,8 @@ final case class AvroJsonInputStream[T](in: InputStream,
 
   private val arraySchema = Schema.createArray(writerSchema)
   private val jsonDecoder = DecoderFactory.get.jsonDecoder(arraySchema, "")
-  private val datumReader = new GenericDatumReader[java.util.List[AnyRef]](arraySchema, Schema.createArray(readerSchema))
+  private val datumReader =
+    new GenericDatumReader[java.util.List[AnyRef]](arraySchema, Schema.createArray(readerSchema), ReleasingData)
 
   // Avro does not look at the end of a value, and reads nothing at all for a record without values.
   // As the only element of an array, a value must be there and be complete.

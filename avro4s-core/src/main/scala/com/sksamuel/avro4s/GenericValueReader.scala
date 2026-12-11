@@ -33,7 +33,7 @@ private[avro4s] final class GenericValueReader(schema: Schema) extends Serializa
   // shared between threads. A lazy val publishes it safely.
   // It is not serializable, so it is rebuilt after deserialization.
   @transient private lazy val fastReader: DatumReader[Any] =
-    GenericData.get.getFastReaderBuilder.createDatumReader[Any](schema, schema)
+    ReleasingData.getFastReaderBuilder.createDatumReader[Any](schema, schema)
 
   def read(in: AvroDecoder): Any = if (leaf != null) leaf(in) else fastReader.read(null, in)
 }
