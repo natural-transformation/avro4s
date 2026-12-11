@@ -114,7 +114,8 @@ object Records:
       case Some(None) => JsonProperties.NULL_VALUE
       case Some(null) => JsonProperties.NULL_VALUE
       case Some(UserConvertedValue(jsonNode)) => UserConvertedValue(jsonNode)
-      case Some(other) => DefaultResolver(other, baseSchema)
+      case Some(other) =>
+        schemaFor.enumDefault(other.asInstanceOf[param.PType]).getOrElse(DefaultResolver(other, baseSchema))
     }
 
     // for a union the type that has a default must be first (including null as an explicit default)

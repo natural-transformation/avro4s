@@ -56,6 +56,9 @@ trait SchemaFor[T] extends Serializable {
 
   def defaultValueConverter: Option[T => AnyRef] = None
 
+  // A renamed enum case needs its derived symbol, including inside an Option.
+  private[avro4s] def enumDefault(value: T): Option[CustomUnionWithEnumDefault] = None
+
 }
 
 object SchemaFor
