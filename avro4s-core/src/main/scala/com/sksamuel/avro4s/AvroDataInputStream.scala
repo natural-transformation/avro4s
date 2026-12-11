@@ -4,7 +4,6 @@ import java.io.InputStream
 
 import org.apache.avro.{AvroRuntimeException, Schema}
 import org.apache.avro.file.DataFileStream
-import org.apache.avro.generic.GenericData
 import org.apache.avro.io.DatumReader
 
 import scala.util.{Failure, Success, Try}
@@ -41,7 +40,7 @@ class AvroDataInputStream[T](in: InputStream,
 
   // A null writer schema is replaced by the schema in the file; a null reader schema means "same as writer".
   private val datumReader: DatumReader[Any] =
-    GenericData.get.createDatumReader(writerSchema.orNull, readerSchema.orNull).asInstanceOf[DatumReader[Any]]
+    ReleasingData.createDatumReader(writerSchema.orNull, readerSchema.orNull).asInstanceOf[DatumReader[Any]]
 
   private val dataFileReader = new DataFileStream[Any](in, datumReader)
   private val decodeT = readerSchema.map(decoder.decode)

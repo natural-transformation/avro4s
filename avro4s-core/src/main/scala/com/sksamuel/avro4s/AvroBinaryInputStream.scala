@@ -1,7 +1,7 @@
 package com.sksamuel.avro4s
 
 import org.apache.avro.Schema
-import org.apache.avro.generic.{GenericData, GenericDatumReader}
+import org.apache.avro.generic.GenericDatumReader
 import org.apache.avro.io.{DatumReader, DecoderFactory}
 
 import java.io.InputStream
@@ -27,7 +27,7 @@ class AvroBinaryInputStream[T](in: InputStream,
                                readerSchema: Schema)
                               (using decoder: Decoder[T]) extends AvroInputStream[T] {
 
-  private val datumReader = new GenericDatumReader[Any](writerSchema, readerSchema, GenericData.get)
+  private val datumReader = new GenericDatumReader[Any](writerSchema, readerSchema, ReleasingData)
   private val avroDecoder = DecoderFactory.get().binaryDecoder(in, null)
   private val decodeT = decoder.decode(readerSchema)
 
