@@ -96,6 +96,9 @@ object CharSequenceDecoder extends Decoder[CharSequence]:
       case b: Array[Byte] => new Utf8(b)
       case bytes: ByteBuffer => new Utf8(ByteBufferHelper.asArray(bytes))
       case fixed: GenericFixed => new Utf8(fixed.bytes())
+      case other =>
+        val kind = if (other == null) "null" else other.getClass.getName
+        throw new Avro4sDecodingException(s"Unsupported type $kind for CharSequenceDecoder", other)
     }
   }
 
@@ -119,6 +122,9 @@ object UTF8Decoder extends Decoder[Utf8] :
       case b: Array[Byte] => new Utf8(b)
       case bytes: ByteBuffer => new Utf8(ByteBufferHelper.asArray(bytes))
       case fixed: GenericFixed => new Utf8(fixed.bytes())
+      case other =>
+        val kind = if (other == null) "null" else other.getClass.getName
+        throw new Avro4sDecodingException(s"Unsupported type $kind for UTF8Decoder", other)
     }
   }
 
@@ -168,3 +174,21 @@ object GenericFixedStringDecoder extends Decoder[String] :
       }
     }
   }
+
+/**
+  * Opt-in removal of trailing NUL characters for FIXED string schemas only.
+  * Fixed has no original text length: genuine trailing NULs are indistinguishable
+  * from zero padding and are removed too. Other schema types retain StringDecoder behavior.
+  */
+object ZeroPaddedStringDecoder extends Decoder[String] {
+  override def decode(schema: Schema): Any => String = {
+    val decode = StringDecoder.decode(schema)
+    if (schema.getType != Schema.Type.FIXED) decode
+    else value => {
+      val text = decode(value)
+      var end = text.length
+      while (end > 0 && text.charAt(end - 1) == 0) end -= 1
+      if (end == text.length) text else text.substring(0, end)
+    }
+  }
+}
