@@ -37,3 +37,16 @@ for records. Encoding failures occur before append and are unwrapped; invalid
 generic data is still reported as `DataFileWriter.AppendWriteException`. A failed
 value does not prevent subsequent valid values from being written. The public
 container writer continues to accept generic Avro data directly.
+
+## Kafka serde resource cleanup
+
+`GenericSerde` closes each successfully built input/output stream even when the
+codec or iterator fails. Cleanup uses Scala `Using.resource`: an ordinary close
+failure is suppressed behind an ordinary read/write failure; a close failure
+following successful work is reported. Scala's standard exception-severity rules
+apply when fatal errors are involved.
+
+Binary serialization still uses its direct, in-memory writer and needs no stream
+to close. Serialized bytes, tombstones, lazy codec preparation and per-call
+concurrency isolation are unchanged. Closing the serde itself remains a no-op:
+there is no persistent input or output stream owned by the serde.
