@@ -1,0 +1,14 @@
+{
+  "type": "record",
+  "name": "Shirt",
+  "namespace": "com.sksamuel.avro4s.enums",
+  "fields": [
+    {"name": "id", "type": "int"},
+    {"name": "size", "type": {"type": "enum", "name": "Size", "symbols": ["Tiny", "Small", "Medium", "Large"]}},
+    {"name": "colour", "type": {"type": "enum", "name": "Colour", "symbols": ["Red", "Yellow", "Green", "Blue"]}},
+    {"name": "heat", "type": {"type": "enum", "name": "Temperature", "symbols": ["cool", "mild", "warm"]}},
+    {"name": "spare", "type": ["null", "Size"]},
+    {"name": "sizes", "type": {"type": "array", "items": "Size"}},
+    {"name": "colours", "type": {"type": "map", "values": "Colour"}}
+  ]
+}

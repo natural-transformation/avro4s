@@ -1,0 +1,102 @@
+external/derived: 0 Small Red cool Medium  first=Green,second=Blue
+external/derived: 1 Medium Green warm none Medium first=Blue,second=Red
+external/derived: 2 Large Blue cool Small Large,Small first=Red,second=Green
+external/derived: 3 Small Red warm none Small,Medium,Large first=Green,second=Blue
+external/derived: 4 Medium Green cool Large  first=Blue,second=Red
+external/derived: 5 Large Blue warm none Large first=Red,second=Green
+external/derived: 6 Small Red cool Medium Small,Medium first=Green,second=Blue
+external/derived: 7 Medium Green warm none Medium,Large,Small first=Blue,second=Red
+external/derived: 8 Large Blue cool Small  first=Red,second=Green
+external/derived: 9 Small Red warm none Small first=Green,second=Blue
+external/derived: 10 Medium Green cool Large Medium,Large first=Blue,second=Red
+external/derived: 11 Large Blue warm none Large,Small,Medium first=Red,second=Green
+external/grown: 0 Small Red cool Medium  first=Green,second=Blue
+external/grown: error
+external/grown: error
+external/grown: error
+external/grown: 4 Small Red warm Medium  first=Green,second=Blue
+external/grown: error
+external/grown: error
+external/grown: error
+external/grown: error
+external/grown: error
+external/grown: error
+external/grown: error
+external/mixed: 0 Small Red cool Medium  first=Green,second=Blue
+external/mixed: 1 Medium Green warm none Medium first=Blue,second=Red
+external/mixed: 2 Large Blue cool Small Large,Small first=Red,second=Green
+external/mixed: 3 Small Red warm none Small,Medium,Large first=Green,second=Blue
+external/mixed: 4 Medium Green cool Large  first=Blue,second=Red
+external/mixed: 5 Large Blue warm none Large first=Red,second=Green
+external/mixed: 6 Small Red cool Medium Small,Medium first=Green,second=Blue
+external/mixed: 7 Medium Green warm none Medium,Large,Small first=Blue,second=Red
+external/mixed: 8 Large Blue cool Small  first=Red,second=Green
+external/mixed: 9 Small Red warm none Small first=Green,second=Blue
+external/mixed: 10 Medium Green cool Large Medium,Large first=Blue,second=Red
+external/mixed: 11 Large Blue warm none Large,Small,Medium first=Red,second=Green
+external/renamed: 0 Small Red cool Medium  first=Green,second=Blue
+external/renamed: 1 Medium Green warm none Medium first=Blue,second=Red
+external/renamed: 2 Large Blue cool Small Large,Small first=Red,second=Green
+external/renamed: 3 Small Red warm none Small,Medium,Large first=Green,second=Blue
+external/renamed: 4 Medium Green cool Large  first=Blue,second=Red
+external/renamed: 5 Large Blue warm none Large first=Red,second=Green
+external/renamed: 6 Small Red cool Medium Small,Medium first=Green,second=Blue
+external/renamed: 7 Medium Green warm none Medium,Large,Small first=Blue,second=Red
+external/renamed: 8 Large Blue cool Small  first=Red,second=Green
+external/renamed: 9 Small Red warm none Small first=Green,second=Blue
+external/renamed: 10 Medium Green cool Large Medium,Large first=Blue,second=Red
+external/renamed: 11 Large Blue warm none Large,Small,Medium first=Red,second=Green
+external/reordered: 0 Small Red cool Medium  first=Green,second=Blue
+external/reordered: 1 Medium Green warm none Medium first=Blue,second=Red
+external/reordered: 2 Large Blue cool Small Large,Small first=Red,second=Green
+external/reordered: 3 Small Red warm none Small,Medium,Large first=Green,second=Blue
+external/reordered: 4 Medium Green cool Large  first=Blue,second=Red
+external/reordered: 5 Large Blue warm none Large first=Red,second=Green
+external/reordered: 6 Small Red cool Medium Small,Medium first=Green,second=Blue
+external/reordered: 7 Medium Green warm none Medium,Large,Small first=Blue,second=Red
+external/reordered: 8 Large Blue cool Small  first=Red,second=Green
+external/reordered: 9 Small Red warm none Small first=Green,second=Blue
+external/reordered: 10 Medium Green cool Large Medium,Large first=Blue,second=Red
+external/reordered: 11 Large Blue warm none Large,Small,Medium first=Red,second=Green
+external/shrunk: error
+external/shrunk: error
+external/shrunk: error
+external/shrunk: error
+external/shrunk: error
+external/shrunk: error
+external/shrunk: error
+external/shrunk: error
+external/shrunk: error
+external/shrunk: error
+external/shrunk: error
+external/shrunk: error
+released/derived: 0 Small Red warm Medium  first=Green,second=Blue
+released/derived: 1 Medium Green cool none Small first=Blue,second=Red
+released/derived: 2 Large Blue warm Small Small,Medium first=Red,second=Green
+released/derived: 3 Small Red cool none Small,Medium,Large first=Green,second=Blue
+released/derived: 4 Medium Green warm Large  first=Blue,second=Red
+released/derived: 5 Large Blue cool none Small first=Red,second=Green
+released/grown: 0 Small Red warm Medium  first=Green,second=Blue
+released/grown: 1 Medium Green cool none Small first=Blue,second=Red
+released/grown: 2 Large Blue warm Small Small,Medium first=Red,second=Green
+released/grown: 3 Small Red cool none Small,Medium,Large first=Green,second=Blue
+released/grown: 4 Medium Green warm Large  first=Blue,second=Red
+released/grown: 5 Large Blue cool none Small first=Red,second=Green
+released/mixed: 0 Small Red warm Medium  first=Green,second=Blue
+released/mixed: 1 Medium Green cool none Small first=Blue,second=Red
+released/mixed: 2 Large Blue warm Small Small,Medium first=Red,second=Green
+released/mixed: 3 Small Red cool none Small,Medium,Large first=Green,second=Blue
+released/mixed: 4 Medium Green warm Large  first=Blue,second=Red
+released/mixed: 5 Large Blue cool none Small first=Red,second=Green
+released/renamed: 0 Small Red warm Medium  first=Green,second=Blue
+released/renamed: 1 Medium Green cool none Small first=Blue,second=Red
+released/renamed: 2 Large Blue warm Small Small,Medium first=Red,second=Green
+released/renamed: 3 Small Red cool none Small,Medium,Large first=Green,second=Blue
+released/renamed: 4 Medium Green warm Large  first=Blue,second=Red
+released/renamed: 5 Large Blue cool none Small first=Red,second=Green
+released/reordered: 0 Small Red warm Medium  first=Green,second=Blue
+released/reordered: 1 Medium Green cool none Small first=Blue,second=Red
+released/reordered: 2 Large Blue warm Small Small,Medium first=Red,second=Green
+released/reordered: 3 Small Red cool none Small,Medium,Large first=Green,second=Blue
+released/reordered: 4 Medium Green warm Large  first=Blue,second=Red
+released/reordered: 5 Large Blue cool none Small first=Red,second=Green

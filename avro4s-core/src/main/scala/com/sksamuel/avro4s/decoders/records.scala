@@ -2,7 +2,7 @@ package com.sksamuel.avro4s.decoders
 
 import com.sksamuel.avro4s.encoders.FieldEncoder
 import com.sksamuel.avro4s.typeutils.Annotations
-import com.sksamuel.avro4s.{Avro4sDecodingException, Decoder, Encoder, ImmutableRecord}
+import com.sksamuel.avro4s.{Avro4sDecodingException, Decoder, Encoder, ImmutableRecord, UnfitEnumException}
 import org.apache.avro.Schema
 import org.apache.avro.generic.IndexedRecord
 
@@ -184,7 +184,7 @@ class SchemaFieldDecoder[T](param: magnolia1.CaseClass.Param[Decoder, T], schema
     try {
       decode.apply(value)
     } catch {
-      case ex: MissingFieldException => throw ex
+      case ex: (MissingFieldException | UnfitEnumException) => throw ex
       case NonFatal(ex) => scalaDefault().getOrElse(throw ex)
     }
 

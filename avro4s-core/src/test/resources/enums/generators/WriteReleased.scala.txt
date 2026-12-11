@@ -1,0 +1,52 @@
+// Writes the files in ../released with a released version of avro4s, and to ../read-by-released.txt what
+// that version reads in the data files here. Run it in a project with Shirt.scala. See ../README.md.
+package com.sksamuel.avro4s.enums
+
+import com.sksamuel.avro4s.*
+import org.apache.avro.Schema
+import org.apache.avro.file.DataFileStream
+import org.apache.avro.generic.{GenericDatumReader, GenericRecord}
+
+import java.io.ByteArrayOutputStream
+import java.nio.file.{Files, Path, Paths}
+import scala.jdk.CollectionConverters.*
+import scala.util.Try
+
+@main def writeReleased(enums: String): Unit = {
+  val out = Files.createDirectories(Paths.get(enums, "released"))
+  val encoder = Encoder[Shirt]
+  val decoder = Decoder[Shirt]
+
+  def schema(name: String): Schema =
+    new Schema.Parser().parse(Files.readString(Paths.get(enums, "schemas", s"$name.avsc")))
+
+  def write(name: String): Unit = {
+    val formats = Seq("avro" -> AvroOutputStream.data[Shirt](schema(name), encoder),
+      "bin" -> AvroOutputStream.binary[Shirt](schema(name), encoder), "json" -> AvroOutputStream.json[Shirt](schema(name), encoder))
+    for ((extension, builder) <- formats if extension != "json" || name == "reordered") {
+      val bytes = new ByteArrayOutputStream()
+      val stream = builder.to(bytes).build()
+      Shirt.all.foreach(stream.write(_))
+      stream.close()
+      Files.write(out.resolve(s"$name.$extension"), bytes.toByteArray)
+    }
+  }
+
+  // Each record on its own, so that one that cannot be read does not hide the others.
+  def read(file: Path): Seq[String] = {
+    val stream = new DataFileStream[GenericRecord](Files.newInputStream(file), new GenericDatumReader[GenericRecord]())
+    try stream.iterator.asScala.map(record => Try(decoder.decode(stream.getSchema)(record)).fold(_ => "error", _.line)).toList
+    finally stream.close()
+  }
+
+  // shrunk has fewer symbols than there are cases: no version of 5.x can write that.
+  Seq("derived", "reordered", "renamed", "grown", "mixed").foreach(write)
+
+  val files = Seq("external", "released").flatMap(dir => Files.list(Paths.get(enums, dir)).iterator.asScala.toSeq.sorted)
+  val readings = files.filter(_.toString.endsWith(".avro")).flatMap { file =>
+    val name = s"${file.getParent.getFileName}/${file.getFileName.toString.stripSuffix(".avro")}"
+    read(file).map(line => s"$name: $line")
+  }
+  Files.writeString(Paths.get(enums, "read-by-released.txt"), readings.mkString("", "\n", "\n"))
+  println(s"${readings.size} records")
+}

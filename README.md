@@ -163,9 +163,124 @@ timestamp or a time, and the same scale for a decimal. JSON streams fail if they
 directly, match fields by name and then by `@AvroAlias`. A field missing from the data takes its
 Scala default, or `None` for an `Option`; otherwise decoding fails with an error naming the field.
 Timestamps and decimals are read in the unit and type they were written in. But a `LocalDateTime` or
-`LocalTime` in a data file needs a reader schema. So does an enum whose symbols have changed: without
-one, the file's symbols are matched by position, and a value can be read as another one without an
-error. These paths do not apply the other Avro resolution rules, such as enum defaults.
+`LocalTime` in a data file needs a reader schema. So does an enum whose symbols have changed, unless
+it is [matched by name](#enums). These paths do not apply the other Avro resolution rules, such as
+enum defaults.
+
+### Enums
+
+A sealed trait of case objects, or a Scala 3 enum whose cases have no parameters, is an Avro enum.
+The codecs that avro4s 5.x derives match its symbols **by position**: the first symbol of the schema
+stands for the first case, whatever its name. With a schema that has the symbols in another order than
+the derived schema, or new symbols among them, values are read and written as other values, without an
+error.
+
+To match the symbols by name, as Avro does, add a codec to the companion object:
+
+```scala
+enum Size { case Small, Large }
+
+object Size {
+  given Codec[Size] = EnumCodec(EnumMapping.ByName)
+}
+```
+
+Then a symbol stands for the case with that name (its `@AvroName`, if it has one) or with that
+`@AvroAlias`. A symbol without a case is an error, or the default value of the field that it is in. (If
+the schema has no symbol for any of the cases, it is always an error.) A case without a symbol cannot be
+written.
+
+- If avro4s has already written data with this enum, [find out](#old-enum-data) first if it has to be
+  converted. Data with wrong symbols is read as other values, without an error.
+- If other programs with avro4s read or write the same data, change all of them at the same time. One
+  that still matches by position can read the new data as other values, without an error.
+- Put the codec in the companion object. Anywhere else, import it with `.given` in each file that
+  derives a codec of a type with that enum in it. Where it is missing, the enum is matched by position,
+  without an error. A sealed trait that extends another one needs a codec of its own. If the cases are in
+  other objects, put the companion object after them in the file.
+- The enum must not say `derives Encoder` or `derives Decoder` too. From Scala 3.7, those go first.
+- With a reader schema, Avro matches the symbols before avro4s sees them: by name, without aliases.
+- The derived schema ignores the `@AvroName` of a case in a Scala 3 enum that extends `java.lang.Enum`,
+  and an `@AvroName` that is the name of the enum itself. There, the symbol of the case is its name in
+  Scala (in a `java.lang.Enum`: its `toString`). To use the derived schema, give such a case an
+  `@AvroAlias` with that symbol.
+
+The next major version will match by name. `EnumMapping.LegacyPositional` keeps the old way.
+
+#### Old enum data
+
+Data that avro4s wrote by position can have wrong symbols in it. Neither the data nor its schema says so:
+another program, or another version of the same program, can write the same bytes with the same schema
+and mean something else. So convert only data that you know avro4s wrote by position, and the data of
+each version of the program that wrote it on its own. A codec reads such data right if it reads each
+symbol that this version wrote as the case that it meant.
+
+1. Let that version print which symbol it writes for each case: with its version of avro4s, and without
+   a codec by name. `schema` is the schema of the enum that it gives to avro4s. (For a sealed trait, list
+   the cases yourself. If you cannot run that version any more, find out from data that has each case in
+   it, and that you know the values of.)
+
+   ```scala
+   for (size <- Size.values) println(s"$size is written as ${Encoder[Size].encode(schema)(size)}")
+   ```
+
+2. In the program of today, write down what each printed symbol means, with one entry for each line of
+   step 1. Then let the codec by name read these symbols, with the same `schema`:
+
+   ```scala
+   val meaning = Map("Large" -> Size.Small, "Small" -> Size.Large)
+   val byName = EnumCodec[Size](EnumMapping.ByName).decode(schema)
+   // By identity: a case object can be equal to another one.
+   val misread = meaning.filterNot((symbol, size) => Try(byName(new GenericData.EnumSymbol(schema, symbol))).toOption.exists(_ eq size))
+   ```
+
+   If `misread` is empty, the codec by name reads the data right, and you are done. Do not conclude it
+   from the names or the order of the cases: for example, a case can have an `@AvroName` that is the name
+   of another case.
+
+   - A case that is new since then is not in the data. Leave it out.
+   - A case that is gone since then is read as the default of its field, or as an error. If you want
+     another value for it, give it the case of today that it means; step 2 then asks you to convert.
+   - A case that has another name today can get an `@AvroAlias` with the symbol that it was written as.
+     Then avro4s reads the data right. Other programs still read the symbols as they are; convert the data
+     if they matter.
+   - This holds when the data is read without a reader schema, or with one that has each symbol of
+     step 1. Avro ignores aliases when it reads with a reader schema. With an enum default in it, a symbol
+     that it does not have is read as that default, without an error.
+
+3. Otherwise, convert the data. In the companion object, replace the codec by a decoder that reads each
+   symbol as what it means, and an encoder by name. (Before Scala 3.7, the old codec would go first.)
+
+   ```scala
+   object Size {
+     // The meaning of step 2.
+     private val meaning = Map("Large" -> Size.Small, "Small" -> Size.Large)
+
+     given Decoder[Size] = schema => {
+       // Only for data of the version of step 1. Another schema is surely other data.
+       require(schema.getEnumSymbols == java.util.List.of("Large", "Small"), s"Not the schema of the old data: $schema")
+       symbol => meaning(symbol.toString)
+     }
+     given Encoder[Size] = EnumCodec(EnumMapping.ByName)
+   }
+   ```
+
+   Read each file with a stream of its own, without a reader schema or with the schema that it was
+   written with: `.build` for data files, and `.build(schema, schema)` for binary and JSON. (A decoder
+   that is prepared once for data of several schemas, such as one `FromRecord`, does not check the
+   schema of each record.) Write the data to new files.
+
+4. Put the codec by name back. Let the program of today read the new files, and compare with what the
+   version that wrote the old files reads in them. Replace the old files only if they are the same. Do
+   not convert a file twice: that can make its values wrong again.
+
+Two more examples of why only the codecs can say it:
+
+- `enum Rank extends java.lang.Enum[Rank] { case Low; @AvroSortPriority(10) case High }` has the derived
+  schema `Low, High`, but avro4s 5.3.0 writes `Low` as `High`, and `High` as `Low`. Versions before 5.2.1
+  do not: they ignore the annotations on the cases of a Scala 3 enum.
+- In nested sealed traits, the order of the cases also depends on the names of the objects and packages
+  that they are in.
 
 **Note**: Although the library is published under the group ID `com.natural-transformation`, the package imports remain the same as the original Avro4s library (`com.sksamuel.avro4s`). This ensures backward compatibility with existing codebases, requiring no changes to import statements.
 

@@ -26,16 +26,23 @@ usage compatible with Java 21. Supporting 25 does not replace support for 21.
    decoding, indexed-sequence encoding and map presizing had regressions or
    inconclusive measurements. Revisit only with a new hypothesis and evidence
    across empty, small and large inputs.
-5. **Fix the case-object enum decoder (tests first, separate from benchmark
-   changes).** In `decoders/sealedtraits.scala`:
-   - Symbols map to subtypes by position in the schema passed to `decode`, not
-     by name. Prepared with writer symbols `[Red, Purple, Green]` for a trait of
-     `Red` and `Green`, `Purple` decodes as `Green` and `Green` throws
-     `NoSuchElementException` (reproduced 2026-12-08). The encoder maps them by
-     position too. The fix gets its own pull request.
-   - Every decoded value prepares the subtype decoder again
-     (`tc.decode(value.getSchema)`); `SealedTraitBenchmarks.decodeSealed`
-     includes that cost. Prepare once per symbol, then measure.
+5. **Match enum symbols by name by default, in the next major version.** The
+   derived codecs of 5.x match them by position (`EnumMapping.LegacyPositional`),
+   so a schema with its symbols in another order gives other values without an
+   error. `EnumCodec(EnumMapping.ByName)` is opt-in until then (decided
+   2026-12-10). `EnumFixtureTest` pins both with files from a released version.
+   Three things in derived schemas then need a change too. An `@AvroName` of a case
+   that is also the name of its enum is ignored. A Scala 3 enum that extends
+   `java.lang.Enum` gets the schema of a Java enum, without `@AvroName` and
+   `@AvroSortPriority`; with the second, the derived codec writes wrong symbols. The
+   default of an enum field is the Scala name of the case, and not its `@AvroName`.
+   A Java enum that an older version of Avro generated is read by name, but not yet
+   in an `Either`: `TypeGuardedDecoding` does not know it.
+6. **Speed up the positional case-object enum decoder (tests first).** In
+   `decoders/sealedtraits.scala`, every decoded value prepares the subtype decoder
+   again (`tc.decode(value.getSchema)`); `SealedTraitBenchmarks.decodeSealed`
+   includes that cost. Prepare once per symbol, then measure. The decoder by name
+   does so already.
 
 For every Scala optimization, add tests/benchmarks first, measure the unchanged
 baseline, implement the candidate, then retain it only when correctness and the
@@ -88,6 +95,12 @@ separate from codec changes when attributing performance results.
   - A data file with a `LocalDateTime` or `LocalTime` needs a reader schema. The
     decoders know only avro4s's own logical type objects, and a schema from a
     file does not have those.
+  - A case of a Scala 3 enum with parameters is written as a symbol, so its
+    parameters are lost. `EnumCodec` does not compile for such an enum; the
+    derived encoder writes it.
+  - The cats decoders of `NonEmptyList`, `NonEmptyVector` and `NonEmptyChain` give
+    the schema of the array to the decoder of the elements. So records and enums
+    in them can be written but not read.
   - `RecordDecoder` turns a `GenericData.EnumSymbol` into a case class by passing
     magnolia `Param` objects as field values.
   - `TransientFieldDecoder` reuses one memoized Scala default for every record.
