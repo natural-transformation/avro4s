@@ -31,10 +31,11 @@ usage compatible with Java 21. Supporting 25 does not replace support for 21.
    so a schema with its symbols in another order gives other values without an
    error. `EnumCodec(EnumMapping.ByName)` is opt-in until then (decided
    2026-12-10). `EnumFixtureTest` pins both with files from a released version.
-   Two things in derived schemas then need a change too: an `@AvroName` of a case
-   that is also the name of its enum is ignored, and a Scala 3 enum that extends
+   Three things in derived schemas then need a change too. An `@AvroName` of a case
+   that is also the name of its enum is ignored. A Scala 3 enum that extends
    `java.lang.Enum` gets the schema of a Java enum, without `@AvroName` and
-   `@AvroSortPriority`. With the second, the derived codec writes wrong symbols.
+   `@AvroSortPriority`; with the second, the derived codec writes wrong symbols. The
+   default of an enum field is the Scala name of the case, and not its `@AvroName`.
 6. **Speed up the positional case-object enum decoder (tests first).** In
    `decoders/sealedtraits.scala`, every decoded value prepares the subtype decoder
    again (`tc.decode(value.getSchema)`); `SealedTraitBenchmarks.decodeSealed`

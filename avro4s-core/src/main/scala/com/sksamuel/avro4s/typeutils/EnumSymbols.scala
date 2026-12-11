@@ -3,6 +3,7 @@ package com.sksamuel.avro4s.typeutils
 import com.sksamuel.avro4s.{Avro4sConfigurationException, AvroName}
 import magnolia1.SealedTrait
 import org.apache.avro.Schema
+import org.apache.avro.specific.SpecificData
 
 import scala.jdk.CollectionConverters.*
 
@@ -49,12 +50,15 @@ private[avro4s] object EnumSymbols {
     * Each case with its name and its aliases. No symbol can stand for two cases.
     *
     * A case can have an `@AvroName` that the derived schema ignores, because it is the name of the enum
-    * too. Then the symbol that the derived schema has for the case counts as an alias.
+    * too. Then the symbol that the derived schema has for the case counts as an alias, unless another case
+    * has that name. (With two cases of one name there is no derived schema, so it wrote no data.)
     */
   def cases[F[_], T](ctx: SealedTrait[F, T]): Seq[EnumCase[F, T]] = {
-    val cases = names(ctx).map { (st, derivedName) =>
-      val annotations = Annotations(st.annotations)
-      EnumCase(st, Names(st.typeInfo, annotations).name, annotations.aliases :+ derivedName)
+    val derivedNames = names(ctx)
+    val ownNames = derivedNames.map((st, _) => Names(st.typeInfo, Annotations(st.annotations)).name)
+    val cases = derivedNames.zip(ownNames).map { case ((st, derivedName), name) =>
+      val aliases = Annotations(st.annotations).aliases
+      EnumCase(st, name, if (ownNames.contains(derivedName)) aliases else aliases :+ derivedName)
     }
     val symbols = cases.flatMap(_.symbols.distinct)
     val ambiguous = symbols.diff(symbols.distinct).distinct
@@ -63,6 +67,10 @@ private[avro4s] object EnumSymbols {
         s"More than one case of ${ctx.typeInfo.full} has the name or the alias ${ambiguous.mkString(", ")}")
     cases
   }
+
+  /** A symbol, and the name that Avro gives it in an enum of Java if it is a word of Java: `default$` for `default`. */
+  def spellings(symbol: String): Seq[String] =
+    if (SpecificData.RESERVED_WORDS.contains(symbol)) Seq(symbol, symbol + "$") else Seq(symbol)
 
   def requireEnum(schema: Schema): Unit =
     if (schema.getType != Schema.Type.ENUM)

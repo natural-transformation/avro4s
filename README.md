@@ -185,16 +185,22 @@ object Size {
 ```
 
 Then a symbol stands for the case with that name (its `@AvroName`, if it has one) or with that
-`@AvroAlias`. A symbol without a case is an error, or the default value of the field that it is in. A
-case without a symbol cannot be written.
+`@AvroAlias`. A symbol without a case is an error, or the default value of the field that it is in. (If
+the schema has no symbol for any of the cases, it is always an error.) A case without a symbol cannot be
+written.
 
 - If avro4s has already written data with such a schema, [convert it](#old-enum-data) first. By name,
   it is read as other values, without an error.
+- If other programs with avro4s read or write data with such a schema, change all of them at the same
+  time. One that still matches by position reads the new data as other values, without an error.
 - Put the codec in the companion object. Anywhere else, import it with `.given` in each file that
   derives a codec of a type with that enum in it. Where it is missing, the enum is matched by position,
   without an error.
 - The enum must not say `derives Encoder` or `derives Decoder` too. From Scala 3.7, those go first.
 - With a reader schema, Avro matches the symbols before avro4s sees them: by name, without aliases.
+- For a Scala 3 enum that extends `java.lang.Enum`, the derived schema ignores `@AvroName` and
+  `@AvroSortPriority`. Give it a schema with the names of the cases. With `@AvroSortPriority`, data in
+  the derived schema has to be converted too.
 
 The next major version will match by name. `EnumMapping.LegacyPositional` keeps the old way.
 
@@ -206,8 +212,10 @@ wrote them**. The data does not say that. Another program can write the same byt
 say. So convert only data that you know avro4s wrote by position, and only with the cases it had then:
 
 1. Make a copy of the enum as it was in that program: the same cases, in the same order, with the same
-   `@AvroSortPriority`. In the companion object of the enum, replace the codec by one that reads with the
-   copy, and one that writes by name. Do not keep the old codec: before Scala 3.7, it goes first.
+   `@AvroSortPriority`. `AvroSchema[OldSize].getEnumSymbols` must be the list that
+   `AvroSchema[Size].getEnumSymbols` is in that program. (For nested sealed traits, that can take other
+   priorities.) In the companion object of the enum, replace the codec by one that reads with the copy,
+   and one that writes by name. Do not keep the old codec: before Scala 3.7, it goes first.
 
    ```scala
    enum OldSize { case Small, Large }

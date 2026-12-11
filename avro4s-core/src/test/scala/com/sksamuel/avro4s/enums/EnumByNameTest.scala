@@ -3,6 +3,7 @@ package com.sksamuel.avro4s.enums
 import com.sksamuel.avro4s.*
 import org.apache.avro.{Schema, SchemaBuilder}
 import org.apache.avro.generic.GenericData
+import org.apache.avro.specific.SpecificData
 import org.scalatest.funsuite.AnyFunSuite
 import org.scalatest.matchers.should.Matchers
 
@@ -18,10 +19,26 @@ object EnumByNameTest {
   case class Cars(main: Option[Speed], others: List[Speed], named: Map[String, Speed])
   case class DefaultCars(main: Option[Speed] = None, others: List[Speed] = Nil)
 
+  // The name of the first one is a word of Java.
+  enum Tempo { @AvroName("default") case Normal; case Fast, Slow }
+  object Tempo {
+    given Codec[Tempo] = EnumCodec(EnumMapping.ByName)
+  }
+  case class Song(speed: Tempo)
+  case class DefaultSong(speed: Tempo = Tempo.Slow)
+
   // A case with the name of its enum, which has no annotation itself.
   enum State { @AvroName("State") case Ready; case Idle }
   // Both have the same annotation.
   @AvroName("Mode") enum Setting { @AvroName("Mode") case On; case Off }
+  // The same, and another case has the name that the first one has in Scala.
+  enum Door { @AvroName("Door") case Open; @AvroName("Open") case Ajar }
+  enum Lock { @AvroName("Open") case Ajar; @AvroName("Lock") case Open }
+  // The same, but an alias. The derived schema has the symbol Open too, and means the case Open by it.
+  enum Gate { @AvroName("Gate") case Open; @AvroAlias("Open") case Ajar }
+  // Here the annotations say the same of two cases.
+  enum Lid { @AvroName("Lid") case Open; @AvroName("Lid") case Ajar }
+  enum Tap { @AvroName("Tap") case Open; @AvroAlias("Tap") case Ajar }
   val state: Codec[State] = EnumCodec(EnumMapping.ByName)
   val setting: Codec[Setting] = EnumCodec(EnumMapping.ByName)
 }
@@ -60,6 +77,23 @@ class EnumByNameTest extends AnyFunSuite with Matchers {
     // Not its default, Slow.
     FromRecord[DefaultCar](schema).from(written) shouldBe DefaultCar(Speed.Fast)
     FromRecord[DefaultCar](AvroSchema[DefaultCar]).from(written) shouldBe DefaultCar(Speed.Fast)
+  }
+
+  test("a symbol that is a word of Java, and enums of Java in all forms that Avro has") {
+    val schema = recordSchema("speed" -> pace)
+    for ((name, expected) <- Seq("default" -> Tempo.Normal, "Fast" -> Tempo.Fast, "Slow" -> Tempo.Slow)) {
+      val constant = Pace.valueOf(SpecificData.mangle(name))
+      val values = Seq[AnyRef](symbol(pace, name), constant, OldPace.valueOf(constant.name),
+        // What Avro makes of it when it copies a specific record to a generic one: a symbol `default$`.
+        GenericData.get.deepCopy(pace, constant))
+      for (value <- values) withClue(s"$value of ${value.getClass}: ") {
+        Decoder[Tempo].decode(pace)(value) shouldBe expected
+        val written = record(schema, "speed" -> value)
+        FromRecord[Song](schema).from(written) shouldBe Song(expected)
+        // Not its default, Slow.
+        FromRecord[DefaultSong](schema).from(written) shouldBe DefaultSong(expected)
+      }
+    }
   }
 
   // ---- schemas without any symbol of the cases ----
@@ -114,6 +148,30 @@ class EnumByNameTest extends AnyFunSuite with Matchers {
     val settings = SchemaBuilder.enumeration("Mode").symbols("Off", "Mode")
     setting.encode(settings)(Setting.On) shouldBe symbol(settings, "Mode")
     setting.decode(settings)(symbol(settings, "Mode")) shouldBe Setting.On
+  }
+
+  test("a case with the name of its enum leaves its own name to another case that asks for it") {
+    def check[T](codec: Codec[T], enumName: String)(open: T, ajar: T): Unit =
+      for (symbols <- Seq(enumName, "Open").permutations) withClue(s"$symbols: ") {
+        val schema = SchemaBuilder.enumeration(enumName).symbols(symbols*)
+        for ((value, name) <- Seq(open -> enumName, ajar -> "Open")) {
+          codec.encode(schema)(value) shouldBe symbol(schema, name)
+          codec.decode(schema)(symbol(schema, name)) shouldBe value
+        }
+      }
+    check(EnumCodec[Door](EnumMapping.ByName), "Door")(Door.Open, Door.Ajar)
+    check(EnumCodec[Lock](EnumMapping.ByName), "Lock")(Lock.Open, Lock.Ajar)
+  }
+
+  test("two cases cannot both have the name of their enum, or the name that the derived schema has for one of them") {
+    def rejects[T](codec: Codec[T], schema: Schema, name: String): Unit =
+      for (prepare <- Seq(() => codec.encode(schema), () => codec.decode(schema)))
+        intercept[Avro4sConfigurationException](prepare()).getMessage should endWith(s" has the name or the alias $name")
+    rejects(EnumCodec[Lid](EnumMapping.ByName), SchemaBuilder.enumeration("Lid").symbols("Lid", "Open", "Ajar"), "Lid")
+    rejects(EnumCodec[Tap](EnumMapping.ByName), SchemaBuilder.enumeration("Tap").symbols("Tap", "Open", "Ajar"), "Tap")
+    // 5.x wrote this symbol for the case Open. The alias would read it as Ajar.
+    AvroSchema[Gate].getEnumSymbols shouldBe java.util.List.of("Open", "Ajar")
+    rejects(EnumCodec[Gate](EnumMapping.ByName), AvroSchema[Gate], "Open")
   }
 
   test("a case with the name of its enum has its own name in the derived schema, and that fits too") {

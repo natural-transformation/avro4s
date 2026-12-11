@@ -12,8 +12,8 @@ enum EnumMapping {
   /**
     * A symbol stands for the case with that name, or with that `@AvroAlias`. The name of a case is its
     * `@AvroName`, if it has one. The order of the symbols does not matter. To read a symbol without a
-    * case is an error, or gives the default value of the field that it is in. To write a case without a
-    * symbol is an error.
+    * case is an error, or gives the default value of the field that it is in. It is always an error if the
+    * schema has no symbol for any of the cases. To write a case without a symbol is an error.
     *
     * With a reader schema, Avro matches the symbols before avro4s sees them: by name too, but without
     * the aliases.
