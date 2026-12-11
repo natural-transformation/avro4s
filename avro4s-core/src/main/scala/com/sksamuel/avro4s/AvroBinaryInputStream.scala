@@ -34,8 +34,6 @@ class AvroBinaryInputStream[T] private[avro4s](in: InputStream,
   def this(in: InputStream, writerSchema: Schema, readerSchema: Schema)(using decoder: Decoder[T]) =
     this(in, writerSchema, readerSchema, DecoderFactory.get().binaryDecoder(in, null))
 
-  FieldSchemas.requireCompatibleUnits(writerSchema, readerSchema)
-
   // Reads T straight from the bytes when the schemas are equal. Null means the generic path.
   // It takes the place of the decode function: the decoder is prepared once per stream,
   // and a failure fails this constructor.
@@ -44,7 +42,11 @@ class AvroBinaryInputStream[T] private[avro4s](in: InputStream,
 
   // The generic reader and decode function, built only for the generic path.
   private val datumReader =
-    if (directReader != null) null else new GenericDatumReader[Any](writerSchema, readerSchema, ReleasingData)
+    if (directReader != null) null
+    else {
+      FieldSchemas.requireCompatibleUnits(writerSchema, readerSchema)
+      new GenericDatumReader[Any](writerSchema, readerSchema, ReleasingData)
+    }
   private val decodeT = if (directReader != null) null else decoder.decode(readerSchema)
 
   private def hasNextValue: Boolean = !avroDecoder.isEnd

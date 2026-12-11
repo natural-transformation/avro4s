@@ -77,8 +77,17 @@ class ScalarsTemporalSafetyTest extends AnyFunSuite with Matchers {
           case `microsSchema` => Try(checked(BigInt(instant.getEpochSecond) * 1000000L + instant.getNano / 1000L))
           case _ => Try(checked(BigInt(instant.getEpochSecond) * 1000000000L + instant.getNano))
         }
-        sameOutcome(encodeInstant(instant), java.lang.Long.valueOf(expected.get))
-        sameOutcome(encodeLocal(LocalDateTime.ofInstant(instant, ZoneOffset.UTC)), java.lang.Long.valueOf(expected.get))
+        val local = LocalDateTime.ofInstant(instant, ZoneOffset.UTC)
+        expected match {
+          case scala.util.Success(n) =>
+            encodeInstant(instant) shouldBe java.lang.Long.valueOf(n)
+            encodeLocal(local) shouldBe java.lang.Long.valueOf(n)
+          case scala.util.Failure(_: ArithmeticException) =>
+            // HotSpot can omit the message of a frequently thrown overflow.
+            intercept[ArithmeticException](encodeInstant(instant))
+            intercept[ArithmeticException](encodeLocal(local))
+          case scala.util.Failure(other) => throw other
+        }
       }
     }
     val timestamp = Timestamp.from(Instant.ofEpochSecond(1765200000L, 123456789))

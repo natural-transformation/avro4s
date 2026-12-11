@@ -50,13 +50,17 @@ class AvroDataInputStream[T](in: InputStream,
   private val directReader = new DirectDataFileReader[T](datumReader, readerSchema, decoder)
   private val dataFileReader = new DataFileStream[Any](in, directReader)
 
-  readerSchema.foreach(schema => FieldSchemas.requireCompatibleUnits(dataFileReader.getSchema, schema))
-
   // With a reader schema, prepare once, right after the header is read.
   // The direct reader replaces the decode function when it applies, so the decoder
   // is still prepared exactly once, and a preparation failure fails this constructor.
   private val decodeT: Option[Any => T] =
-    readerSchema.flatMap(schema => if (directReader.prepareGiven()) None else Some(decoder.decode(schema)))
+    readerSchema.flatMap { schema =>
+      if (directReader.prepareGiven()) None
+      else {
+        FieldSchemas.requireCompatibleUnits(dataFileReader.getSchema, schema)
+        Some(decoder.decode(schema))
+      }
+    }
 
   // Without a reader schema, decode with the file's writer schema, prepared once for the stream.
   // A lazy val keeps no failed result: a failed preparation fails again on the next record.
