@@ -27,6 +27,23 @@ object EnumByNameTest {
   case class Song(speed: Tempo)
   case class DefaultSong(speed: Tempo = Tempo.Slow)
 
+  enum Volume { case Quiet, Loud }
+  object Volume {
+    given Codec[Volume] = EnumCodec(EnumMapping.ByName)
+  }
+  case class Radio(volume: Volume = Volume.Quiet)
+  // Enums of Java. Their constants have the names that Avro knows, and other texts.
+  enum JavaVolume extends java.lang.Enum[JavaVolume] {
+    case Quiet, Loud, Odd
+    override def toString: String = s"very $name"
+  }
+  enum OtherVolume extends java.lang.Enum[OtherVolume] {
+    case QUIET, LOUD
+    override def toString: String = name.toLowerCase.capitalize
+  }
+
+  enum Noise extends java.lang.Enum[Noise] { @AvroName("loud") @AvroAlias("Loud") @AvroSortPriority(-1) case Loud; case Soft }
+
   // A case with the name of its enum, which has no annotation itself.
   enum State { @AvroName("State") case Ready; case Idle }
   // Both have the same annotation.
@@ -70,6 +87,18 @@ class EnumByNameTest extends AnyFunSuite with Matchers {
     Decoder[Speed].decode(pace)(Pace.Slow) shouldBe Speed.Slow
   }
 
+  test("an enum of Java without a schema is a symbol too, by the name of the constant and not by its text") {
+    Decoder[Volume].decode(pace)(JavaVolume.Loud) shouldBe Volume.Loud
+    val schema = recordSchema("volume" -> pace)
+    def read(value: Any) = FromRecord[Radio](schema).from(record(schema, "volume" -> value))
+    read(JavaVolume.Loud) shouldBe Radio(Volume.Loud)
+    // A constant without a case. Others have one, so the field has its default.
+    intercept[Avro4sDecodingException](Decoder[Volume].decode(pace)(JavaVolume.Odd)).getMessage should include("the symbol Odd")
+    read(JavaVolume.Odd) shouldBe Radio(Volume.Quiet)
+    // None of the constants has one.
+    for (value <- Seq[Any](OtherVolume.LOUD, java.time.DayOfWeek.MONDAY)) intercept[Avro4sConfigurationException](read(value))
+  }
+
   test("an enum of Java in a record") {
     val schema = recordSchema("speed" -> pace)
     val written = record(schema, "speed" -> Pace.Fast)
@@ -82,17 +111,34 @@ class EnumByNameTest extends AnyFunSuite with Matchers {
   test("a symbol that is a word of Java, and enums of Java in all forms that Avro has") {
     val schema = recordSchema("speed" -> pace)
     for ((name, expected) <- Seq("default" -> Tempo.Normal, "Fast" -> Tempo.Fast, "Slow" -> Tempo.Slow)) {
-      val constant = Pace.valueOf(SpecificData.mangle(name))
-      val values = Seq[AnyRef](symbol(pace, name), constant, OldPace.valueOf(constant.name),
-        // What Avro makes of it when it copies a specific record to a generic one: a symbol `default$`.
-        GenericData.get.deepCopy(pace, constant))
-      for (value <- values) withClue(s"$value of ${value.getClass}: ") {
+      for (value <- forms(name)) withClue(s"$value of ${value.getClass}: ") {
         Decoder[Tempo].decode(pace)(value) shouldBe expected
         val written = record(schema, "speed" -> value)
         FromRecord[Song](schema).from(written) shouldBe Song(expected)
         // Not its default, Slow.
         FromRecord[DefaultSong](schema).from(written) shouldBe DefaultSong(expected)
       }
+    }
+    // Only such a symbol has two names.
+    intercept[Avro4sDecodingException](Decoder[Tempo].decode(pace)(symbol(pace, "Fast$")))
+  }
+
+  /** A symbol in each form that Avro has. */
+  private def forms(name: String): Seq[AnyRef] = {
+    val constant = Pace.valueOf(SpecificData.mangle(name))
+    // The last one is what Avro makes of the constant when it copies a specific record to a generic one.
+    Seq(symbol(pace, name), constant, OldPace.valueOf(constant.name), GenericData.get.deepCopy(pace, constant))
+  }
+
+  test("an enum of Java that does not fit is an error in all its forms, also with a decoder for another schema") {
+    val schema = recordSchema("volume" -> pace)
+    // It has the same name, and symbols that fit.
+    val other = recordSchema("volume" -> SchemaBuilder.enumeration("Pace").namespace(pace.getNamespace).symbols("Quiet", "Loud"))
+    for (prepared <- Seq(schema, other)) {
+      val from = FromRecord[Radio](prepared)
+      for (name <- Seq("Fast", "default"); value <- forms(name)) withClue(s"$value of ${value.getClass}: ")(
+        // Not its default, Quiet.
+        intercept[Avro4sConfigurationException](from.from(record(schema, "volume" -> value))).getMessage should include("[Fast, Slow, default"))
     }
   }
 
@@ -137,6 +183,15 @@ class EnumByNameTest extends AnyFunSuite with Matchers {
     for (values <- Seq(Seq("main" -> symbol(other, "Warp"), "others" -> java.util.List.of()), Seq("others" -> java.util.List.of(symbol(other, "Warp")))))
       intercept[Avro4sConfigurationException](Decoder[DefaultCars].decode(many)(record(many, values*)))
     Decoder[DefaultCars].decode(many)(record(many, "others" -> java.util.List.of())) shouldBe DefaultCars()
+  }
+
+  test("an enum that extends java.lang.Enum, with the names in Scala as aliases") {
+    // As in all versions 5.x, the derived schema ignores the annotations.
+    val schema = AvroSchema[Noise]
+    schema.getEnumSymbols shouldBe java.util.List.of("Loud", "Soft")
+    val codec: Codec[Noise] = EnumCodec(EnumMapping.ByName)
+    for (value <- Noise.values) codec.decode(schema)(codec.encode(schema)(value)) shouldBe value
+    codec.encode(schema)(Noise.Loud) shouldBe symbol(schema, "Loud")
   }
 
   // ---- a case with the name of its enum ----

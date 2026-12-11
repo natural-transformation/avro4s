@@ -75,7 +75,4 @@ private[avro4s] object EnumSymbols {
   def requireEnum(schema: Schema): Unit =
     if (schema.getType != Schema.Type.ENUM)
       throw new Avro4sConfigurationException(s"The schema of an enum must be an enum, but it is $schema")
-
-  /** False when a schema has no symbol for any of the cases. Then it is not a schema of this enum at all. */
-  def fits(cases: Seq[EnumCase[?, ?]], schema: Schema): Boolean = cases.exists(_.symbolIn(schema).isDefined)
 }

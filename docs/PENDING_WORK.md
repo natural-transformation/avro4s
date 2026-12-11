@@ -36,6 +36,8 @@ usage compatible with Java 21. Supporting 25 does not replace support for 21.
    `java.lang.Enum` gets the schema of a Java enum, without `@AvroName` and
    `@AvroSortPriority`; with the second, the derived codec writes wrong symbols. The
    default of an enum field is the Scala name of the case, and not its `@AvroName`.
+   A Java enum that an older version of Avro generated is read by name, but not yet
+   in an `Either`: `TypeGuardedDecoding` does not know it.
 6. **Speed up the positional case-object enum decoder (tests first).** In
    `decoders/sealedtraits.scala`, every decoded value prepares the subtype decoder
    again (`tc.decode(value.getSchema)`); `SealedTraitBenchmarks.decodeSealed`

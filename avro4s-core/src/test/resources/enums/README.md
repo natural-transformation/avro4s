@@ -12,7 +12,8 @@ Files for `EnumFixtureTest`, written by programs that are not the code under tes
 
 fastavro is an implementation of Avro in Python. It shares no code with the Avro library for Java,
 which avro4s uses. The versions 5.0.13, 5.1.0, 5.2.0, 5.2.1 and 5.3.0 of avro4s were compared on 11
-December 2026. They write the same bytes and read the same values, so there are files of one only.
+December 2026. They write the same bytes and read the same values, so there are files of one only. (That
+is not so for a Scala 3 enum with annotations on its cases: the versions before 5.2.1 ignore them.)
 
 The schemas:
 

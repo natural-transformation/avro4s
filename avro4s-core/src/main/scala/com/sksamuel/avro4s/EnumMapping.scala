@@ -22,14 +22,17 @@ enum EnumMapping {
 
   /**
     * The first symbol stands for the first case, and so on, whatever their names are. The cases have the
-    * order of the symbols in the derived schema, `AvroSchema[T]`.
+    * order of the symbols in the derived schema, `AvroSchema[T]`. (Not in an enum that extends
+    * `java.lang.Enum`: there, the `@AvroSortPriority` of a case counts, but the derived schema ignores it.)
     *
-    * This is what the derived codecs of avro4s 5.x do. With a schema that has the symbols in another
-    * order, or new symbols among them, values are read and written as other values, without an error.
+    * This is what the derived codecs of avro4s 5.x do. (Before 5.2.1, they ignored the annotations on the
+    * cases of a Scala 3 enum.) With a schema that has the symbols in another order, or new symbols among
+    * them, values are read and written as other values, without an error.
     *
-    * Use it only to read data that avro4s wrote by position, with an enum that has the same cases in the
-    * same order as in the program that wrote it. Give no reader schema, or the schema that the data was
-    * written with. With any other, Avro has already matched the symbols by name.
+    * Use it only for data that avro4s wrote by position, with an enum that has the same cases in the same
+    * order as in the program that wrote it. Give no reader schema, or the schema that the data was written
+    * with. With any other, Avro has already matched the symbols by name. To convert such data, see
+    * "Old enum data" in the README.
     */
   case LegacyPositional
 }

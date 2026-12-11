@@ -6,6 +6,8 @@ import com.sksamuel.avro4s.typeutils.{EnumOrdering, EnumSymbols}
 import org.apache.avro.generic.{GenericData, GenericEnumSymbol}
 import magnolia1.SealedTrait
 
+import scala.jdk.CollectionConverters.*
+
 object SealedTraits {
 
   // The mapping of the derived decoders. In the next major version it becomes ByName.
@@ -46,28 +48,39 @@ object SealedTraits {
       }.toMap
 
       { value =>
-        val found = genericSymbol(value, schema)
-        val (symbol, decode) = decoderForSymbol.getOrElse(found.toString, throw unknown(found))
-        decode(if (found.toString == symbol) found else new GenericData.EnumSymbol(found.getSchema, symbol))
+        val name = symbolOf(value)
+        val (symbol, decode) = decoderForSymbol.getOrElse(name, throw unknown(value, name, decoderForSymbol.keySet))
+        // The decoders of the cases only know the symbols of generic records.
+        decode(value match {
+          case found: GenericData.EnumSymbol if name == symbol => found
+          case found: GenericEnumSymbol[?] => new GenericData.EnumSymbol(found.getSchema, symbol)
+          case _ => new GenericData.EnumSymbol(schema, symbol)
+        })
       }
     }
 
-    // A specific record has enums of Java in it. The decoders of the cases only know the symbols of generic records.
-    private def genericSymbol(value: Any, schema: Schema): GenericData.EnumSymbol = value match {
-      case symbol: GenericData.EnumSymbol => symbol
-      case symbol: GenericEnumSymbol[?] => new GenericData.EnumSymbol(symbol.getSchema, symbol.toString)
-      // Older versions of Avro generated enums without that interface.
-      case constant: java.lang.Enum[?] => new GenericData.EnumSymbol(schema, constant.name)
+    // A specific record has enums of Java in it. Those that older versions of Avro generated are not a GenericEnumSymbol.
+    private def symbolOf(value: Any): String = value match {
+      case symbol: GenericEnumSymbol[?] => symbol.toString
+      case constant: java.lang.Enum[?] => constant.name
       case _ => throw new Avro4sDecodingException(s"The value $value is not an enum symbol, as ${ctx.typeInfo.full} needs", value)
     }
 
-    private def unknown(value: GenericData.EnumSymbol): Avro4sException = {
-      val schema = value.getSchema
-      val message = s"${ctx.typeInfo.full} has no case for the symbol $value"
-      if (EnumSymbols.fits(cases, schema))
+    // All symbols of the enum that a value is of, and the name of that enum.
+    private def enumOf(value: Any): (Seq[String], String) = value match {
+      case symbol: GenericEnumSymbol[?] => (symbol.getSchema.getEnumSymbols.asScala.toSeq, symbol.getSchema.getFullName)
+      case constant: java.lang.Enum[?] =>
+        val javaEnum = constant.getDeclaringClass
+        (javaEnum.getEnumConstants.toSeq.map(_.name), javaEnum.getName)
+    }
+
+    private def unknown(value: Any, name: String, known: Set[String]): Avro4sException = {
+      val (symbols, enumName) = enumOf(value)
+      val message = s"${ctx.typeInfo.full} has no case for the symbol $name"
+      if (symbols.exists(known))
         new Avro4sDecodingException(s"$message. Its cases are ${cases.map(_.name).mkString(", ")}", value)
       else new UnfitEnumException(
-        s"$message, and for none of the symbols ${schema.getEnumSymbols} of ${schema.getFullName}. " +
+        s"$message, and for none of the symbols ${symbols.mkString("[", ", ", "]")} of $enumName. " +
           s"Its cases are ${cases.map(_.name).mkString(", ")}. Add an @AvroAlias to them")
     }
   }
