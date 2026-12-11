@@ -2,7 +2,7 @@ package com.sksamuel.avro4s
 
 import org.apache.avro.Schema
 import org.apache.avro.generic.{GenericData, GenericDatumReader}
-import org.apache.avro.io.{DatumReader, DecoderFactory}
+import org.apache.avro.io.{BinaryDecoder, DatumReader, DecoderFactory}
 
 import java.io.InputStream
 import scala.util.Try
@@ -19,29 +19,43 @@ import scala.util.Try
   *
   * @param in           the input stream to read from
   * @param writerSchema the schema that was used to write the data
+  * @param avroDecoder  the Avro decoder that reads `in`, or reads in place the array that `in` wraps
   * @param decoder      a mapping from the base avro type to an instance of T
   * @see https://avro.apache.org/docs/current/spec.html#binary_encoding
   */
-class AvroBinaryInputStream[T](in: InputStream,
-                               writerSchema: Schema,
-                               readerSchema: Schema)
-                              (using decoder: Decoder[T]) extends AvroInputStream[T] {
+class AvroBinaryInputStream[T] private[avro4s](in: InputStream,
+                                               writerSchema: Schema,
+                                               readerSchema: Schema,
+                                               avroDecoder: BinaryDecoder)
+                                              (using decoder: Decoder[T]) extends AvroInputStream[T] {
 
-  private val datumReader = new GenericDatumReader[Any](writerSchema, readerSchema, GenericData.get)
-  private val avroDecoder = DecoderFactory.get().binaryDecoder(in, null)
-  private val decodeT = decoder.decode(readerSchema)
+  /** Reads `in` through Avro's buffered binary decoder. */
+  def this(in: InputStream, writerSchema: Schema, readerSchema: Schema)(using decoder: Decoder[T]) =
+    this(in, writerSchema, readerSchema, DecoderFactory.get().binaryDecoder(in, null))
 
-  private val _iter = new Iterator[Any] {
-    override def hasNext: Boolean = !avroDecoder.isEnd
-    override def next(): Any = datumReader.read(null, avroDecoder)
-  }
+  // Reads T straight from the bytes when the schemas are equal. Null means the generic path.
+  // It takes the place of the decode function: the decoder is prepared once per stream,
+  // and a failure fails this constructor.
+  private val directReader: DirectReader[T] =
+    if (DirectStreamReading.applies(writerSchema, readerSchema)) decoder.directReader(readerSchema) else null
+
+  // The generic reader and decode function, built only for the generic path.
+  private val datumReader =
+    if (directReader != null) null else new GenericDatumReader[Any](writerSchema, readerSchema, GenericData.get)
+  private val decodeT = if (directReader != null) null else decoder.decode(readerSchema)
+
+  private def hasNextValue: Boolean = !avroDecoder.isEnd
+
+  private def nextValue(): T =
+    if (directReader != null) DirectStreamReading.read(directReader, avroDecoder)
+    else decodeT(datumReader.read(null, avroDecoder))
 
   /**
     * Returns an iterator for the values of T in the stream.
     */
   override def iterator: Iterator[T] = new Iterator[T] {
-    override def hasNext: Boolean = _iter.hasNext
-    override def next(): T = decodeT(_iter.next())
+    override def hasNext: Boolean = hasNextValue
+    override def next(): T = nextValue()
   }
 
   /**
@@ -51,10 +65,10 @@ class AvroBinaryInputStream[T](in: InputStream,
   override def tryIterator: Iterator[Try[T]] = new Iterator[Try[T]] {
     var last: Option[Try[T]] = None
 
-    override def hasNext: Boolean = _iter.hasNext && last.fold(true)(_.isSuccess)
+    override def hasNext: Boolean = hasNextValue && last.fold(true)(_.isSuccess)
 
     override def next(): Try[T] = {
-      val next = Try(decodeT(_iter.next()))
+      val next = Try(nextValue())
       last = Option(next)
       next
     }

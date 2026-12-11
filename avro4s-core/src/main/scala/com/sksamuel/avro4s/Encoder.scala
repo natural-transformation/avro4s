@@ -44,6 +44,23 @@ trait Encoder[T] extends Serializable {
   def encode(schema: Schema): T => AnyRef
 
   /**
+    * Returns a [[DirectWriter]] that writes values of T straight to an Avro binary
+    * encoder, byte for byte as Avro's generic writer writes the result of
+    * `encode(schema)`, without building that generic value.
+    *
+    * Binary and data output streams use it. JSON streams do not. The default takes
+    * the generic path for every value: it prepares `encode(schema)` once and writes its
+    * result with Avro's generic writer. So a custom encoder works without it.
+    * The built-in encoders override it.
+    *
+    * An override must meet the contract described on [[DirectWriter]]: the same bytes
+    * as the generic path, the same preparation errors as `encode(schema)`, thread-safe,
+    * serializable when its encode functions are, and nothing written that outlives a
+    * failure.
+    */
+  def directWriter(schema: Schema): DirectWriter[T] = new GenericFallbackWriter(this, schema)
+
+  /**
     * Returns an [[Encoder[U]] by applying a function that maps a U
     * to an T, before encoding as an T using this encoder.
     */
@@ -52,6 +69,9 @@ trait Encoder[T] extends Serializable {
       val encodeT = self.encode(schema)
       u => encodeT(f(u))
     }
+
+    override def directWriter(schema: Schema): DirectWriter[U] =
+      new ContramapDirectWriter(self.directWriter(schema), f)
   }
 }
 

@@ -1,6 +1,6 @@
 package com.sksamuel.avro4s.encoders
 
-import com.sksamuel.avro4s.Encoder
+import com.sksamuel.avro4s.{DirectWriter, Encoder}
 import com.sksamuel.avro4s.avroutils.SchemaHelper
 import org.apache.avro.Schema
 
@@ -21,4 +21,14 @@ trait EitherEncoders:
           case Right(r) => encodeB(r)
         }
       }
+    }
+
+    // The same checks and preparation order as encode.
+    override def directWriter(schema: Schema): DirectWriter[Either[A, B]] = {
+      require(schema.isUnion)
+      val leftSchema = SchemaHelper.extractEitherLeftSchema(schema)
+      val rightSchema = SchemaHelper.extractEitherRightSchema(schema)
+      val left = a.directWriter(leftSchema)
+      val right = b.directWriter(rightSchema)
+      new EitherDirectWriter(this, schema, left, right)
     }

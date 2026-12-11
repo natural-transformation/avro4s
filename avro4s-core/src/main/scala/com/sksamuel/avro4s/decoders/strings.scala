@@ -1,8 +1,8 @@
 package com.sksamuel.avro4s.decoders
 
-import com.sksamuel.avro4s.avroutils.ByteBufferHelper
-import com.sksamuel.avro4s.{Avro4sConfigurationException, Avro4sDecodingException, Decoder}
-import org.apache.avro.generic.GenericFixed
+import com.sksamuel.avro4s.avroutils.{ByteBufferHelper, UuidText}
+import com.sksamuel.avro4s.{Avro4sConfigurationException, Avro4sDecodingException, Decoder, DirectReader}
+import org.apache.avro.generic.{GenericData, GenericFixed}
 import org.apache.avro.util.Utf8
 import org.apache.avro.Schema
 
@@ -13,7 +13,55 @@ trait StringDecoders:
   given Decoder[String] = StringDecoder
   given Decoder[Utf8] = UTF8Decoder
   given Decoder[CharSequence] = CharSequenceDecoder
-  given Decoder[UUID] = StringDecoder.map(UUID.fromString)
+  given Decoder[UUID] = UUIDDecoder
+
+private[decoders] object DirectStrings:
+  /**
+    * True when the generic path reads this schema as a fresh Utf8.
+    * With `avro.java.string = String` it reads a java.lang.String instead.
+    * Mirrors `FastReaderBuilder.createStringReader` (Avro 1.12.2).
+    */
+  def readsFreshUtf8(schema: Schema): Boolean =
+    DirectReader.isPlain(schema, Schema.Type.STRING) &&
+      GenericData.StringType.String.name != schema.getProp(GenericData.STRING_PROP)
+
+  /**
+    * Reads a STRING datum as a String. The generic path builds a Utf8 and then its String.
+    * `BinaryDecoder.readString()` decodes through the decoder's own scratch Utf8, so only
+    * the String is allocated. The text is the same: both decode the bytes as UTF-8.
+    * That scratch Utf8 grows and never shrinks, so an open stream keeps the bytes of its longest text.
+    */
+  val stringReader: DirectReader[String] = DirectReader.of(_.readString())
+
+  /** Reads a STRING datum as a fresh Utf8, as the generic path does. Shared: it holds no state. */
+  val utf8Reader: DirectReader[Utf8] = DirectReader.of(_.readString(null))
+
+/**
+  * A [[Decoder]] for UUIDs. It accepts every input that [[StringDecoder]] accepts.
+  *
+  * A [[Utf8]] in the canonical 36 character form is parsed from its bytes, so no
+  * String is built. Any other Utf8 goes through `UUID.fromString(utf8.toString)`,
+  * so lenient forms and malformed input behave exactly as they do there.
+  */
+object UUIDDecoder extends Decoder[UUID] :
+  override def decode(schema: Schema): Any => UUID = {
+    val decodeString = StringDecoder.decode(schema)
+    { value =>
+      value match {
+        case utf8: Utf8 =>
+          val uuid = UuidText.parseOrNull(utf8.getBytes, utf8.getByteLength)
+          if (uuid != null) uuid else UUID.fromString(utf8.toString)
+        case _ => UUID.fromString(decodeString(value))
+      }
+    }
+  }
+
+  // Reads the text as a String, then parses it. For the canonical form UUID.fromString
+  // returns the same value as the Utf8 parser above, and every other text takes
+  // UUID.fromString on both paths. The String is the only temporary object.
+  override def directReader(schema: Schema): DirectReader[UUID] =
+    if (DirectReader.isPlain(schema, Schema.Type.STRING)) DirectReader.mapped(DirectStrings.stringReader, UUID.fromString)
+    else super.directReader(schema)
 
 /**
   * A [[Decoder]] for Strings that pattern matches on the incoming type to decode.
@@ -34,6 +82,11 @@ object StringDecoder extends Decoder[String] :
     }
   }
 
+  // A STRING datum is read straight into a String. BYTES and FIXED fall back.
+  override def directReader(schema: Schema): DirectReader[String] =
+    if (DirectReader.isPlain(schema, Schema.Type.STRING)) DirectStrings.stringReader
+    else super.directReader(schema)
+
 object CharSequenceDecoder extends Decoder[CharSequence]:
   override def decode(schema: Schema): Any => CharSequence = { string =>
     string match {
@@ -45,6 +98,12 @@ object CharSequenceDecoder extends Decoder[CharSequence]:
       case fixed: GenericFixed => new Utf8(fixed.bytes())
     }
   }
+
+  // The generic path returns its fresh Utf8 as it is. readString(null) also returns a fresh Utf8.
+  override def directReader(schema: Schema): DirectReader[CharSequence] =
+    // DirectReader is invariant; the shared Utf8 reader returns Utf8s, which are CharSequences.
+    if (DirectStrings.readsFreshUtf8(schema)) DirectStrings.utf8Reader.asInstanceOf[DirectReader[CharSequence]]
+    else super.directReader(schema)
 
 /**
   * A [[Decoder]] for UTF8 that pattern matches on the incoming type to decode.
@@ -62,6 +121,11 @@ object UTF8Decoder extends Decoder[Utf8] :
       case fixed: GenericFixed => new Utf8(fixed.bytes())
     }
   }
+
+  // The generic path returns its fresh Utf8 as it is. readString(null) also returns a fresh Utf8.
+  override def directReader(schema: Schema): DirectReader[Utf8] =
+    if (DirectStrings.readsFreshUtf8(schema)) DirectStrings.utf8Reader
+    else super.directReader(schema)
 
 object StrictStringDecoder extends Decoder[String] :
   override def decode(schema: Schema): Any => String = schema.getType match {

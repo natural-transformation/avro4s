@@ -2,6 +2,7 @@ package com.sksamuel.avro4s.decoders
 
 import com.sksamuel.avro4s.avroutils.ByteBufferHelper
 import com.sksamuel.avro4s.{Avro4sDecodingException, Decoder}
+import com.sksamuel.avro4s.{DirectReader, GenericValueReader}
 import org.apache.avro.Schema
 
 import java.nio.ByteBuffer
@@ -26,6 +27,13 @@ object ArrayByteDecoder extends Decoder[Array[Byte]] :
     }
   }
 
+  // A FIXED datum is a GenericData.Fixed on the generic path, and its byte array is returned.
+  // A BYTES datum is a ByteBuffer whose whole backing array is returned. Both arrays are fresh.
+  override def directReader(schema: Schema): DirectReader[Array[Byte]] =
+    if (DirectReader.isPlain(schema, Schema.Type.FIXED)) DirectBytes.fixed(schema)
+    else if (DirectReader.isPlain(schema, Schema.Type.BYTES)) DirectReader.of(GenericValueReader.readByteArray)
+    else super.directReader(schema)
+
 object ByteBufferDecoder extends Decoder[ByteBuffer] :
   override def decode(schema: Schema): Any => ByteBuffer = { value =>
     value match {
@@ -35,6 +43,13 @@ object ByteBufferDecoder extends Decoder[ByteBuffer] :
       case _ => throw new Avro4sDecodingException(s"ByteBufferDecoder cannot decode '$value'", value)
     }
   }
+
+  // BYTES: the generic path returns the fresh ByteBuffer that readBytes(null) allocates,
+  // and so does this reader. FIXED: the generic path wraps the fresh bytes of its Fixed.
+  override def directReader(schema: Schema): DirectReader[ByteBuffer] =
+    if (DirectReader.isPlain(schema, Schema.Type.BYTES)) DirectReader.of(_.readBytes(null))
+    else if (DirectReader.isPlain(schema, Schema.Type.FIXED)) DirectReader.mapped(DirectBytes.fixed(schema), ByteBuffer.wrap)
+    else super.directReader(schema)
 
 /**
   * A Strict [[Decoder]] for byte arays that only works if the schema is FIXED.
@@ -49,4 +64,18 @@ object FixedByteArrayDecoder extends Decoder[Array[Byte]] :
         case fixed: org.apache.avro.generic.GenericFixed => fixed.bytes
         case _ => throw new Avro4sDecodingException(s"FixedByteArrayDecoder cannot decode '$value'", value)
       }
+    }
+
+  override def directReader(schema: Schema): DirectReader[Array[Byte]] =
+    if (DirectReader.isPlain(schema, Schema.Type.FIXED)) DirectBytes.fixed(schema)
+    else super.directReader(schema)
+
+private object DirectBytes:
+  /** Reads the fixed bytes into a fresh array, without the GenericData.Fixed wrapper. */
+  def fixed(schema: Schema): DirectReader[Array[Byte]] =
+    val size = schema.getFixedSize
+    DirectReader.of { in =>
+      val bytes = new Array[Byte](size)
+      in.readFixed(bytes, 0, size)
+      bytes
     }

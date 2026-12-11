@@ -20,30 +20,49 @@ object Records:
     val error = annos.error
 
     val record = Schema.createRecord(
-      naming.name.replaceAll("[^a-zA-Z0-9_]", ""),
+      // Same as replaceAll("[^a-zA-Z0-9_]", "") and replaceAll("[^a-zA-Z0-9_.]", ""),
+      // but valid names skip the regex (see Names.sanitizeName).
+      Names.sanitizeName(naming.name),
       annos.doc.orNull,
-      naming.namespace.replaceAll("[^a-zA-Z0-9_.]", ""),
+      Names.sanitizeNamespace(naming.namespace),
       error
     )
 
-    val fields = ctx.params.toList.flatMap { param =>
+    // A plain loop fills the Java list that setFields copies.
+    // It replaces params.toList.flatMap(...).asJava, which built a List, an Option
+    // per field and a Java wrapper on every derivation. Fields keep the parameter
+    // order and are built in the same order as before.
+    val params = ctx.params
+    val fields = new java.util.ArrayList[Schema.Field](params.length)
+    var i = 0
+    while (i < params.length) {
+      val param = params(i)
       val fieldAnnos = Annotations(param.annotations)
-      if (fieldAnnos.transient) None
-      else {
+      if (!fieldAnnos.transient) {
         val doc = fieldAnnos.doc //.orElse(valueTypeDoc).orNull
         //        val doc = valueTypeDoc(ctx, param)
-        Some(buildSchemaField(param, fieldAnnos, record.getNamespace, doc))
+        fields.add(buildSchemaField(param, fieldAnnos, record.getNamespace, doc))
       }
+      i += 1
     }
-    record.setFields(fields.asJava)
+    record.setFields(fields)
 
-    annos.aliases.foreach(record.addAlias)
-    annos.props.foreach { case (k, v) => record.addProp(k: String, v: AnyRef) }
+    // Skipped when empty: foreach would still allocate its closure.
+    val aliases = annos.aliases
+    if (aliases.nonEmpty) aliases.foreach(record.addAlias)
+    val props = annos.props
+    if (props.nonEmpty) props.foreach { case (k, v) => record.addProp(k: String, v: AnyRef) }
 
     new SchemaFor[T] {
       override def schema: Schema = record
     }
   }
+
+  // Option.getOrElse and Option.fold take by-name arguments. Scala 3 allocates a
+  // closure for them on every call, even when the Option is None. These helpers
+  // take plain arguments, so the common no-annotation case allocates nothing.
+  private def getOr[A](option: Option[A], fallback: A): A =
+    if (option.isDefined) option.get else fallback
 
   private def buildSchemaField[T](param: CaseClass.Param[SchemaFor, T],
                                   //                                                        baseSchema: Schema,
@@ -55,24 +74,33 @@ object Records:
     val schemaFor = param.typeclass
     val baseSchema = schemaFor.schema
 
-    val name = fieldAnnos.name.getOrElse(param.label)
-    val doc = fieldAnnos.doc.orElse(valueTypeDoc).orNull
+    val name = getOr(fieldAnnos.name, param.label)
+    val annotatedDoc = fieldAnnos.doc
+    val doc = (if (annotatedDoc.isDefined) annotatedDoc else valueTypeDoc).orNull
     val aliases = fieldAnnos.aliases
     val props = fieldAnnos.props
 
-    // the field may have its own namespace from an avro annotation
-    val fieldNamespace = fieldAnnos.namespace.getOrElse(containingNamespace)
-
     // if we have annotated with @AvroFixed then we override the type and change it to a Fixed schema
     // if someone puts @AvroFixed on a complex type, it makes no sense, but that's their cross to bear
-    val schema = fieldAnnos.fixed.fold(baseSchema) { size =>
-      SchemaBuilder.fixed(name).doc(doc).namespace(fieldNamespace).size(size)
+    val schema = fieldAnnos.fixed match {
+      case Some(size) =>
+        // the field may have its own namespace from an avro annotation
+        val fieldNamespace = getOr(fieldAnnos.namespace, containingNamespace)
+        SchemaBuilder.fixed(name).doc(doc).namespace(fieldNamespace).size(size)
+      case None => baseSchema
     }
 
-    lazy val defaultFromCode = param.default
-    lazy val converteddefaultFromCode = schemaFor.defaultValueConverter.fold(defaultFromCode)(f => defaultFromCode.map(d =>UserConvertedValue(f(d))))
-
-    val default = if (fieldAnnos.nodefault) None else converteddefaultFromCode
+    // The default comes from the code unless @AvroNoDefault is present.
+    // A custom SchemaFor can convert it first. The evaluation order is as before:
+    // nothing is read with @AvroNoDefault, otherwise the converter and then param.default.
+    // A match replaces the former local lazy vals and Option.fold, which allocated
+    // two LazyRefs and closures for every field.
+    val default: Option[Any] =
+      if (fieldAnnos.nodefault) None
+      else schemaFor.defaultValueConverter match {
+        case None => param.default
+        case Some(f) => param.default.map(d => UserConvertedValue(f(d)))
+      }
 
     // if our default value is null, then we should change the type to be nullable even if we didn't use option
     val schemaWithPossibleNull = if (default.contains(null) && schema.getType != Schema.Type.UNION) {
@@ -92,23 +120,26 @@ object Records:
     // for a union the type that has a default must be first (including null as an explicit default)
     // if there is no default then we'll move null to head (if present)
     // otherwise left as is
-    val schemaWithOrderedUnion = (schemaWithPossibleNull.getType, encodedDefault) match {
-      case (Schema.Type.UNION, null) => 
-        SchemaHelper.moveNullToHead(schemaWithPossibleNull)
-      case (Schema.Type.UNION, JsonProperties.NULL_VALUE) => 
-        SchemaHelper.moveNullToHead(schemaWithPossibleNull)
-      case (Schema.Type.UNION, defaultValue) => 
-        SchemaHelper.moveDefaultToHead(schemaWithPossibleNull, defaultValue)
-      case (t, value) => 
-        schemaWithPossibleNull
-    }
+    // (The type is tested first instead of matching on a (type, default) tuple,
+    // which allocated a Tuple2 for every field.)
+    val schemaWithOrderedUnion =
+      if (schemaWithPossibleNull.getType != Schema.Type.UNION) schemaWithPossibleNull
+      else encodedDefault match {
+        case null =>
+          SchemaHelper.moveNullToHead(schemaWithPossibleNull)
+        case JsonProperties.NULL_VALUE =>
+          SchemaHelper.moveNullToHead(schemaWithPossibleNull)
+        case defaultValue =>
+          SchemaHelper.moveDefaultToHead(schemaWithPossibleNull, defaultValue)
+      }
 
     // the field can override the containingNamespace if the AvroNamespace annotation is present on the field
     // we may have annotated our field with @AvroNamespace so this containingNamespace should be applied
     // to any schemas we have generated for this field
-    val schemaWithResolvedNamespace = fieldAnnos.namespace
-      .map(SchemaHelper.overrideNamespace(schemaWithOrderedUnion, _))
-      .getOrElse(schemaWithOrderedUnion)
+    val schemaWithResolvedNamespace = fieldAnnos.namespace match {
+      case Some(namespace) => SchemaHelper.overrideNamespace(schemaWithOrderedUnion, namespace)
+      case None => schemaWithOrderedUnion
+    }
 
     // if the field is annotated with @AvroError then the resulting schema (if a record) is set to error
     val schemaWithResolvedError = if (fieldAnnos.error)
@@ -130,8 +161,9 @@ object Records:
           case _                                   => new Schema.Field(name, schemaWithResolvedError, doc, encodedDefault)
         }
 
-    props.foreach { case (k, v) => field.addProp(k, v: AnyRef) }
-    aliases.foreach(field.addAlias)
+    // Skipped when empty: foreach would still allocate its closure.
+    if (props.nonEmpty) props.foreach { case (k, v) => field.addProp(k, v: AnyRef) }
+    if (aliases.nonEmpty) aliases.foreach(field.addAlias)
     field
   }
 

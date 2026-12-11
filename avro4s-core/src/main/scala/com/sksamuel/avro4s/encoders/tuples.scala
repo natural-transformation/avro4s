@@ -1,6 +1,6 @@
 package com.sksamuel.avro4s.encoders
 
-import com.sksamuel.avro4s.{Encoder, FieldMapper}
+import com.sksamuel.avro4s.{DirectWriter, Encoder, FieldMapper}
 import org.apache.avro.Schema
 import org.apache.avro.generic.GenericData
 
@@ -13,6 +13,11 @@ trait TupleEncoders:
     Tuple5Encoder(a, b, c, d, e)
 
 class Tuple2Encoder[A, B](a: Encoder[A], b: Encoder[B]) extends Encoder[Tuple2[A, B]] {
+  override def directWriter(schema: Schema): DirectWriter[(A, B)] =
+    TupleDirectWriters.tuple(this, classOf[Tuple2Encoder[?, ?]], 2, schema) { s =>
+      Array[DirectWriter[?]](a.directWriter(s(0)), b.directWriter(s(1))).asInstanceOf[Array[DirectWriter[Any]]]
+    }
+
   override def encode(schema: Schema): ((A, B)) => AnyRef = {
     val fieldA: Schema.Field = schema.getFields.get(0)
     val fieldB: Schema.Field = schema.getFields.get(1)
@@ -28,6 +33,11 @@ class Tuple2Encoder[A, B](a: Encoder[A], b: Encoder[B]) extends Encoder[Tuple2[A
 }
 
 class Tuple3Encoder[A, B, C](a: Encoder[A], b: Encoder[B], c: Encoder[C]) extends Encoder[Tuple3[A, B, C]] {
+  override def directWriter(schema: Schema): DirectWriter[(A, B, C)] =
+    TupleDirectWriters.tuple(this, classOf[Tuple3Encoder[?, ?, ?]], 3, schema) { s =>
+      Array[DirectWriter[?]](a.directWriter(s(0)), b.directWriter(s(1)), c.directWriter(s(2))).asInstanceOf[Array[DirectWriter[Any]]]
+    }
+
   override def encode(schema: Schema): ((A, B, C)) => AnyRef = {
     val fieldA: Schema.Field = schema.getFields.get(0)
     val fieldB: Schema.Field = schema.getFields.get(1)
@@ -46,6 +56,11 @@ class Tuple3Encoder[A, B, C](a: Encoder[A], b: Encoder[B], c: Encoder[C]) extend
 }
 
 class Tuple4Encoder[A, B, C, D](a: Encoder[A], b: Encoder[B], c: Encoder[C], d: Encoder[D]) extends Encoder[Tuple4[A, B, C, D]] {
+  override def directWriter(schema: Schema): DirectWriter[(A, B, C, D)] =
+    TupleDirectWriters.tuple(this, classOf[Tuple4Encoder[?, ?, ?, ?]], 4, schema) { s =>
+      Array[DirectWriter[?]](a.directWriter(s(0)), b.directWriter(s(1)), c.directWriter(s(2)), d.directWriter(s(3))).asInstanceOf[Array[DirectWriter[Any]]]
+    }
+
   override def encode(schema: Schema): ((A, B, C, D)) => AnyRef = {
     val fieldA: Schema.Field = schema.getFields.get(0)
     val fieldB: Schema.Field = schema.getFields.get(1)
@@ -67,6 +82,11 @@ class Tuple4Encoder[A, B, C, D](a: Encoder[A], b: Encoder[B], c: Encoder[C], d: 
 }
 
 class Tuple5Encoder[A, B, C, D, E](a: Encoder[A], b: Encoder[B], c: Encoder[C], d: Encoder[D], e: Encoder[E]) extends Encoder[Tuple5[A, B, C, D, E]] {
+  override def directWriter(schema: Schema): DirectWriter[(A, B, C, D, E)] =
+    TupleDirectWriters.tuple(this, classOf[Tuple5Encoder[?, ?, ?, ?, ?]], 5, schema) { s =>
+      Array[DirectWriter[?]](a.directWriter(s(0)), b.directWriter(s(1)), c.directWriter(s(2)), d.directWriter(s(3)), e.directWriter(s(4))).asInstanceOf[Array[DirectWriter[Any]]]
+    }
+
   override def encode(schema: Schema): ((A, B, C, D, E)) => AnyRef = {
     val fieldA: Schema.Field = schema.getFields.get(0)
     val fieldB: Schema.Field = schema.getFields.get(1)
