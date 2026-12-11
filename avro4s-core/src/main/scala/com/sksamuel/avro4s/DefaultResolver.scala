@@ -1,7 +1,7 @@
 package com.sksamuel.avro4s
 
 import java.nio.ByteBuffer
-import java.time.Instant
+import java.time.{Instant, LocalDate}
 import java.util.UUID
 
 import com.sksamuel.avro4s.avroutils.ByteBufferHelper
@@ -24,9 +24,22 @@ import scala.collection.JavaConverters._
   */
 object DefaultResolver {
 
+  private def hasBranch(schema: Schema, kind: Schema.Type): Boolean =
+    schema.getType == kind || (schema.isUnion && schema.getIndexNamed(kind.getName) != null)
+
+  private def branch(schema: Schema, kind: Schema.Type): Schema =
+    if (schema.isUnion) schema.getTypes.asScala.find(_.getType == kind).getOrElse {
+      throw new Avro4sConfigurationException(s"Missing $kind branch for default in $schema")
+    } else schema
+
   def apply(value: Any, schema: Schema): AnyRef = value match {
-    case None => JsonProperties.NULL_VALUE
+    case None | null => JsonProperties.NULL_VALUE
     case Some(x) => apply(x, schema)
+    case Left(x) => apply(x, schema)
+    case Right(x) => apply(x, schema)
+    case x: Byte => Integer.valueOf(x.toInt)
+    case x: Short => Integer.valueOf(x.toInt)
+    case date: LocalDate => Integer.valueOf(Math.toIntExact(date.toEpochDay))
     case u: Utf8 => u.toString
     case uuid: UUID => uuid.toString
     case enumSymbol: GenericEnumSymbol[_] => enumSymbol.toString
@@ -43,9 +56,20 @@ object DefaultResolver {
     case x: scala.Int => java.lang.Integer.valueOf(x)
     case x: scala.Double => java.lang.Double.valueOf(x)
     case x: scala.Float => java.lang.Float.valueOf(x)
-    case x: Map[_,_] => x.asJava
-    case x: Seq[_] => x.asJava
-    case x: Set[_] => x.asJava
+    case x: Map[_, _] =>
+      val valueType = branch(schema, Schema.Type.MAP).getValueType
+      val entries = new java.util.LinkedHashMap[Any, AnyRef]()
+      x.foreach { case (k, v) => entries.put(k, apply(v, valueType)) }
+      entries
+    case x: Iterable[_] if hasBranch(schema, Schema.Type.BYTES) && !hasBranch(schema, Schema.Type.ARRAY) =>
+      x.iterator.map(_.asInstanceOf[Byte]).toArray
+    case x: Iterable[_] =>
+      val element = branch(schema, Schema.Type.ARRAY).getElementType
+      x.iterator.map(apply(_, element)).toList.asJava
+    case bytes: Array[Byte] => bytes
+    case x: Array[_] =>
+      val element = branch(schema, Schema.Type.ARRAY).getElementType
+      x.iterator.map(apply(_, element)).toList.asJava
     case p: Product => 
     customDefault(p, schema)
     case v if isScalaEnumeration(v) => 

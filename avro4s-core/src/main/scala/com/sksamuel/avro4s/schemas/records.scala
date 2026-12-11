@@ -124,6 +124,9 @@ object Records:
     // which allocated a Tuple2 for every field.)
     val schemaWithOrderedUnion =
       if (schemaWithPossibleNull.getType != Schema.Type.UNION) schemaWithPossibleNull
+      // Either codecs prepare their children in left/right order. Avro 1.12
+      // accepts a matching default on a later branch.
+      else if (default.exists(_.isInstanceOf[Either[?, ?]])) schemaWithPossibleNull
       else encodedDefault match {
         case null =>
           SchemaHelper.moveNullToHead(schemaWithPossibleNull)
