@@ -1,5 +1,86 @@
 # Scala codec performance
 
+## Direct binary codecs (December 2026)
+
+avro4s writes Scala values straight to Avro's binary encoder, and reads them straight from its decoder. Before, it
+built a tree of generic Avro objects for every record. [The results](results/allocation-2026-12/README.md): the typical
+benchmark takes 27% less time, and an `Order` in the Kafka serde allocates over 90% less.
+
+You do not have to change your code: binary and data file streams and `GenericSerde` do this by themselves.
+
+### What changed
+
+| Change | Where |
+| --- | --- |
+| Write and read without generic objects | `DirectWriter`, `DirectReader`, `encoders/Direct*`, `decoders/Direct*` |
+| Prepare the codecs of a Kafka serde once, and not for each message | `GenericSerde`, `PreparedEncoder`, `PreparedDecoder` |
+| Build a case class without an array and a tuple of its values | `decoders/RecordConstruction` |
+| Hand on boxed numbers, and not unbox and box them again | `encoders/PrimitiveBoxes` |
+| Read a byte array in place, without a buffer of 8 KB | `ByteArraySource` |
+| Derive schemas with fewer regular expressions and exceptions | `schemas/`, `typeutils/` |
+
+### When the direct path is not used
+
+Then avro4s builds generic objects, as before.
+
+- JSON streams, and generic records (`ToRecord`, `FromRecord`).
+- The writer schema and the reader schema are different, so that Avro has to resolve them.
+- When reading: the schema has the fields in another order than the class. Decoders and defaults run in the order of the
+  class, and a direct reader could only run them in the order of the data.
+- Reading an `Either` or an `Option` of a sealed trait, writing a `Set`, and the types of avro4s-cats.
+- Your own `Encoder` or `Decoder`, or a subclass of one of avro4s, for the values that it handles. It keeps working. To make
+  it faster, override `directWriter` or `directReader`; `DirectWriter` and `DirectReader` say what they have to do.
+- Logical type conversions are registered with `GenericData.get`: nothing is written directly, and the values that they convert are not read directly.
+
+### What is different
+
+The results are the same, and so are the bytes. These differences remain:
+
+- Map values are decoded in the order of the data, and not in that of a `java.util.HashMap`. When one fails, the decoder
+  of the values is prepared once more. Only a decoder or default with side effects can tell.
+- When the data ends or is corrupt inside a record, your decoders may have run for its first fields.
+- `AvroInputStream.binary[T].from`, with an array or a `ByteBuffer`, reads the bytes in place. Do not change them until
+  everything is read.
+- There, and in `GenericSerde`, data that is cut off or corrupt can fail with another exception, and the iterator can end earlier.
+- `GenericSerde` takes the schema of its `SchemaFor` when it is made. A `SchemaFor` whose schema changes later does not change it.
+- When two values of a record fail, the error can be that of the other one. When a custom encoder returns a value that does
+  not fit its schema, Avro's error no longer names the field.
+- A map whose keys are not valid UTF-8 can keep another value for a key. A UUID is not checked against
+  `avro.limits.string.maxLength`.
+- Codecs that were serialized with Java by an older version cannot be read.
+- An open stream keeps the bytes of the longest text that it has read.
+- If each message has a stream of its own, two kinds of messages allocate more than before: several strings of 100 to 1,000
+  characters (up to 60% more, when writing), and a class that leaves out about 20 list fields of its schema (when reading).
+
+### How it was checked
+
+Every change was compared with the version before it, on the same random classes, schemas and values: several million cases,
+also with damaged data, with fields that are missing, renamed or in another order, and with code that fails. Apart from the
+differences above, no value and no written byte was different. The tests in `codecs` compare the direct and the generic path.
+
+### Tried, and not kept
+
+- Reusing the objects of Avro's generic reader: only 23% less allocation when reading.
+- Keeping field values inside the encoded record, without an array: 8% to 12% fewer bytes, but writing got 20% to 35% slower.
+- Presizing maps: it can change the order of the entries, and so the bytes.
+- One cache of prepared codecs, or a `ThreadLocal`: threads would share codecs without knowing it.
+- A class of its own for the function that encodes a record: the JVM compiled it worse than a plain function.
+
+What is left when an `Order` is written directly are mostly the boxes of its fields. Only a macro could avoid them.
+
+### Reproduce
+
+Run each version at least twice, with nothing else running. For the version before, copy `benchmarks` and `build.sbt` into it,
+and take out the nine benchmarks of `DirectReader` and `DirectWriter`.
+
+```bash
+nix develop --command sbt 'benchmarks/Jmh/run -f 1 -wi 3 -w 500ms -i 5 -r 500ms -prof gc -foe true -rf json -rff /tmp/result.json benchmarks.performance.*'
+```
+
+`MessageSizeBenchmarks.scala` has long strings, small maps, files and tiny messages, which one typical record does not show.
+
+## Codec preparation (an earlier change)
+
 This patch reduces repeated codec preparation and intermediate allocations while
 keeping Scala 3.3.7, Avro 1.11.5 and the JDK 21 target unchanged. See
 [the measured comparison](results/COMPARISON.md) for per-case timings,
