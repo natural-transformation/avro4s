@@ -1,10 +1,15 @@
 package com.sksamuel.avro4s
 
-import com.sksamuel.avro4s.typeutils.{DatatypeShape, SealedTraitShape}
+import com.sksamuel.avro4s.typeutils.{Annotations, EnumOrdering, Names}
 import magnolia1.{CaseClass, Derivation, SealedTrait}
 import org.apache.avro.Schema
+import org.apache.avro.generic.{GenericData, GenericEnumSymbol}
+import org.apache.avro.specific.SpecificData
 
+import scala.annotation.implicitNotFound
+import scala.compiletime.summonInline
 import scala.deriving.Mirror
+import scala.jdk.CollectionConverters.*
 
 /**
   * A codec with the [[EnumMapping]] that you choose, for a sealed trait of case objects, or for a Scala 3
@@ -26,41 +31,119 @@ import scala.deriving.Mirror
   * The enum itself must not say `derives Encoder` or `derives Decoder` too: from Scala 3.7, those go
   * before the codec. If a sealed trait extends another one, each of them needs its own codec.
   */
-final class EnumCodec[T](encoder: Encoder[T], decoder: Decoder[T]) extends Codec[T] {
-  override def encode(schema: Schema): T => AnyRef = encoder.encode(schema)
-  override def decode(schema: Schema): Any => T = decoder.decode(schema)
+final class EnumCodec[T](mapping: EnumMapping, deriveCases: () => EnumCodec.Cases[T]) extends Codec[T] {
+
+  // Derived when it is first needed, and not serialized: Java would serialize a value of a Scala 3 enum with
+  // all its members, and some may not be serializable. Built in a method, so that `deriveCases` stays after
+  // the lazy val has run: Scala sets a field to null that only a lazy val reads.
+  @transient private lazy val enumCases: EnumCodec.Cases[T] = newCases
+  private def newCases: EnumCodec.Cases[T] = deriveCases()
+
+  // Checked once, and only by name: by position, the names do not matter. Transient, like the values in it.
+  @transient private lazy val byName: Seq[(T, Seq[String])] = {
+    val symbols = enumCases.cases.flatMap(_._2.distinct)
+    val ambiguous = symbols.diff(symbols.distinct).distinct
+    if (ambiguous.nonEmpty)
+      throw new Avro4sConfigurationException(
+        s"More than one case of ${enumCases.name} has the name or the alias ${ambiguous.mkString(", ")}")
+    enumCases.cases
+  }
+
+  /** The table of the mapping: each case with the symbols that stand for it. */
+  private def table(schema: Schema): Seq[(T, Seq[String])] = {
+    if (schema.getType != Schema.Type.ENUM)
+      throw new Avro4sConfigurationException(s"The schema of an enum must be an enum, but it is $schema")
+    mapping match {
+      case EnumMapping.ByName => byName
+      case EnumMapping.LegacyPositional =>
+        enumCases.cases.zipWithIndex.map { case ((value, _), i) => value -> Seq(schema.getEnumSymbols.get(i)) }
+    }
+  }
+
+  override def encode(schema: Schema): T => AnyRef = {
+    val cases = table(schema)
+    // The name, if the schema has it, and else the first symbol there that is an alias. The aliases have no
+    // order of their own: the compiler can give annotations in another order than the source.
+    val written: Map[T, AnyRef] = cases.flatMap { (value, names) =>
+      val symbol = names.headOption.filter(schema.hasEnumSymbol).orElse(schema.getEnumSymbols.asScala.find(names.contains))
+      symbol.map(value -> GenericData.get.createEnum(_, schema))
+    }.toMap
+
+    { value =>
+      written.getOrElse(value, throw new Avro4sEncodingException(
+        s"${schema.getFullName} has no symbol ${cases.collectFirst { case (`value`, names) => names.head }.getOrElse(value)}. " +
+          s"Its symbols are ${schema.getEnumSymbols}. Add the symbol to the schema, or add @AvroAlias with one of its symbols to the case"))
+    }
+  }
+
+  override def decode(schema: Schema): Any => T = {
+    // By name, all symbols, and not only those in this schema: a record of another version of it can have others.
+    val caseOf: Map[String, T] = table(schema).flatMap((value, names) => names.map(_ -> value)).toMap
+
+    { value => caseOf.getOrElse(symbolOf(value), throw unknown(value, caseOf)) }
+  }
+
+  /**
+    * The symbol that a value stands for. A specific record has enums of Java in it, whose constants have the
+    * names that Avro gives the symbols: `default$` for `default`, a word of Java. Those that older versions of
+    * Avro generated are not a GenericEnumSymbol.
+    */
+  private def symbolOf(value: Any): String = {
+    val name = value match {
+      case constant: java.lang.Enum[?] => constant.name
+      case symbol: GenericEnumSymbol[?] => symbol.toString
+      case _ => throw new Avro4sDecodingException(s"The value $value is not an enum symbol, as ${enumCases.name} needs", value)
+    }
+    if (name.endsWith("$") && SpecificData.RESERVED_WORDS.contains(name.init)) name.init else name
+  }
+
+  private def unknown(value: Any, caseOf: Map[String, T]): Avro4sException = {
+    // All symbols of the enum that the value is one of.
+    val symbols = value match {
+      case constant: java.lang.Enum[?] => constant.getDeclaringClass.getEnumConstants.toSeq.map(symbolOf)
+      case symbol: GenericEnumSymbol[?] => symbol.getSchema.getEnumSymbols.asScala.toSeq
+    }
+    val message = s"${enumCases.name} has no case for the symbol ${symbolOf(value)}"
+    val names = enumCases.cases.map(_._2.head).mkString(", ")
+    // An alias does not help by position, where the names do not matter.
+    val remedy = mapping match {
+      case EnumMapping.ByName => "Add an @AvroAlias to them"
+      case EnumMapping.LegacyPositional => "Prepare the decoder with the schema that the data was written with"
+    }
+    if (symbols.exists(caseOf.contains)) new Avro4sDecodingException(s"$message. Its cases are $names", value)
+    else new UnfitEnumException(s"$message, and for none of the symbols ${symbols.mkString("[", ", ", "]")}. Its cases are $names. $remedy")
+  }
 }
 
 object EnumCodec {
 
-  inline def apply[T](mapping: EnumMapping)(using mirror: Mirror.SumOf[T]): EnumCodec[T] = {
-    // Two methods, because the code for a large enum does not fit in one.
-    def encoder = EncoderDerivation(mapping).derivedMirrorSum[T](mirror)
-    def decoder = DecoderDerivation(mapping).derivedMirrorSum[T](mirror)
-    new EnumCodec[T](encoder, decoder)
-  }
+  // The function captures nothing, so it can be serialized. Its own method also keeps large enums in the
+  // limits of the JVM.
+  inline def apply[T](mapping: EnumMapping)(using Mirror.SumOf[T]): EnumCodec[T] =
+    new EnumCodec(mapping, () => Cases.derivedMirrorSum[T](summonInline[Mirror.SumOf[T]]))
 
-  /** Derives only the encoder of the enum itself. Those of its cases are the usual ones. */
-  final class EncoderDerivation(mapping: EnumMapping) extends Derivation[Encoder] {
-    override def join[T](ctx: CaseClass[Encoder, T]): Encoder[T] = Encoder.join(ctx)
+  /**
+    * The cases of an enum, each with its name and its aliases, in the order of the derived codecs. That is the
+    * order of the derived schema, but in an enum that extends `java.lang.Enum` only the codecs follow
+    * `@AvroSortPriority`. The name of a case is its `@AvroName`, if it has one.
+    *
+    */
+  @implicitNotFound("EnumCodec is for a sealed trait of case objects, or a Scala 3 enum whose cases have no parameters. A case has a parameter of type ${T}")
+  final class Cases[T] private (private[avro4s] val name: String, private[avro4s] val cases: Seq[(T, Seq[String])])
 
-    override def split[T](ctx: SealedTrait[Encoder, T]): Encoder[T] = {
-      requireEnum(ctx)
-      encoders.SealedTraits.encoder(ctx, mapping)
+  object Cases extends Derivation[Cases] {
+    override def join[T](ctx: CaseClass[Cases, T]): Cases[T] = {
+      val annotations = Annotations(ctx.annotations)
+      new Cases(ctx.typeInfo.full, Seq(ctx.rawConstruct(Nil) -> (Names(ctx.typeInfo, annotations).name +: annotations.aliases)))
     }
+
+    override def split[T](ctx: SealedTrait[Cases, T]): Cases[T] =
+      new Cases(ctx.typeInfo.full, ctx.subtypes.toSeq.sortBy(_.index).sorted(EnumOrdering).flatMap(_.typeclass.cases))
   }
-
-  /** Derives only the decoder of the enum itself. Those of its cases are the usual ones. */
-  final class DecoderDerivation(mapping: EnumMapping) extends Derivation[Decoder] {
-    override def join[T](ctx: CaseClass[Decoder, T]): Decoder[T] = Decoder.join(ctx)
-
-    override def split[T](ctx: SealedTrait[Decoder, T]): Decoder[T] = {
-      requireEnum(ctx)
-      decoders.SealedTraits.decoder(ctx, mapping)
-    }
-  }
-
-  private def requireEnum(ctx: SealedTrait[?, ?]): Unit =
-    if (DatatypeShape.of(ctx) != SealedTraitShape.Enum)
-      throw new Avro4sConfigurationException(s"${ctx.typeInfo.full} is not an enum: some of its subtypes are not objects")
 }
+
+/**
+  * A schema has no symbol for any of the cases of an enum. So the enum does not fit the data. The default of
+  * a field around it must not hide that: every value would be the default.
+  */
+private[avro4s] final class UnfitEnumException(message: String) extends Avro4sConfigurationException(message)

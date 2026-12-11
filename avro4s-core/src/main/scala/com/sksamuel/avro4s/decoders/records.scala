@@ -2,7 +2,7 @@ package com.sksamuel.avro4s.decoders
 
 import com.sksamuel.avro4s.encoders.FieldEncoder
 import com.sksamuel.avro4s.typeutils.Annotations
-import com.sksamuel.avro4s.{Avro4sDecodingException, Decoder, Encoder, ImmutableRecord}
+import com.sksamuel.avro4s.{Avro4sDecodingException, Decoder, Encoder, ImmutableRecord, UnfitEnumException}
 import org.apache.avro.Schema
 import org.apache.avro.generic.IndexedRecord
 

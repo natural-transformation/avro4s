@@ -96,8 +96,8 @@ separate from codec changes when attributing performance results.
     decoders know only avro4s's own logical type objects, and a schema from a
     file does not have those.
   - A case of a Scala 3 enum with parameters is written as a symbol, so its
-    parameters are lost. `EnumCodec` by name refuses to write it; the derived
-    encoder does not.
+    parameters are lost. `EnumCodec` does not compile for such an enum; the
+    derived encoder writes it.
   - The cats decoders of `NonEmptyList`, `NonEmptyVector` and `NonEmptyChain` give
     the schema of the array to the decoder of the elements. So records and enums
     in them can be written but not read.

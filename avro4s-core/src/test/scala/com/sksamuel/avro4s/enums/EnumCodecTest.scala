@@ -89,6 +89,12 @@ object EnumCodecTest {
   case class Circle(radius: Int) extends Shape
   case object Point extends Shape
 
+  // Its values have a member that cannot be serialized.
+  enum Period {
+    case Daily, Monthly
+    val format: java.time.format.DateTimeFormatter = java.time.format.DateTimeFormatter.ISO_DATE
+  }
+
   val level: Codec[Level] = EnumCodec(EnumMapping.ByName)
   val status: Codec[Status] = EnumCodec(EnumMapping.ByName)
   val sound: EnumCodec[Sound] = EnumCodec(EnumMapping.ByName)
@@ -142,11 +148,10 @@ class EnumCodecTest extends AnyFunSuite with Matchers {
     intercept[Avro4sEncodingException](level.encode(schema)(Level.High))
   }
 
-  test("by name, a case with parameters is not written without them") {
-    val figure: Codec[Figure] = EnumCodec(EnumMapping.ByName)
-    val encode = figure.encode(enumOf("Figure", "Dot", "Disc"))
-    encode(Figure.Dot).toString shouldBe "Dot"
-    intercept[Avro4sEncodingException](encode(Figure.Disc(1))).getMessage should include("Disc(1)")
+  test("an enum with a case with parameters has no enum codec: a symbol cannot hold them") {
+    val errors = compiletime.testing.typeCheckErrors("EnumCodec[Figure](EnumMapping.ByName)") ++
+      compiletime.testing.typeCheckErrors("EnumCodec[Figure](EnumMapping.LegacyPositional)")
+    errors.map(_.message).filter(_.contains("parameter of type Int")) should have size 2
   }
 
   test("by name, a value that is not a symbol is an error") {
@@ -260,8 +265,11 @@ class EnumCodecTest extends AnyFunSuite with Matchers {
     AvroSchema[Animal].getEnumSymbols shouldBe java.util.List.of("Cat", "Wolf", "Dog", "Bear")
     val schema = enumOf("Animal", "A", "B", "C", "D")
     val animals = Seq[Animal](Cat, Wolf, Dog, Bear)
-    animals.map(Encoder[Animal].encode(schema)).map(_.toString) shouldBe Seq("A", "B", "C", "D")
-    Seq("A", "B", "C", "D").map(name => Decoder[Animal].decode(schema)(symbol(schema, name))) shouldBe animals
+    for (codec <- Seq[(Encoder[Animal], Decoder[Animal])]((Encoder[Animal], Decoder[Animal]),
+      (EnumCodec[Animal](EnumMapping.LegacyPositional), EnumCodec[Animal](EnumMapping.LegacyPositional)))) {
+      animals.map(codec._1.encode(schema)).map(_.toString) shouldBe Seq("A", "B", "C", "D")
+      Seq("A", "B", "C", "D").map(name => codec._2.decode(schema)(symbol(schema, name))) shouldBe animals
+    }
   }
 
   test("by position, the errors are those of the released version") {
@@ -330,8 +338,31 @@ class EnumCodecTest extends AnyFunSuite with Matchers {
   }
 
   test("a type that is not an enum has no enum codec") {
-    for (mapping <- EnumMapping.values)
-      intercept[Avro4sConfigurationException](EnumCodec[Shape](mapping)).getMessage should include("Shape")
+    compiletime.testing.typeCheckErrors("EnumCodec[Shape](EnumMapping.ByName)").map(_.message).mkString should include("parameter of type Int")
+  }
+
+  test("an enum codec can be serialized before and after use, also when the values of its enum cannot") {
+    def copy[T <: AnyRef](value: T): T = {
+      val out = new ByteArrayOutputStream()
+      new ObjectOutputStream(out).writeObject(value)
+      new ObjectInputStream(new ByteArrayInputStream(out.toByteArray)).readObject().asInstanceOf[T]
+    }
+    val schema = enumOf("Period", "Monthly", "Daily")
+    for (mapping <- EnumMapping.values) withClue(s"$mapping: ") {
+      val codec = EnumCodec[Period](mapping)
+      copy(codec).decode(schema)(symbol(schema, "Daily")) shouldBe (if (mapping == EnumMapping.ByName) Period.Daily else Period.Monthly)
+      codec.encode(schema)(Period.Daily)
+      codec.decode(schema)(symbol(schema, "Daily"))
+      copy(codec).encode(schema)(Period.Daily) shouldBe codec.encode(schema)(Period.Daily)
+    }
+  }
+
+  test("by position, a symbol of no case is not fixed by an alias, and the error says what is") {
+    val positional: Codec[Level] = EnumCodec(EnumMapping.LegacyPositional)
+    val other = enumOf("Level", "Top", "Peak")
+    val error = intercept[Avro4sConfigurationException](positional.decode(enumOf("Level", "Low", "High"))(symbol(other, "Peak")))
+    error.getMessage should (include("schema that the data was written with") and not include ("@AvroAlias"))
+    intercept[Avro4sConfigurationException](level.decode(enumOf("Level", "Low", "High"))(symbol(enumOf("Level", "Warp"), "Warp"))).getMessage should include("@AvroAlias")
   }
 
   test("an enum codec, and its decode function, can be serialized") {

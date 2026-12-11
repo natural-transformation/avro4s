@@ -42,16 +42,25 @@ object EnumByNameTest {
     override def toString: String = name.toLowerCase.capitalize
   }
 
+  // A GenericEnumSymbol that is neither a GenericData.EnumSymbol nor an enum of Java.
+  final class OwnSymbol(symbol: String) extends org.apache.avro.generic.GenericEnumSymbol[OwnSymbol] {
+    override def getSchema: Schema = SchemaBuilder.enumeration("Own").symbols(symbol)
+    override def compareTo(other: OwnSymbol): Int = toString.compareTo(other.toString)
+    override def toString: String = symbol
+  }
+
   enum Noise extends java.lang.Enum[Noise] { @AvroName("loud") @AvroAlias("Loud") @AvroSortPriority(-1) case Loud; case Soft }
 
   // A case with the name of its enum, which has no annotation itself.
   enum State { @AvroName("State") case Ready; case Idle }
   // Both have the same annotation.
   @AvroName("Mode") enum Setting { @AvroName("Mode") case On; case Off }
+  // The same, with the name in Scala as an alias, for the derived schema.
+  enum Phase { @AvroName("Phase") @AvroAlias("Ready") case Ready; case Idle }
   // The same, and another case has the name that the first one has in Scala.
   enum Door { @AvroName("Door") case Open; @AvroName("Open") case Ajar }
   enum Lock { @AvroName("Open") case Ajar; @AvroName("Lock") case Open }
-  // The same, but an alias. The derived schema has the symbol Open too, and means the case Open by it.
+  // The same, but an alias. The derived schema has the symbol Open too, and 5.x means the case Open by it.
   enum Gate { @AvroName("Gate") case Open; @AvroAlias("Open") case Ajar }
   // Here the annotations say the same of two cases.
   enum Lid { @AvroName("Lid") case Open; @AvroName("Lid") case Ajar }
@@ -142,6 +151,11 @@ class EnumByNameTest extends AnyFunSuite with Matchers {
     }
   }
 
+  test("a symbol of a class of its own") {
+    Decoder[Speed].decode(pace)(new OwnSymbol("Fast")) shouldBe Speed.Fast
+    intercept[Avro4sConfigurationException](Decoder[Speed].decode(pace)(new OwnSymbol("Warp")))
+  }
+
   // ---- schemas without any symbol of the cases ----
 
   private val other = SchemaBuilder.enumeration("Speed").symbols("Warp", "Jump")
@@ -218,24 +232,29 @@ class EnumByNameTest extends AnyFunSuite with Matchers {
     check(EnumCodec[Lock](EnumMapping.ByName), "Lock")(Lock.Open, Lock.Ajar)
   }
 
-  test("two cases cannot both have the name of their enum, or the name that the derived schema has for one of them") {
+  test("two cases cannot both have the same name or alias, also when it is the name of their enum") {
     def rejects[T](codec: Codec[T], schema: Schema, name: String): Unit =
       for (prepare <- Seq(() => codec.encode(schema), () => codec.decode(schema)))
         intercept[Avro4sConfigurationException](prepare()).getMessage should endWith(s" has the name or the alias $name")
     rejects(EnumCodec[Lid](EnumMapping.ByName), SchemaBuilder.enumeration("Lid").symbols("Lid", "Open", "Ajar"), "Lid")
     rejects(EnumCodec[Tap](EnumMapping.ByName), SchemaBuilder.enumeration("Tap").symbols("Tap", "Open", "Ajar"), "Tap")
-    // 5.x wrote this symbol for the case Open. The alias would read it as Ajar.
-    AvroSchema[Gate].getEnumSymbols shouldBe java.util.List.of("Open", "Ajar")
-    rejects(EnumCodec[Gate](EnumMapping.ByName), AvroSchema[Gate], "Open")
   }
 
-  test("a case with the name of its enum has its own name in the derived schema, and that fits too") {
-    // As in all versions 5.x.
+  test("the derived schema ignores the name of a case that is the name of its enum, as in all versions 5.x") {
     val states = AvroSchema[State]
     states.getEnumSymbols shouldBe java.util.List.of("Ready", "Idle")
-    for (value <- State.values) state.decode(states)(state.encode(states)(value)) shouldBe value
-    val settings = AvroSchema[Setting]
-    settings.getEnumSymbols shouldBe java.util.List.of("On", "Off")
-    for (value <- Setting.values) setting.decode(settings)(setting.encode(settings)(value)) shouldBe value
+    AvroSchema[Setting].getEnumSymbols shouldBe java.util.List.of("On", "Off")
+    // So the case has no symbol there, and it says what to do.
+    intercept[Avro4sEncodingException](state.encode(states)(State.Ready)).getMessage should (include("no symbol State") and include("@AvroAlias"))
+    state.encode(states)(State.Idle) shouldBe symbol(states, "Idle")
+    // With the name in Scala as an alias, the derived schema fits.
+    val phase: Codec[Phase] = EnumCodec(EnumMapping.ByName)
+    val phases = AvroSchema[Phase]
+    phases.getEnumSymbols shouldBe java.util.List.of("Ready", "Idle")
+    for (value <- Phase.values) phase.decode(phases)(phase.encode(phases)(value)) shouldBe value
+    // An alias says what a symbol means, also one that the derived schema has for another case.
+    val gate: Codec[Gate] = EnumCodec(EnumMapping.ByName)
+    AvroSchema[Gate].getEnumSymbols shouldBe java.util.List.of("Open", "Ajar")
+    gate.decode(AvroSchema[Gate])(symbol(AvroSchema[Gate], "Open")) shouldBe Gate.Ajar
   }
 }
