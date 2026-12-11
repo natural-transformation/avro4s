@@ -155,6 +155,7 @@ private[avro4s] final class EncodedStringDirectWriter[T](encode: T => AnyRef) ex
 private[avro4s] object UuidDirectWriter extends NamedDirectWriter[java.util.UUID]("string") {
   override def write(value: java.util.UUID, out: AvroEncoder): Unit = {
     val bytes = UuidText.toAsciiBytes(value)
+    SystemLimitException.checkMaxStringLength(bytes.length)
     out.writeBytes(bytes, 0, bytes.length)
   }
 }

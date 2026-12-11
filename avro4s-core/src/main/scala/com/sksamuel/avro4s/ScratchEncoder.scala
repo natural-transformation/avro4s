@@ -1,7 +1,7 @@
 package com.sksamuel.avro4s
 
 import org.apache.avro.SystemLimitException
-import org.apache.avro.generic.GenericFixed
+import org.apache.avro.generic.{GenericDatumWriter, GenericFixed}
 import org.apache.avro.io.{BinaryData, Encoder => AvroEncoder}
 import org.apache.avro.util.Utf8
 
@@ -9,6 +9,7 @@ import java.nio.ByteBuffer
 import java.nio.charset.StandardCharsets
 import java.util.Objects
 import scala.annotation.nowarn
+import scala.util.control.NonFatal
 
 /**
   * An Avro binary encoder that writes into a growable byte array owned by one stream.
@@ -28,7 +29,7 @@ import scala.annotation.nowarn
   * strings are written straight into the array instead. Not thread-safe: a stream is
   * used by one thread at a time, and each stream owns its own scratch encoder.
   */
-private[avro4s] final class ScratchEncoder(initialSize: Int) extends AvroEncoder {
+private[avro4s] final class ScratchEncoder(initialSize: Int, deferWriterErrors: Boolean = false) extends AvroEncoder {
 
   import ScratchEncoder.{EncoderBufferSize, EncoderBypassLimit, MaxShortString, grownCapacity, isAscii}
 
@@ -46,8 +47,12 @@ private[avro4s] final class ScratchEncoder(initialSize: Int) extends AvroEncoder
   private var longValueLength = 0
   private var longValueAt = 0
 
-  /** True while a [[GenericFallbackWriter]] is inside Avro's generic writer. */
+  /** True when the error leaving the stream came from Avro's generic writer. */
   private[avro4s] var inGenericWrite: Boolean = false
+
+  // The generic path encodes every field before Avro writes any of them. A
+  // writer error must therefore wait for the remaining encoders to succeed.
+  private var pending: ScratchEncoder.WriterFailure = null
 
   // True while that writer writes one value that nothing changes before the record is complete.
   private var inSingleValue: Boolean = false
@@ -58,9 +63,37 @@ private[avro4s] final class ScratchEncoder(initialSize: Int) extends AvroEncoder
   def reset(): Unit = {
     pos = 0
     longValue = null
+    pending = null
     inGenericWrite = false
     inSingleValue = false
   }
+
+  def writeGeneric(writer: GenericDatumWriter[Any], datum: AnyRef): Unit =
+    if (pending == null) {
+      inGenericWrite = true
+      // Only a standalone value's array is stable until the end of the record.
+      // A user collection may reuse the same array for successive elements.
+      inSingleValue = datum.isInstanceOf[Utf8] || datum.isInstanceOf[ByteBuffer] || datum.isInstanceOf[GenericFixed]
+      try writer.write(datum, this)
+      catch {
+        // A custom datum may also fail to link its implementation. Keep VM
+        // failures, interruption and control flow immediate.
+        case error: Throwable if deferWriterErrors && (NonFatal(error) || error.isInstanceOf[LinkageError]) =>
+          pending = new ScratchEncoder.WriterFailure(error, pos, longValue)
+      }
+      inGenericWrite = false
+      inSingleValue = false
+    }
+
+  // A later encoding error bypasses this step and discards the entire record.
+  // Otherwise reproduce just the prefix preceding the first writer failure.
+  def finishRecord(): Unit =
+    if (pending != null) {
+      pos = pending.end
+      longValue = pending.longValue
+      inGenericWrite = true
+      throw pending.error
+    }
 
   /** The number of bytes written since the last reset. */
   def size: Int = if (longValue == null) pos else Math.addExact(pos, longValueLength)
@@ -339,27 +372,7 @@ private[avro4s] object ScratchEncoder {
     i == length
   }
 
-  /**
-    * Records on a stream's scratch encoder that Avro's generic writer starts to write `datum`.
-    *
-    * A single string, byte array or fixed value lives until the record is complete, because
-    * the generic path, too, writes it only then. A record or a collection of a user's own
-    * class may hand out the same array for several of its values, so those are copied.
-    */
-  def startGenericWrite(out: AvroEncoder, datum: Any): Unit = out match {
-    case scratch: ScratchEncoder =>
-      scratch.inGenericWrite = true
-      scratch.inSingleValue = datum.isInstanceOf[Utf8] || datum.isInstanceOf[ByteBuffer] || datum.isInstanceOf[GenericFixed]
-    case _ => ()
-  }
-
-  /** Records on a stream's scratch encoder that Avro's generic writer is done, without an error. */
-  def endGenericWrite(out: AvroEncoder): Unit = out match {
-    case scratch: ScratchEncoder =>
-      scratch.inGenericWrite = false
-      scratch.inSingleValue = false
-    case _ => ()
-  }
+  private final class WriterFailure(val error: Throwable, val end: Int, val longValue: Array[Byte])
 
   /**
     * Writes `length` raw bytes that `fill` formats into an array at an offset.

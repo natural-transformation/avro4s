@@ -2,6 +2,7 @@
 
 What [the direct binary codecs](../../PERFORMANCE.md#direct-binary-codecs-december-2026) save. The baseline is PR 24 (`2185c39d`).
 [COMPARISON.md](COMPARISON.md) has all 224 benchmarks that both versions can run.
+The candidate measurements predate the review fixes described in [the performance notes](../../PERFORMANCE.md).
 
 The typical benchmark takes 27% less time (the median). 140 of 223 are more than 10% faster. 96 of the 206 that allocate
 anything worth measuring allocate half or less, and none allocates noticeably more.

@@ -39,16 +39,19 @@ private[avro4s] final class DirectStreamWriter[T](root: DirectWriter[T]) {
     case _ => writeThroughScratch(value, target)
   }
 
+  private def encode(value: T, scratch: ScratchEncoder): Unit = {
+    root.write(value, scratch)
+    scratch.finishRecord()
+  }
+
   private def writeThroughScratch(value: T, target: AvroEncoder): Unit = withScratch { scratch =>
-    try root.write(value, scratch)
+    try encode(value, scratch)
     catch {
       case e: Throwable =>
         if (scratch.inGenericWrite) scratch.copyTo(target)
         throw e
     }
     scratch.copyTo(target)
-    // So a stream that waits for its next record does not keep a long value in memory.
-    scratch.reset()
   }
 
   /**
@@ -56,14 +59,13 @@ private[avro4s] final class DirectStreamWriter[T](root: DirectWriter[T]) {
     * encoder. The file's [[ScratchDatumWriter]] copies its bytes into the container block.
     */
   def writeDataFile(value: T, file: DataFileWriter[Any]): Unit = withScratch { scratch =>
-    try root.write(value, scratch)
+    try encode(value, scratch)
     catch {
       // DataFileWriter.append wraps the generic writer's IOExceptions and
       // RuntimeExceptions, and only those, in an AppendWriteException.
       case e: (java.io.IOException | RuntimeException) if scratch.inGenericWrite => throw new AppendWriteException(e)
     }
     file.append(scratch)
-    scratch.reset()
   }
 
   /**
@@ -71,7 +73,7 @@ private[avro4s] final class DirectStreamWriter[T](root: DirectWriter[T]) {
     * An owner with one record per message, like the Kafka serde, needs no stream then.
     */
   def toBytes(value: T): Array[Byte] = withScratch { scratch =>
-    root.write(value, scratch)
+    encode(value, scratch)
     scratch.toByteArray
   }
 
@@ -87,15 +89,18 @@ private[avro4s] final class DirectStreamWriter[T](root: DirectWriter[T]) {
   private inline def withScratch[A](inline use: ScratchEncoder => A): A = {
     val scratch = takeScratch()
     try use(scratch)
-    finally idle = scratch
+    finally {
+      // Release the long value and any deferred exception, also after a failure.
+      scratch.reset()
+      idle = scratch
+    }
   }
 
   private def takeScratch(): ScratchEncoder = {
     val scratch = idle
-    if (scratch == null) new ScratchEncoder(ScratchEncoder.InitialSize)
+    if (scratch == null) new ScratchEncoder(ScratchEncoder.InitialSize, deferWriterErrors = true)
     else {
       idle = null
-      scratch.reset()
       scratch
     }
   }

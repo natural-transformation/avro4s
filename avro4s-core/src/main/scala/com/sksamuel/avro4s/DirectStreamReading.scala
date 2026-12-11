@@ -18,7 +18,7 @@ import org.apache.avro.io.{DatumReader, Decoder => AvroDecoder}
   *
   * Each stream asks its decoder for a reader exactly when it prepared its decode function
   * before. The built-in decoders prepare a new reader for every stream. A [[PreparedDecoder]]
-  * returns one reader to all streams of a serde, so a reader must be safe to share.
+  * lets a serde reuse a reader for successive messages. Overlapping calls prepare separately.
   */
 private[avro4s] object DirectStreamReading {
 

@@ -1,6 +1,7 @@
 package com.sksamuel.avro4s.kafka
 
 import java.io.ByteArrayOutputStream
+import java.util.concurrent.atomic.AtomicBoolean
 
 import com.sksamuel.avro4s.{AvroFormat, AvroInputStream, AvroOutputStream, AvroOutputStreamBuilder, AvroSchema, Decoder, DirectStreamWriter, Encoder, PreparedDecoder, PreparedEncoder, SchemaFor}
 import org.apache.avro.Schema
@@ -29,7 +30,7 @@ class GenericSerde[T >: Null : SchemaFor : Encoder : Decoder](avroFormat: AvroFo
   // Messages are read with this schema.
   val schema: Schema = writerSchema
 
-  // Prepare each codec once per serde instance, not once per message. Preparation is
+  // Reuse each prepared codec for successive messages. Preparation is
   // still lazy, on the first message. The key is the identity of the schema: every
   // message below is written with `writerSchema` and read with `schema`. The prepared
   // functions are transient inside these wrappers, so a deserialized serde (Kafka
@@ -42,17 +43,27 @@ class GenericSerde[T >: Null : SchemaFor : Encoder : Decoder](avroFormat: AvroFo
   private val preparedEncoder: Encoder[T] = new PreparedEncoder(summon[Encoder[T]], writerSchema)
   private val preparedDecoder: Decoder[T] = new PreparedDecoder(summon[Decoder[T]], schema)
 
+  // A custom codec can capture scratch state in the function it prepares. Give an
+  // overlapping or reentrant call its own preparation without blocking either call.
+  @transient private lazy val encoding = new AtomicBoolean()
+  @transient private lazy val decoding = new AtomicBoolean()
+
+  private inline def withCodec[C, A](busy: AtomicBoolean, cached: C, original: C)(inline use: C => A): A =
+    if (busy.compareAndSet(false, true)) {
+      try use(cached) finally busy.set(false)
+    } else use(original)
+
   override def serializer(): Serializer[T] = this
 
   override def deserializer(): Deserializer[T] = this
 
   override def deserialize(topic: String, data: Array[Byte]): T = {
-    if (data == null) null else {
+    if (data == null) null else withCodec(decoding, preparedDecoder, summon[Decoder[T]]) { decoder =>
 
       val avroInputStream = avroFormat match {
-        case AvroFormat.Binary => AvroInputStream.binary[T](using preparedDecoder)
-        case AvroFormat.Json   => AvroInputStream.json[T](using preparedDecoder)
-        case AvroFormat.Data   => AvroInputStream.data[T](using preparedDecoder)
+        case AvroFormat.Binary => AvroInputStream.binary[T](using decoder)
+        case AvroFormat.Json   => AvroInputStream.json[T](using decoder)
+        case AvroFormat.Data   => AvroInputStream.data[T](using decoder)
       }
 
       val input = avroInputStream.from(data).build(schema, schema)
@@ -67,12 +78,12 @@ class GenericSerde[T >: Null : SchemaFor : Encoder : Decoder](avroFormat: AvroFo
   override def configure(configs: java.util.Map[String, _], isKey: Boolean): Unit = ()
 
   override def serialize(topic: String, data: T): Array[Byte] = {
-    if (data == null) null else avroFormat match {
-      // A new writer per message, because threads share the serde. It reuses the prepared
-      // encoder and returns the bytes of a binary stream, without the stream's buffers.
-      case AvroFormat.Binary => DirectStreamWriter.prepare(preparedEncoder, writerSchema).toBytes(data)
-      case AvroFormat.Json   => writeStream(AvroOutputStream.json[T](writerSchema, preparedEncoder), data)
-      case AvroFormat.Data   => writeStream(AvroOutputStream.data[T](writerSchema, preparedEncoder), data)
+    if (data == null) null else withCodec(encoding, preparedEncoder, summon[Encoder[T]]) { encoder =>
+      avroFormat match {
+        case AvroFormat.Binary => DirectStreamWriter.prepare(encoder, writerSchema).toBytes(data)
+        case AvroFormat.Json   => writeStream(AvroOutputStream.json[T](writerSchema, encoder), data)
+        case AvroFormat.Data   => writeStream(AvroOutputStream.data[T](writerSchema, encoder), data)
+      }
     }
   }
 

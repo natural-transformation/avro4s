@@ -8,12 +8,11 @@ import org.apache.avro.Schema
   * as usual and not kept.
   *
   * Preparation walks the whole codec graph and allocates far more than encoding one
-  * value. An owner that builds a stream per message with one schema (like the Kafka
-  * serde) keeps one of these, so it prepares once per owner instead of once per message.
+  * value. The Kafka serde uses one wrapper for successive messages and prepares
+  * a separate function for each overlapping call.
   *
   * The key is the identity (`eq`) of the schema instance, so a hit can never return a
-  * function that was prepared for a different schema. The function is shared by every
-  * caller of the owner, like the function inside a [[ToRecord]]. The function is
+  * function that was prepared for a different schema. The function is
   * transient: after Java deserialization it is prepared again on first use. The lazy val
   * is thread-safe and keeps no failed result.
   *

@@ -24,16 +24,18 @@ trait CollectionEncoders:
   // Lists and indexed sequences keep every element in iteration order, so they
   // can be encoded straight into one array. Sets stay on iterableEncoder: Set.map merges
   // elements whose encoded values are equal, and that behaviour is kept.
-  private def seqEncoder[T, C[X] <: Seq[X]](encoder: Encoder[T]): Encoder[C[T]] = new Encoder[C[T]] {
+  private def seqEncoder[T, C[X] <: Seq[X]](encoder: Encoder[T], strict: Boolean): Encoder[C[T]] = new Encoder[C[T]] {
     override def encode(schema: Schema): C[T] => AnyRef = {
       require(schema.getType == Schema.Type.ARRAY)
       val elementEncoder = encoder.encode(schema.getElementType)
       { t => SeqEncoding.encode(t, elementEncoder) }
     }
-    // The same checks, in the same order, as encode.
+    // A Seq may be lazy. Counting it for the Avro block would force all elements
+    // before encoding the first. Choose the path before preparing any child codec.
     override def directWriter(schema: Schema): DirectWriter[C[T]] = {
       require(schema.getType == Schema.Type.ARRAY)
-      new SeqDirectWriter[T, C[T]](encoder.directWriter(schema.getElementType))
+      if (strict) new SeqDirectWriter[T, C[T]](encoder.directWriter(schema.getElementType))
+      else super.directWriter(schema)
     }
   }
 
@@ -56,10 +58,10 @@ trait CollectionEncoders:
     }
   }
 
-  given[T](using encoder: Encoder[T]): Encoder[List[T]] = seqEncoder(encoder)
-  given[T](using encoder: Encoder[T]): Encoder[Seq[T]] = seqEncoder(encoder)
+  given[T](using encoder: Encoder[T]): Encoder[List[T]] = seqEncoder(encoder, strict = true)
+  given[T](using encoder: Encoder[T]): Encoder[Seq[T]] = seqEncoder(encoder, strict = false)
   given[T](using encoder: Encoder[T]): Encoder[Set[T]] = iterableEncoder(encoder)
-  given[T](using encoder: Encoder[T]): Encoder[Vector[T]] = seqEncoder(encoder)
+  given[T](using encoder: Encoder[T]): Encoder[Vector[T]] = seqEncoder(encoder, strict = true)
 
   given mapEncoder[T](using encoder: Encoder[T]): Encoder[Map[String, T]] = new MapEncoder[T](encoder)
 
@@ -167,7 +169,13 @@ class MapEncoder[T](encoder: Encoder[T]) extends Encoder[Map[String, T]] :
     }
   }
 
+  // The direct writer calls the value encoder in HashMap order. Only reorder
+  // built-in scalar encoders that cannot run user code. A composite value can
+  // itself contain a custom encoder, so prepare the whole map generically there.
   override def directWriter(schema: Schema): DirectWriter[Map[String, T]] =
     DirectWriter.onlyFor(this, classOf[MapEncoder[?]], schema) {
-      new MapDirectWriter[T](this, schema, encoder.directWriter(schema.getValueType))
+      if ((encoder eq IntEncoder) || encoder.isInstanceOf[BoxEncoder[?]] ||
+          (encoder eq BooleanBoxEncoder) || (encoder eq StringEncoder))
+        new MapDirectWriter[T](this, schema, encoder.directWriter(schema.getValueType))
+      else super.directWriter(schema)
     }

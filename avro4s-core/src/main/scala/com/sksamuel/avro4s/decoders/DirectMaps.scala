@@ -154,4 +154,3 @@ private[decoders] final class MapDirectReader[T](valueReader: DirectReader[T], v
     distinct
   }
 }
-

@@ -5,7 +5,7 @@ import org.apache.avro.Schema
 import org.apache.avro.io.{Encoder => AvroEncoder}
 
 /**
-  * Writes a List, Seq or Vector as an ARRAY, following the generic writer's protocol:
+  * Writes a List or Vector as an ARRAY, following the generic writer's protocol:
   * `writeArrayStart`, `setItemCount`, `startItem` before each element, `writeArrayEnd`.
   * The generic value is a `java.util.List` of the mapped elements, in the same order.
   * Sets never get here: they keep the generic path (see `CollectionEncoders`).
@@ -34,15 +34,7 @@ private[avro4s] final class SeqDirectWriter[T, C <: Iterable[T]](element: Direct
         i += 1
       }
       out.writeArrayEnd()
-    case _ =>
-      // A null value fails here with a NullPointerException, as encode's map does.
-      start(value.size, out)
-      val it = value.iterator
-      while (it.hasNext) {
-        out.startItem()
-        element.write(it.next(), out)
-      }
-      out.writeArrayEnd()
+    case null => throw new NullPointerException()
   }
 
   private def start(size: Int, out: AvroEncoder): Unit = {

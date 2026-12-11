@@ -167,6 +167,79 @@ class GenericSerdeStreamsTest extends AnyFlatSpec with Matchers {
     }
   }
 
+  it should "keep mutable prepared encoder state separate between overlapping calls" in {
+    val firstEntered = new CountDownLatch(1)
+    val secondStored = new CountDownLatch(1)
+    val statefulEncoder = new Encoder[SerdeOrder] {
+      def encode(schema: Schema): SerdeOrder => AnyRef = {
+        val encodeValue = encoder.encode(schema)
+        var current: SerdeOrder = null
+        value => {
+          current = value
+          if (value.id == "order-1") {
+            firstEntered.countDown()
+            require(secondStored.await(10, TimeUnit.SECONDS), "Timed out waiting for the second encode")
+          } else secondStored.countDown()
+          encodeValue(current)
+        }
+      }
+    }
+    val serde = new GenericSerde[SerdeOrder]()(using schemaFor, statefulEncoder, decoder)
+    val executor = Executors.newFixedThreadPool(2)
+    try {
+      val first = executor.submit(new Callable[Array[Byte]] {
+        override def call(): Array[Byte] = serde.serialize("t", order(1, 1))
+      })
+      require(firstEntered.await(10, TimeUnit.SECONDS), "Timed out waiting for the first encode")
+      val second = executor.submit(new Callable[Array[Byte]] {
+        override def call(): Array[Byte] = serde.serialize("t", order(2, 1))
+      })
+      first.get(30, TimeUnit.SECONDS) shouldBe referenceBinary(order(1, 1))
+      second.get(30, TimeUnit.SECONDS) shouldBe referenceBinary(order(2, 1))
+    } finally {
+      secondStored.countDown()
+      executor.shutdownNow()
+    }
+  }
+
+  it should "keep mutable prepared decoder state separate between overlapping calls" in {
+    val firstEntered = new CountDownLatch(1)
+    val secondStored = new CountDownLatch(1)
+    val statefulDecoder = new Decoder[SerdeOrder] {
+      def decode(schema: Schema): Any => SerdeOrder = {
+        val decodeValue = decoder.decode(schema)
+        var current: SerdeOrder = null
+        value => {
+          val decoded = decodeValue(value)
+          current = decoded
+          if (decoded.id == "order-1") {
+            firstEntered.countDown()
+            require(secondStored.await(10, TimeUnit.SECONDS), "Timed out waiting for the second decode")
+          } else secondStored.countDown()
+          current
+        }
+      }
+    }
+    val serde = new GenericSerde[SerdeOrder]()(using schemaFor, encoder, statefulDecoder)
+    val firstBytes = referenceBinary(order(1, 1))
+    val secondBytes = referenceBinary(order(2, 1))
+    val executor = Executors.newFixedThreadPool(2)
+    try {
+      val first = executor.submit(new Callable[SerdeOrder] {
+        override def call(): SerdeOrder = serde.deserialize("t", firstBytes)
+      })
+      require(firstEntered.await(10, TimeUnit.SECONDS), "Timed out waiting for the first decode")
+      val second = executor.submit(new Callable[SerdeOrder] {
+        override def call(): SerdeOrder = serde.deserialize("t", secondBytes)
+      })
+      same(first.get(30, TimeUnit.SECONDS), order(1, 1)) shouldBe true
+      same(second.get(30, TimeUnit.SECONDS), order(2, 1)) shouldBe true
+    } finally {
+      secondStored.countDown()
+      executor.shutdownNow()
+    }
+  }
+
   "json and data serdes" should "still round trip with prepared codecs" in {
     for (format <- List(AvroFormat.Json, AvroFormat.Data)) {
       val serde = countingSerde(format)

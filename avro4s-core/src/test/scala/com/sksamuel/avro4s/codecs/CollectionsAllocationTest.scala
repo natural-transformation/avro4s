@@ -130,6 +130,36 @@ class CollectionsAllocationTest extends AnyFunSuite with Matchers {
     events.toList shouldBe List("element 1", "encode 1", "element 2", "encode 2", "element 3", "encode 3")
   }
 
+  test("binary streams keep LazyList evaluation interleaved with element encoding") {
+    def write(direct: Boolean): (Array[Byte], List[String]) = {
+      val events = ArrayBuffer.empty[String]
+      var encoded = 0
+      val values: Seq[Int] = LazyList.from(1).map { i =>
+        events += s"element $i"
+        i + encoded
+      }.take(3)
+      val elementEncoder: Encoder[Int] = Encoder { value =>
+        events += s"encode $value"
+        encoded += 1
+        Integer.valueOf(value)
+      }
+      val encoder = ExplicitEncoders.seq(elementEncoder)
+      val bytes = if (direct) {
+        val out = new java.io.ByteArrayOutputStream()
+        val stream = AvroOutputStream.binary[Seq[Int]](arraySchema, encoder).to(out).build()
+        try stream.write(values) finally stream.close()
+        out.toByteArray
+      } else DirectEncodeFixtures.genericBytes(encoder, arraySchema, values)
+      (bytes, events.toList)
+    }
+
+    val (expectedBytes, expectedEvents) = write(direct = false)
+    expectedEvents shouldBe List("element 1", "encode 1", "element 2", "encode 3", "element 3", "encode 5")
+    val (actualBytes, actualEvents) = write(direct = true)
+    actualEvents shouldBe expectedEvents
+    actualBytes shouldBe expectedBytes
+  }
+
   test("encoded sequences are serializable snapshots") {
     val values = Vector.tabulate(40)(i => 1000 + i)
     val output = Encoder[Vector[Int]].encode(arraySchema)(values)

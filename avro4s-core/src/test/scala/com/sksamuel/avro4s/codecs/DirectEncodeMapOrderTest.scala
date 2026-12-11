@@ -9,6 +9,8 @@ import org.scalatest.funsuite.AnyFunSuite
 import org.scalatest.matchers.should.Matchers
 
 import java.io.ByteArrayOutputStream
+import scala.collection.mutable.ArrayBuffer
+import scala.jdk.CollectionConverters.*
 
 /**
   * Map entries must come out in the order of the java.util.HashMap the generic path
@@ -74,7 +76,41 @@ class DirectEncodeMapOrderTest extends AnyFunSuite with Matchers {
     }
   }
 
-  test("nested maps on a stream: the stream's collector is lent to one map at a time") {
+  test("binary streams encode custom map values in Scala iteration order before ordering entries") {
+    val values = List(
+      Map("z" -> 1, "a" -> 2, "m" -> 3),
+      (0 until 100).map(i => s"key-$i" -> i).toMap)
+    for (value <- values) withClue(s"${value.size} entries: ") {
+      val javaMap = new java.util.HashMap[String, Int]()
+      value.foreach { case (key, entry) => javaMap.put(key, entry) }
+      // Both the small-map and large-map paths must encounter a different wire order.
+      value.keys.toList should not be javaMap.keySet().asScala.toList
+
+      def write(direct: Boolean): (Array[Byte], List[Int]) = {
+        val seen = ArrayBuffer.empty[Int]
+        val counter: Encoder[Int] = Encoder { entry =>
+          seen += entry
+          Integer.valueOf(seen.size)
+        }
+        val encoder = Encoder.mapEncoder[Int](using counter)
+        val bytes = if (direct) {
+          val out = new ByteArrayOutputStream()
+          val stream = AvroOutputStream.binary[Map[String, Int]](schema, encoder).to(out).build()
+          try stream.write(value) finally stream.close()
+          out.toByteArray
+        } else genericBytes(encoder, schema, value)
+        (bytes, seen.toList)
+      }
+
+      val (expectedBytes, expectedOrder) = write(direct = false)
+      expectedOrder shouldBe value.values.toList
+      val (actualBytes, actualOrder) = write(direct = true)
+      actualOrder shouldBe expectedOrder
+      actualBytes shouldBe expectedBytes
+    }
+  }
+
+  test("nested maps on a stream keep generic entry order at both levels") {
     val nested = Encoder[Map[String, Map[String, Int]]]
     val nestedSchema = SchemaBuilder.map.values.map.values.intType
     val values = Seq(
@@ -93,12 +129,11 @@ class DirectEncodeMapOrderTest extends AnyFunSuite with Matchers {
   }
 
   test("a failed map frees the stream's collector and leaves it empty") {
-    val failing = Encoder.mapEncoder[Int](using Encoder[Int].contramap[Int](n => if (n < 0) throw new IllegalStateException("bad value") else n))
-    val writer = failing.directWriter(schema)
+    val writer = Encoder[Map[String, String]].directWriter(SchemaBuilder.map.values.stringType)
     val scratch = new ScratchEncoder(64)
-    val bad = Map("a" -> 1, "b" -> -1)
+    val bad = Map("a" -> "ok", "b" -> (null: String))
     // The generic writer fails for a null key.
-    val nullKey = Map("a" -> 1, (null: String) -> 2)
+    val nullKey = Map("a" -> "ok", (null: String) -> "bad key")
     for (map <- Seq(bad, nullKey)) withClue(s"$map: ") {
       intercept[Exception](writer.write(map, scratch))
       val collector = scratch.mapEntries

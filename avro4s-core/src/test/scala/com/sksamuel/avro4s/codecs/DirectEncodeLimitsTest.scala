@@ -7,6 +7,7 @@ import org.scalatest.funsuite.AnyFunSuite
 
 import java.io.OutputStream
 import java.lang.management.ManagementFactory
+import java.util.UUID
 
 /** The limits of a stream: the size of one record, Avro's maximum string length, and what may be allocated. */
 class DirectEncodeLimitsTest extends AnyFunSuite with StreamParity {
@@ -83,6 +84,24 @@ class DirectEncodeLimitsTest extends AnyFunSuite with StreamParity {
         withClue(s"$text: ") {
           outcome(directBufferedBytes(Encoder[String], string, text)) shouldBe outcome(genericBytes(Encoder[String], string, text))
         }
+      }
+    }
+  }
+
+  test("UUIDs respect the string limit on streams and standalone direct writers") {
+    import DirectEncodeFixtures.{directBufferedBytes, genericBytes}
+    def outcome(bytes: => Array[Byte]) = scala.util.Try(bytes.toSeq).toEither.left.map(_.toString)
+    val uuid = UUID.fromString("123e4567-e89b-12d3-a456-426614174000")
+    val encoder = Encoder[UUID]
+    val optionalSchema = SchemaBuilder.unionOf.nullType.and.stringType.endUnion
+    for (limit <- Seq(20, 35, 36, 37)) withStringLimit(limit) {
+      withClue(s"string limit $limit: ") {
+        streamsLikeGenericPath(encoder, string)(uuid)
+        streamsLikeGenericPath(Encoder[Option[UUID]], optionalSchema)(None, Some(uuid), None)
+        streamsLikeGenericPath(Encoder[List[UUID]], SchemaBuilder.array.items.stringType)(Nil, List(uuid), Nil)
+        val expected = if (limit < 36) classOf[SystemLimitException].getName else "ok"
+        byStream(encoder, string)(uuid).outcomes shouldBe Seq(expected)
+        outcome(directBufferedBytes(encoder, string, uuid)) shouldBe outcome(genericBytes(encoder, string, uuid))
       }
     }
   }

@@ -36,6 +36,8 @@ import org.apache.avro.io.{Encoder => AvroEncoder}
   *  - '''Complete or nothing.''' When a value cannot be written, `write` throws. The
   *    stream then discards everything written for that record, so a writer does not
   *    need to undo partial output, but it must have no other lasting side effect.
+  *    Validate before delegating. A stream may report an Avro writer failure
+  *    from a generic child only after the remaining fields have been encoded.
   *  - '''Stable arrays.''' A byte array that `write` passes to another direct writer keeps
   *    its content until the record is complete. An array that `write` passes to `out`
   *    itself may change right away.
@@ -198,13 +200,9 @@ private[avro4s] final class GenericFallbackWriter[T](encoder: Encoder[T], schema
     }
   }
 
-  private def writeGeneric(writer: GenericDatumWriter[Any], datum: AnyRef, out: AvroEncoder): Unit = {
-    // Writer phase: on the generic path an error here happens after earlier bytes of the
-    // record were written. The scratch encoder of a stream records that the error came from Avro's
-    // writer, so the stream can reproduce that state. See DirectStreamWriter.
-    ScratchEncoder.startGenericWrite(out, datum)
-    writer.write(datum, out)
-    ScratchEncoder.endGenericWrite(out)
+  private def writeGeneric(writer: GenericDatumWriter[Any], datum: AnyRef, out: AvroEncoder): Unit = out match {
+    case scratch: ScratchEncoder => scratch.writeGeneric(writer, datum)
+    case _ => writer.write(datum, out)
   }
 }
 

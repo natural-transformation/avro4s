@@ -7,9 +7,9 @@ import org.apache.avro.generic.{GenericDatumReader, GenericDatumWriter, GenericR
 import org.apache.avro.io.{DecoderFactory, EncoderFactory}
 import org.apache.avro.util.Utf8
 import org.scalatest.funsuite.AnyFunSuite
-import org.scalatest.matchers.should.Matchers
 
 import java.io.{ByteArrayOutputStream, IOException}
+import java.nio.ByteBuffer
 import scala.jdk.CollectionConverters.*
 import scala.util.Try
 
@@ -18,6 +18,7 @@ object DirectStreamSafetyTest {
   /** What encoding this value does: "ok", or throws `error` in the phase "encode" or "write". */
   final case class Command(phase: String, error: Throwable)
   final case class Step(id: Int, command: Command)
+  final case class Payload(id: Int, bytes: ByteBuffer, text: String)
 
   /** A generic string value that Avro's generic writer cannot write. */
   final class Unwritable(error: Throwable) extends CharSequence {
@@ -55,8 +56,14 @@ object DirectStreamSafetyTest {
 }
 
 /** Failing and nested writes on one stream, and the public writer of a data stream. */
-class DirectStreamSafetyTest extends AnyFunSuite with Matchers {
+class DirectStreamSafetyTest extends AnyFunSuite with StreamParity {
   import DirectStreamSafetyTest.*
+
+  private val stepsSchema = Schema.createArray(stepSchema)
+  private val stepsEncoder = {
+    given Encoder[Step] = stepEncoder
+    Encoder[List[Step]]
+  }
 
   private val errors: List[Throwable] = List(
     new IllegalStateException("runtime"), new IOException("io"), new Exception("checked"), new LinkageError("error"))
@@ -107,6 +114,39 @@ class DirectStreamSafetyTest extends AnyFunSuite with Matchers {
 
     direct shouldBe generic
     out.toByteArray shouldBe expected.toByteArray
+  }
+
+  test("an encoder error after a generic writer error leaves no prefix before the next record") {
+    val schema = AvroSchema[Payload]
+    val encoder = Encoder[Payload]
+    val out = new ByteArrayOutputStream()
+    val stream = AvroOutputStream.binary(schema, encoder).to(out).build()
+    // The null buffer fails in Avro's writer. The null text fails earlier on the
+    // generic path, while preparing the record, before any bytes can be written.
+    intercept[NullPointerException](stream.write(Payload(42, null, null)))
+    stream.write(Payload(1, ByteBuffer.allocate(0), ""))
+    stream.close()
+    val records = readBinary(schema, out.toByteArray)
+    records.map(_.get("id")) shouldBe List(1)
+    records.head.get("bytes") shouldBe ByteBuffer.allocate(0)
+  }
+
+  test("a later encoder failure wins over a writer failure within the same array") {
+    val out = new ByteArrayOutputStream()
+    val stream = AvroOutputStream.binary(stepsSchema, stepsEncoder).to(out).build()
+    for (writerError <- errors) {
+      val encoderError = new IOException("cannot encode")
+      val steps = List(failing(1, "write", writerError), failing(2, "encode", encoderError))
+      intercept[IOException](stream.write(steps)) should be theSameInstanceAs encoderError
+    }
+    stream.close()
+    out.size() shouldBe 0
+  }
+
+  test("only the long values before a writer failure contribute to the partial record") {
+    val long = Step(1, Command("x" * 2048, null))
+    val bad = failing(2, "write", new IOException("cannot write"))
+    streamsLikeGenericPath(stepsEncoder, stepsSchema)(List(long, bad, long), List(ok(1), bad, long), List(ok(3)))
   }
 
   test("a data stream wraps exactly the errors that DataFileWriter.append wraps") {
