@@ -2,7 +2,6 @@ package com.sksamuel.avro4s
 
 import com.sksamuel.avro4s.decoders.FieldSchemas
 import org.apache.avro.Schema
-import org.apache.avro.generic.GenericDatumReader
 import org.apache.avro.io.DecoderFactory
 
 import java.io.{EOFException, InputStream}
@@ -31,7 +30,8 @@ final case class AvroJsonInputStream[T](in: InputStream,
   private val arraySchema = Schema.createArray(writerSchema)
   private val jsonDecoder = DecoderFactory.get.jsonDecoder(arraySchema, "")
   private val datumReader =
-    new GenericDatumReader[java.util.List[AnyRef]](arraySchema, Schema.createArray(readerSchema), ReleasingData)
+    ReleasingData.createDatumReader(arraySchema, Schema.createArray(readerSchema))
+      .asInstanceOf[org.apache.avro.io.DatumReader[java.util.List[AnyRef]]]
 
   // Avro does not look at the end of a value, and reads nothing at all for a record without values.
   // As the only element of an array, a value must be there and be complete.

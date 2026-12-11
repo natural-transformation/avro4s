@@ -22,21 +22,29 @@ throw `Avro4sDecodingException` with the decoder name and runtime input type ins
 of `MatchError`. The exception's `value` retains the offending value. Their supported
 representations and successful results are unchanged.
 
-## Remaining recursive-schema retention
+## Recursive-schema retention
 
-A deterministic characterization test confirms retention with the pinned Avro
-1.12.2 classic reader, including `DefaultAwareDatumReader`. After reading a recursive
-`Node`, the current thread's `GenericDatumReader.RESOLVER_CACHE` contains a resolver
-whose field-order array leads back to that same schema through `next: [null, Node]`.
-The cache has weak schema keys but strong resolver values, so this path keeps the
-key alive. `ClassicSchemaRetentionTest` checks the identity path directly, then
-removes its own cache entry; it does not depend on GC timing.
+Vanilla Avro 1.12.2 classic reading retains recursive schemas: its thread-local
+resolver cache has weak schema keys but strong resolver values, and a resolver's
+field-order array can lead back to its recursive reader schema. A characterization
+test confirms that identity path without depending on GC timing.
 
-No retention fix is included here. Avro's resolver cache is private, static and
-thread-local, and `getResolver` is final. Clearing it reflectively during every read
-would change shared cache behavior. Enabling fast reading on the default-aware
-reader would also bypass its overridden field/default handling. Either approach
-needs separate compatibility and performance work; the ordinary fast-reader fix
-in `ReleasingData` does not cover this classic cache.
+For recursive reader schemas only, `ReleasingData` and `DefaultAwareDatumReader`
+now use a reader-owned resolving decoder. Fast reading and nonrecursive classic
+reading still delegate to Avro. Binary, JSON and data-file generic reader creation
+uses `ReleasingData`. The owned resolver disappears with its reader; changing
+writer or reader schemas invalidates it. Recursive reads on one reader are
+serialized so different threads cannot concurrently mutate its resolver.
+
+The implementation follows the pinned `GenericDatumReader.read` bytecode:
+begin the collection allocation scope, apply writer aliases, configure the resolver,
+call the existing protected virtual `read`, drain, and always end the allocation
+scope. Consequently subclass field/default hooks remain active. No reflective cache
+clearing or process-wide policy is used in production.
+
+Tests retain the vanilla failure evidence, verify that both fixed paths avoid the
+thread cache and release schemas after their readers are discarded, and cover
+aliases, defaults, numeric promotion, reuse, schema changes and overridden field
+hooks. Existing fast-reader release tests remain applicable.
 
 Relevant upstream implementation: [GenericDatumReader in Avro 1.12.2](https://github.com/apache/avro/blob/release-1.12.2/lang/java/avro/src/main/java/org/apache/avro/generic/GenericDatumReader.java).
