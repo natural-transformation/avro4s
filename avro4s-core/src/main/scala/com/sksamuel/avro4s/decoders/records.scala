@@ -32,6 +32,9 @@ class RecordDecoder[T](ctx: magnolia1.CaseClass[Decoder, T]) extends Decoder[T] 
     if (reader != null) reader else super.directReader(schema)
   }
 
+  private[avro4s] def projectedReader(writer: Schema, reader: Schema): DirectReader[T] =
+    if (getClass eq classOf[RecordDecoder[?]]) DirectRecords.projection(ctx, mirror, writer, reader) else null
+
   override def decode(schema: Schema): Any => T = {
     val params = ctx.params
     // A plain loop fills the decoder array directly.
