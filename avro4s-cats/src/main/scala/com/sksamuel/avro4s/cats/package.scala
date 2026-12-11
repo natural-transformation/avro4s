@@ -42,7 +42,7 @@ package object cats:
   given[T](using decoder: Decoder[T]): Decoder[NonEmptyList[T]] = new Decoder[NonEmptyList[T]] :
     override def decode(schema: Schema): Any => NonEmptyList[T] = {
       require(schema.getType == Schema.Type.ARRAY)
-      val decode = decoder.decode(schema)
+      val decode = decoder.decode(schema.getElementType)
       { value =>
         value match {
           case array: Array[_] => NonEmptyList.fromListUnsafe(array.toList.map(decode))
@@ -55,7 +55,7 @@ package object cats:
   given[T](using decoder: Decoder[T]): Decoder[NonEmptyVector[T]] = new Decoder[NonEmptyVector[T]] :
     override def decode(schema: Schema): Any => NonEmptyVector[T] = {
       require(schema.getType == Schema.Type.ARRAY)
-      val decode = decoder.decode(schema)
+      val decode = decoder.decode(schema.getElementType)
       { value =>
         value match {
           case array: Array[_] => NonEmptyVector.fromVectorUnsafe(array.toVector.map(decode))
@@ -68,7 +68,7 @@ package object cats:
   given[T](using decoder: Decoder[T]): Decoder[NonEmptyChain[T]] = new Decoder[NonEmptyChain[T]] :
     override def decode(schema: Schema): Any => NonEmptyChain[T] = {
       require(schema.getType == Schema.Type.ARRAY)
-      val decode = decoder.decode(schema)
+      val decode = decoder.decode(schema.getElementType)
       { value =>
         value match {
           case array: Array[_] => NonEmptyChain.fromSeq(array.toList.map(decode)).get

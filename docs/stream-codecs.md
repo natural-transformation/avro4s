@@ -14,3 +14,11 @@ Fixed encoders retain their own padded output array. ByteBuffer identity codecs
 still return the original buffer; callers retain responsibility for its lifetime.
 These rules apply to stream sources, byte/string decoders, fixed encoders and
 schema-default conversion through `ByteBufferHelper`.
+
+## Cats non-empty collections
+
+`NonEmptyList`, `NonEmptyVector` and `NonEmptyChain` decoders prepare their element
+decoder with the array's `items` schema. The old array-schema argument prevented
+schema-sensitive element decoders, including record and enum decoders, from
+reading otherwise valid data. Encoded schemas and bytes are unchanged. Empty
+collections remain invalid, and each element decoder is still prepared once.
