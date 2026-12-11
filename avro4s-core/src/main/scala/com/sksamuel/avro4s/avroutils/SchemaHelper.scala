@@ -158,6 +158,8 @@ object SchemaHelper {
       case _: Boolean => Schema.Type.BOOLEAN
       case _: Float => Schema.Type.FLOAT
       case _: Double => Schema.Type.DOUBLE
+      case _: Array[Byte] if schema.getIndexNamed("bytes") == null &&
+          schema.getTypes.asScala.count(_.getType == Schema.Type.FIXED) == 1 => Schema.Type.FIXED
       case _: Array[Byte] => Schema.Type.BYTES
       case _: GenericData.EnumSymbol => Schema.Type.ENUM
       case _: java.util.Collection[_] => Schema.Type.ARRAY

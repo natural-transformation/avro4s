@@ -7,9 +7,8 @@ import java.util.UUID
 import com.sksamuel.avro4s.avroutils.ByteBufferHelper
 import org.apache.avro.generic.{GenericEnumSymbol, GenericFixed}
 import org.apache.avro.LogicalTypes.Decimal
-import org.apache.avro.generic.GenericFixed
 import org.apache.avro.util.Utf8
-import org.apache.avro.{Conversions, JsonProperties, Schema}
+import org.apache.avro.{JsonProperties, Schema}
 import CustomDefaults._
 import scala.collection.JavaConverters._
 
@@ -32,11 +31,7 @@ object DefaultResolver {
     case enumSymbol: GenericEnumSymbol[_] => enumSymbol.toString
     case instant: Instant => customInstantDefault(instant)
     case fixed: GenericFixed => fixed.bytes()
-    case bd: BigDecimal => bd.toString()
-    case byteBuffer: ByteBuffer if schema.getLogicalType.isInstanceOf[Decimal] =>
-      val decimalConversion = new Conversions.DecimalConversion
-      val bd = decimalConversion.fromBytes(byteBuffer, schema, schema.getLogicalType)
-      java.lang.Double.valueOf(bd.doubleValue)
+    case bd: BigDecimal => decimalDefault(bd, schema)
     case byteBuffer: ByteBuffer => ByteBufferHelper.asArray(byteBuffer)
     case x: scala.Long => java.lang.Long.valueOf(x)
     case x: scala.Boolean => java.lang.Boolean.valueOf(x)
@@ -53,5 +48,19 @@ object DefaultResolver {
     case _ => value.asInstanceOf[AnyRef]
   }
 
+  // Avro maps each character of a bytes or fixed default to one byte. Let
+  // Schema.Field render the unscaled bytes, using the same rounding, precision
+  // checks and sign extension as a value that was actually written.
+  private def decimalDefault(value: BigDecimal, schema: Schema): AnyRef = {
+    val target =
+      if (schema.isUnion) schema.getTypes.asScala.find(_.getLogicalType.isInstanceOf[Decimal]).getOrElse(schema)
+      else schema
+    if (target.getLogicalType.isInstanceOf[Decimal])
+      Encoder[BigDecimal].encode(target)(value) match {
+        case bytes: ByteBuffer => ByteBufferHelper.asArray(bytes)
+        case fixed: GenericFixed => fixed.bytes()
+      }
+    else value.toString
+  }
 }
 
