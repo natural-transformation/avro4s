@@ -47,6 +47,17 @@ class DirectDecodeDifferentialTest extends AnyFunSuite with Matchers {
   import DirectDecodeDifferentialTest.*
   import DirectDecodeSupport.*
 
+  // Derive recurring nested types once; each check still prepares fresh codec functions.
+  private given SchemaFor[Inner] = SchemaFor.derived[Inner]
+  private given Encoder[Inner] = Encoder.derived[Inner]
+  private given Decoder[Inner] = Decoder.derived[Inner]
+  private given SchemaFor[Outer2] = SchemaFor.derived[Outer2]
+  private given Encoder[Outer2] = Encoder.derived[Outer2]
+  private given Decoder[Outer2] = Decoder.derived[Outer2]
+  private given SchemaFor[Pair] = SchemaFor.derived[Pair]
+  private given Encoder[Pair] = Encoder.derived[Pair]
+  private given Decoder[Pair] = Decoder.derived[Pair]
+
   private def check[T](values: T*)(using schemaFor: SchemaFor[T], encoder: Encoder[T], decoder: Decoder[T]): Unit = {
     val schema = schemaFor.schema
     for (value <- values; blockSize <- List(0, 64)) {
