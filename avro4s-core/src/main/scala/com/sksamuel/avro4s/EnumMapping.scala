@@ -27,8 +27,9 @@ enum EnumMapping {
     * This is what the derived codecs of avro4s 5.x do. With a schema that has the symbols in another
     * order, or new symbols among them, values are read and written as other values, without an error.
     *
-    * Use it only to read data that avro4s wrote by position. Give no reader schema, or the schema that
-    * the data was written with. With any other, Avro has already matched the symbols by name.
+    * Use it only to read data that avro4s wrote by position, with an enum that has the same cases in the
+    * same order as in the program that wrote it. Give no reader schema, or the schema that the data was
+    * written with. With any other, Avro has already matched the symbols by name.
     */
   case LegacyPositional
 }

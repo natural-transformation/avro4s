@@ -45,9 +45,17 @@ private[avro4s] object EnumSymbols {
     }
   }
 
-  /** Each case with its name and its aliases. No symbol can stand for two cases. */
+  /**
+    * Each case with its name and its aliases. No symbol can stand for two cases.
+    *
+    * A case can have an `@AvroName` that the derived schema ignores, because it is the name of the enum
+    * too. Then the symbol that the derived schema has for the case counts as an alias.
+    */
   def cases[F[_], T](ctx: SealedTrait[F, T]): Seq[EnumCase[F, T]] = {
-    val cases = names(ctx).map((st, name) => EnumCase(st, name, Annotations(st.annotations).aliases))
+    val cases = names(ctx).map { (st, derivedName) =>
+      val annotations = Annotations(st.annotations)
+      EnumCase(st, Names(st.typeInfo, annotations).name, annotations.aliases :+ derivedName)
+    }
     val symbols = cases.flatMap(_.symbols.distinct)
     val ambiguous = symbols.diff(symbols.distinct).distinct
     if (ambiguous.nonEmpty)
@@ -56,17 +64,10 @@ private[avro4s] object EnumSymbols {
     cases
   }
 
-  /**
-    * Fails for a schema that is not an enum, and for one that has no symbol for any of the cases. With
-    * that one, every value would be an error, and in a field with a default every value would be the default.
-    * It checks only the schema that a codec is prepared with, and not those of the records.
-    */
-  def requireSymbols(cases: Seq[EnumCase[?, ?]], schema: Schema): Unit = {
+  def requireEnum(schema: Schema): Unit =
     if (schema.getType != Schema.Type.ENUM)
       throw new Avro4sConfigurationException(s"The schema of an enum must be an enum, but it is $schema")
-    if (!cases.exists(_.symbolIn(schema).isDefined))
-      throw new Avro4sConfigurationException(
-        s"${schema.getFullName} has the symbols ${schema.getEnumSymbols}, and none of them is a name or an @AvroAlias " +
-          s"of the cases ${cases.map(_.name).mkString(", ")}")
-  }
+
+  /** False when a schema has no symbol for any of the cases. Then it is not a schema of this enum at all. */
+  def fits(cases: Seq[EnumCase[?, ?]], schema: Schema): Boolean = cases.exists(_.symbolIn(schema).isDefined)
 }

@@ -29,7 +29,7 @@ object SealedTraits {
     @transient private lazy val cases = EnumSymbols.cases(ctx)
 
     override def encode(schema: Schema): T => AnyRef = {
-      EnumSymbols.requireSymbols(cases, schema)
+      EnumSymbols.requireEnum(schema)
       val nameForSubtype: Map[SealedTrait.Subtype[Encoder, T, _], String] = cases.map(enumCase => enumCase.subtype -> enumCase.name).toMap
       val symbolForSubtype: Map[SealedTrait.Subtype[Encoder, T, _], AnyRef] = cases.flatMap { enumCase =>
         enumCase.symbolIn(schema).map(enumCase.subtype -> GenericData.get.createEnum(_, schema))

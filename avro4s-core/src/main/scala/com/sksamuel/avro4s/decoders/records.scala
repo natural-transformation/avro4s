@@ -184,7 +184,7 @@ class SchemaFieldDecoder[T](param: magnolia1.CaseClass.Param[Decoder, T], schema
     try {
       decode.apply(value)
     } catch {
-      case ex: MissingFieldException => throw ex
+      case ex: (MissingFieldException | UnfitEnumException) => throw ex
       case NonFatal(ex) => scalaDefault().getOrElse(throw ex)
     }
 

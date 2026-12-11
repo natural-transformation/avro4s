@@ -155,11 +155,10 @@ class EnumCodecTest extends AnyFunSuite with Matchers {
     intercept[Avro4sDecodingException](decode(null))
   }
 
-  test("by name, a schema that is not an enum, or has no symbol for any case, is an error") {
-    for (schema <- Seq(Schema.create(Schema.Type.STRING), enumOf("Level", "LOW", "HIGH"))) withClue(s"$schema: ") {
-      intercept[Avro4sConfigurationException](level.encode(schema))
-      intercept[Avro4sConfigurationException](level.decode(schema))
-    }
+  test("by name, a schema that is not an enum is an error") {
+    val schema = Schema.create(Schema.Type.STRING)
+    intercept[Avro4sConfigurationException](level.encode(schema))
+    intercept[Avro4sConfigurationException](level.decode(schema))
   }
 
   test("by name, a symbol without a case takes the default of its field, as other values that cannot be read") {

@@ -1,9 +1,9 @@
 package com.sksamuel.avro4s.decoders
 
-import com.sksamuel.avro4s.{Avro4sDecodingException, Decoder, EnumMapping}
+import com.sksamuel.avro4s.{Avro4sConfigurationException, Avro4sDecodingException, Avro4sException, Decoder, EnumMapping}
 import org.apache.avro.Schema
 import com.sksamuel.avro4s.typeutils.{EnumOrdering, EnumSymbols}
-import org.apache.avro.generic.GenericData
+import org.apache.avro.generic.{GenericData, GenericEnumSymbol}
 import magnolia1.SealedTrait
 
 object SealedTraits {
@@ -38,7 +38,7 @@ object SealedTraits {
     @transient private lazy val cases = EnumSymbols.cases(ctx)
 
     override def decode(schema: Schema): Any => T = {
-      EnumSymbols.requireSymbols(cases, schema)
+      EnumSymbols.requireEnum(schema)
       // All names, not only those in this schema: a record of another version of the schema can have others.
       val decoderForSymbol: Map[String, Any => T] = cases.flatMap { enumCase =>
         val decode = enumCase.subtype.typeclass.decode(schema)
@@ -46,12 +46,33 @@ object SealedTraits {
       }.toMap
 
       {
-        case value: GenericData.EnumSymbol =>
-          val decode = decoderForSymbol.getOrElse(value.toString, throw new Avro4sDecodingException(
-            s"${ctx.typeInfo.full} has no case for the symbol $value. Its cases are ${cases.map(_.name).mkString(", ")}", value))
-          decode(value)
+        case value: GenericEnumSymbol[?] =>
+          val decode = decoderForSymbol.getOrElse(value.toString, throw unknown(value))
+          decode(genericSymbol(value))
         case value => throw new Avro4sDecodingException(s"The value $value is not an enum symbol, as ${ctx.typeInfo.full} needs", value)
       }
     }
+
+    private def unknown(value: GenericEnumSymbol[?]): Avro4sException = {
+      val schema = value.getSchema
+      val message = s"${ctx.typeInfo.full} has no case for the symbol $value"
+      if (EnumSymbols.fits(cases, schema))
+        new Avro4sDecodingException(s"$message. Its cases are ${cases.map(_.name).mkString(", ")}", value)
+      else new UnfitEnumException(
+        s"$message, and for none of the symbols ${schema.getEnumSymbols} of ${schema.getFullName}. " +
+          s"Its cases are ${cases.map(_.name).mkString(", ")}. Add an @AvroAlias to them")
+    }
+  }
+
+  // A specific record has enums of Java in it. The decoders of the cases only know the symbols of generic records.
+  private def genericSymbol(value: GenericEnumSymbol[?]): GenericData.EnumSymbol = value match {
+    case symbol: GenericData.EnumSymbol => symbol
+    case _ => new GenericData.EnumSymbol(value.getSchema, value.toString)
   }
 }
+
+/**
+  * A schema has no symbol for any of the cases of an enum. So the enum does not fit the data. The default of
+  * a field around it must not hide that: every value would be the default.
+  */
+private[decoders] final class UnfitEnumException(message: String) extends Avro4sConfigurationException(message)

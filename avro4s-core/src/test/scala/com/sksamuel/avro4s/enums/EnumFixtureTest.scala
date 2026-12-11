@@ -9,6 +9,14 @@ import org.scalatest.matchers.should.Matchers
 import java.io.ByteArrayOutputStream
 import scala.util.Try
 
+object EnumFixtureTest {
+  // The sizes of Shirt in another order, as a program of today could have them.
+  enum Shape { case Large, Medium, Small }
+  // Those that the program had that wrote the old files.
+  enum OldSize { case Small, Medium, Large }
+  case class Item(id: Int, size: Shape)
+}
+
 /**
   * Both enum mappings on files that this code did not write: files from fastavro, and files from a
   * released version of avro4s. The expected values come from those two as well.
@@ -100,7 +108,8 @@ class EnumFixtureTest extends AnyFunSuite with Matchers {
   }
 
   for (file <- Seq("external/renamed", "released/renamed")) test(s"by name, $file has no symbol that fits") {
-    val error = intercept[Avro4sConfigurationException](ByName.decoder.decode(schemaOf("renamed")))
+    val (renamed, records) = plainRecords(bytes(s"$file.avro"))
+    val error = intercept[Avro4sConfigurationException](ByName.decoder.decode(renamed)(records.head))
     error.getMessage should include("SMALL")
     read(file, ByName.decoder).distinct shouldBe Seq("error")
   }
@@ -136,6 +145,40 @@ class EnumFixtureTest extends AnyFunSuite with Matchers {
   }
 
   // ---- from one to the other ----
+
+  test("a program with other cases reads an old file by position with a copy of the old enum") {
+    import EnumFixtureTest.*
+    val file = bytes("released/reordered.avro")
+    // With the cases of today, the positions mean other values. There is no error.
+    val wrong = {
+      given Decoder[Shape] = EnumCodec(EnumMapping.LegacyPositional)
+      given Decoder[Item] = Decoder.derived[Item]
+      AvroInputStream.data[Item].from(file).build.iterator.map(_.size.toString).toList
+    }
+    wrong should not be Shirt.all.map(_.size.toString)
+    wrong should have size Shirt.all.size
+    // With a copy of the old enum they mean what they meant, and each old case becomes one of today.
+    val items = {
+      given Decoder[Shape] = EnumCodec[OldSize](EnumMapping.LegacyPositional).map {
+        case OldSize.Small => Shape.Small
+        case OldSize.Medium => Shape.Medium
+        case OldSize.Large => Shape.Large
+      }
+      given Decoder[Item] = Decoder.derived[Item]
+      AvroInputStream.data[Item].from(file).build.iterator.toList
+    }
+    items.map(_.size.toString) shouldBe Shirt.all.map(_.size.toString)
+    // Written again by name, other programs find the right symbols.
+    val out = new ByteArrayOutputStream()
+    val stream = {
+      given Encoder[Shape] = EnumCodec(EnumMapping.ByName)
+      given Encoder[Item] = Encoder.derived[Item]
+      AvroOutputStream.data[Item].to(out).build()
+    }
+    stream.write(items)
+    stream.close()
+    plainRecords(out.toByteArray)._2.map(_.get("size").toString) shouldBe Shirt.all.map(_.size.toString)
+  }
 
   test("a file of a released version is read by position, and written again by name") {
     val shirts = {

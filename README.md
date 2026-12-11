@@ -201,14 +201,24 @@ The next major version will match by name. `EnumMapping.LegacyPositional` keeps 
 #### Old enum data
 
 Data that avro4s wrote by position, with a schema in another order or with new symbols, has the wrong
-symbols in it. To convert it:
+symbols in it. What they mean depends on the cases of the enum, and their order, **in the program that
+wrote them**. The data does not say that. Another program can write the same bytes and mean what they
+say. So convert only data that you know avro4s wrote by position, and only with the cases it had then:
 
-1. Replace the codec in the companion object by these two. Do not keep it: before Scala 3.7, it goes
-   first.
+1. Make a copy of the enum as it was in that program: the same cases, in the same order, with the same
+   `@AvroSortPriority`. In the companion object of the enum, replace the codec by one that reads with the
+   copy, and one that writes by name. Do not keep the old codec: before Scala 3.7, it goes first.
 
    ```scala
-   given Decoder[Size] = EnumCodec(EnumMapping.LegacyPositional)
-   given Encoder[Size] = EnumCodec(EnumMapping.ByName)
+   enum OldSize { case Small, Large }
+
+   object Size {
+     given Decoder[Size] = EnumCodec[OldSize](EnumMapping.LegacyPositional).map {
+       case OldSize.Small => Size.Small
+       case OldSize.Large => Size.Large
+     }
+     given Encoder[Size] = EnumCodec(EnumMapping.ByName)
+   }
    ```
 
 2. Read the data without a reader schema, or with the schema that it was written with as the reader
