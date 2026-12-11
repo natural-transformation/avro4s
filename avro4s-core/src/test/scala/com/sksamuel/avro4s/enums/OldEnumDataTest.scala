@@ -3,11 +3,13 @@ package com.sksamuel.avro4s.enums
 import com.sksamuel.avro4s.*
 import com.sksamuel.avro4s.enums.EnumFixtures.*
 import org.apache.avro.{Schema, SchemaBuilder}
+import org.apache.avro.generic.GenericData
 import org.scalatest.funsuite.AnyFunSuite
 import org.scalatest.matchers.should.Matchers
 
 import java.io.ByteArrayOutputStream
 import scala.jdk.CollectionConverters.*
+import scala.util.Try
 
 object OldEnumDataTest {
 
@@ -34,6 +36,14 @@ object OldEnumDataTest {
   // Wrong: with the symbols that the released version wrote as aliases, and not the old names.
   enum Misnamed { @AvroAlias("Medium") case Big; @AvroAlias("Small") case Normal; @AvroAlias("Large") case Little }
 
+  // Its objects are equal to each other.
+  sealed trait Same { override def equals(other: Any): Boolean = other.isInstanceOf[Same]; override def hashCode: Int = 0 }
+  case object First extends Same
+  case object Second extends Same
+
+  // A case that has its old name as an alias.
+  enum Kept { @AvroAlias("Earlier") case Now; case Other }
+
   // A case with the name of its enum, without and with its name in Scala as an alias.
   enum Stage { @AvroName("Stage") case Ready; case Idle }
   enum Phase { @AvroName("Phase") @AvroAlias("Ready") case Ready; case Idle }
@@ -44,17 +54,19 @@ object OldEnumDataTest {
 class OldEnumDataTest extends AnyFunSuite with Matchers {
   import OldEnumDataTest.*
 
-  /** Steps 1 and 2: the symbol that a codec writes for each case. */
+  /** Step 1: the symbol that a codec writes for each case. */
   private def written[T](encoder: Encoder[T], schema: Schema)(cases: T*): Seq[String] =
     cases.map(value => encoder.encode(schema)(value).toString)
 
-  /** Step 2: the codec by name reads the old data right if it writes the same symbols as the old program. */
-  private def isRight[T](old: Encoder[T], byName: EnumCodec[T], schema: Schema)(cases: T*): Boolean =
-    written(old, schema)(cases*) == written(byName, schema)(cases*)
-
-  /** Step 3: what each symbol means that the old program writes. */
+  /** Step 2: what each symbol means that the old program writes. */
   private def meaningOf[T](old: Encoder[T], schema: Schema)(cases: T*): Map[String, T] =
     cases.map(value => old.encode(schema)(value).toString -> value).toMap
+
+  /** Step 2, as in the README: the symbols that the codec by name reads as something else. */
+  private def misread[T <: AnyRef](meaning: Map[String, T], schema: Schema)(codec: EnumCodec[T]): Set[String] = {
+    val byName = codec.decode(schema)
+    meaning.filterNot((symbol, size) => Try(byName(new GenericData.EnumSymbol(schema, symbol))).toOption.exists(_ eq size)).keySet
+  }
 
   /** Step 3: the decoder that knows what the symbols mean. */
   private def decoder[T](meaning: Map[String, T], symbols: String*): Decoder[T] = schema => {
@@ -86,8 +98,7 @@ class OldEnumDataTest extends AnyFunSuite with Matchers {
     val meaning = meaningOf(Encoder[Swapped], schema)(Swapped.values*)
     meaning shouldBe Map("Small" -> Swapped.Small, "Large" -> Swapped.Large)
     // Step 2 says that the codec by name would read other values, and it does.
-    written(byName, schema)(Swapped.values*) shouldBe Seq("Large", "Small")
-    isRight(Encoder[Swapped], byName, schema)(Swapped.values*) shouldBe false
+    misread(meaning, schema)(byName) shouldBe Set("Small", "Large")
     read(old, BoxByName.decoder) shouldBe boxes.reverse
     // After step 3 it reads the right ones.
     val converter = {
@@ -97,20 +108,39 @@ class OldEnumDataTest extends AnyFunSuite with Matchers {
     read(old, converter) shouldBe boxes
     read(write(BoxByName.encoder), BoxByName.decoder) shouldBe boxes
     // With the derived schema, there is nothing to convert.
-    isRight(Encoder[Swapped], byName, AvroSchema[Swapped])(Swapped.values*) shouldBe true
+    misread(meaningOf(Encoder[Swapped], AvroSchema[Swapped])(Swapped.values*), AvroSchema[Swapped])(byName) shouldBe empty
   }
 
   test("a case that the codec by name does not know by its old name says so, and an alias makes it right") {
     val schema = enumOf("Format", "Huge", "Normal", "Little")
     intercept[Avro4sEncodingException](EnumCodec[Format](EnumMapping.ByName).encode(schema)(Format.Big)).getMessage should include("@AvroAlias")
     // The old program had the case Huge, which is Big today.
-    written(EnumCodec[Wide](EnumMapping.ByName), schema)(Wide.values*) shouldBe Seq("Huge", "Normal", "Little")
+    val meaning = Map("Huge" -> Wide.Big, "Normal" -> Wide.Normal, "Little" -> Wide.Little)
+    misread(meaning, schema)(EnumCodec(EnumMapping.ByName)) shouldBe empty
+  }
+
+  test("cases that are equal to each other are told apart") {
+    val schema = enumOf("Same", "Second", "First")
+    val meaning = meaningOf(Encoder[Same], schema)(First, Second)
+    meaning.map((symbol, value) => symbol -> value.getClass) shouldBe Map("Second" -> First.getClass, "First" -> Second.getClass)
+    misread(meaning, schema)(EnumCodec(EnumMapping.ByName)) shouldBe Set("First", "Second")
+  }
+
+  test("a case that is written as its alias, and not as its name, is read right: there is nothing to convert") {
+    val schema = enumOf("Kept", "Earlier", "Other", "Now")
+    val meaning = meaningOf(Encoder[Kept], schema)(Kept.values*)
+    meaning shouldBe Map("Earlier" -> Kept.Now, "Other" -> Kept.Other)
+    // The codec by name writes Now with its name, which the old program did not.
+    written(EnumCodec[Kept](EnumMapping.ByName), schema)(Kept.values*) shouldBe Seq("Now", "Other")
+    misread(meaning, schema)(EnumCodec(EnumMapping.ByName)) shouldBe empty
   }
 
   test("a case with the name of its enum: the derived schema has its name in Scala, which needs an alias") {
     val schema = AvroSchema[Phase]
     intercept[Avro4sEncodingException](EnumCodec[Stage](EnumMapping.ByName).encode(AvroSchema[Stage])(Stage.Ready))
-    isRight(Encoder[Phase], EnumCodec(EnumMapping.ByName), schema)(Phase.values*) shouldBe true
+    misread(meaningOf(Encoder[Phase], schema)(Phase.values*), schema)(EnumCodec(EnumMapping.ByName)) shouldBe empty
+    val stages = AvroSchema[Stage]
+    misread(meaningOf(Encoder[Stage], stages)(Stage.values*), stages)(EnumCodec(EnumMapping.ByName)) shouldBe Set("Ready")
   }
 
   test("an enum that extends java.lang.Enum: the derived schema does not say what the symbols mean") {
@@ -118,15 +148,15 @@ class OldEnumDataTest extends AnyFunSuite with Matchers {
     schema.getEnumSymbols.asScala shouldBe Seq("Low", "High")
     meaningOf(Encoder[Rank], schema)(Rank.values*) shouldBe Map("High" -> Rank.Low, "Low" -> Rank.High)
     written(EnumCodec[Rank](EnumMapping.LegacyPositional), schema)(Rank.values*) shouldBe written(Encoder[Rank], schema)(Rank.values*)
-    isRight(Encoder[Rank], EnumCodec(EnumMapping.ByName), schema)(Rank.values*) shouldBe false
+    misread(meaningOf(Encoder[Rank], schema)(Rank.values*), schema)(EnumCodec(EnumMapping.ByName)) shouldBe Set("Low", "High")
   }
 
   test("nested sealed traits: the order of the cases does not say what the symbols mean") {
     val animals = Seq[Animal](Wild.Wolf, Wild.Bear, Home.Cat, Home.Dog)
     val byName = EnumCodec[Animal](EnumMapping.ByName)
     val inOrder = enumOf("Animal", "Wolf", "Bear", "Cat", "Dog")
-    written(Encoder[Animal], inOrder)(animals*).zip(written(byName, inOrder)(animals*)).filter(_ == _) shouldBe empty
-    isRight(Encoder[Animal], byName, AvroSchema[Animal])(animals*) shouldBe true
+    misread(meaningOf(Encoder[Animal], inOrder)(animals*), inOrder)(byName) should have size 4
+    misread(meaningOf(Encoder[Animal], AvroSchema[Animal])(animals*), AvroSchema[Animal])(byName) shouldBe empty
   }
 
   test("data of a released version is read as what its symbols mean, and written again by name") {
@@ -136,10 +166,12 @@ class OldEnumDataTest extends AnyFunSuite with Matchers {
     val meaning = meaningOf(Encoder[Size], symbols)(Small, Medium, Large).map((symbol, size) => symbol -> sizeOf(size))
     // The cases have other names today. With their old names as aliases, step 2 says that the data is wrong.
     written(Encoder[Size], symbols)(Small, Medium, Large) shouldBe Seq("Large", "Small", "Medium")
-    written(EnumCodec[Renamed](EnumMapping.ByName), symbols)(Renamed.Little, Renamed.Normal, Renamed.Big) shouldBe Seq("Small", "Medium", "Large")
-    // With the symbols that were written as aliases, step 2 would say that the data is right. But then data in
-    // which each symbol means what it says, as fastavro wrote it, is read as other values, without an error.
-    written(EnumCodec[Misnamed](EnumMapping.ByName), symbols)(Misnamed.Little, Misnamed.Normal, Misnamed.Big) shouldBe Seq("Large", "Small", "Medium")
+    val renamed = Map[Format, Renamed](Format.Big -> Renamed.Big, Format.Normal -> Renamed.Normal, Format.Little -> Renamed.Little)
+    misread(meaning.map((symbol, format) => symbol -> renamed(format)), symbols)(EnumCodec(EnumMapping.ByName)) shouldBe Set("Large", "Small", "Medium")
+    // With the symbols that were written as aliases, avro4s reads this data right, and step 2 says so. But
+    // data in which each symbol means what it says, as fastavro wrote it, is then read as other values.
+    val misnamedOf = Map[Format, Misnamed](Format.Big -> Misnamed.Big, Format.Normal -> Misnamed.Normal, Format.Little -> Misnamed.Little)
+    misread(meaning.map((symbol, format) => symbol -> misnamedOf(format)), symbols)(EnumCodec(EnumMapping.ByName)) shouldBe empty
     val misnamed = EnumCodec[Misnamed](EnumMapping.ByName).decode(symbols)
     val (_, external) = plainRecords(bytes("external/reordered.avro"))
     external.map(_.get("size")).distinct.map(symbol => symbol.toString -> misnamed(symbol).toString).toMap shouldBe

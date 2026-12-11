@@ -13,7 +13,7 @@ import scala.jdk.CollectionConverters.*
 
 /**
   * A codec with the [[EnumMapping]] that you choose, for a sealed trait of case objects, or for a Scala 3
-  * enum whose cases have no parameters. The derived codecs of avro4s 5.x are
+  * enum whose cases have no parentheses. The derived codecs of avro4s 5.x are
   * [[EnumMapping.LegacyPositional]].
   *
   * {{{
@@ -62,19 +62,29 @@ final class EnumCodec[T](mapping: EnumMapping, deriveCases: () => EnumCodec.Case
 
   override def encode(schema: Schema): T => AnyRef = {
     val cases = table(schema)
-    // The name, if the schema has it, and else the first symbol there that is an alias. The aliases have no
-    // order of their own: the compiler can give annotations in another order than the source.
-    val written: Map[T, AnyRef] = cases.flatMap { (value, names) =>
+    // Each case is an object, so it is found by identity. Objects of an enum can be equal to each other.
+    val written = new java.util.IdentityHashMap[Any, AnyRef]()
+    for ((value, names) <- cases) {
+      // The name, if the schema has it, and else the first symbol there that is an alias. The aliases have no
+      // order of their own: the compiler can give annotations in another order than the source.
       val symbol = names.headOption.filter(schema.hasEnumSymbol).orElse(schema.getEnumSymbols.asScala.find(names.contains))
-      symbol.map(value -> GenericData.get.createEnum(_, schema))
-    }.toMap
+      symbol.foreach(symbol => written.put(value, GenericData.get.createEnum(symbol, schema)))
+    }
 
     { value =>
-      written.getOrElse(value, throw new Avro4sEncodingException(
-        s"${schema.getFullName} has no symbol ${cases.collectFirst { case (`value`, names) => names.head }.getOrElse(value)}. " +
-          s"Its symbols are ${schema.getEnumSymbols}. Add the symbol to the schema, or add @AvroAlias with one of its symbols to the case"))
+      val symbol = written.get(value)
+      if (symbol != null) symbol
+      else cases.collectFirst { case (other, names) if isSame(other, value) => names.head } match {
+        case Some(name) =>
+          throw new Avro4sEncodingException(s"${schema.getFullName} has no symbol $name. Its symbols are ${schema.getEnumSymbols}. " +
+            "Add the symbol to the schema, or add @AvroAlias with one of its symbols to the case")
+        // For example a copy of a case object that is not top-level, from Java deserialization.
+        case None => throw new Avro4sEncodingException(s"$value is not one of the objects of ${enumCases.name}")
+      }
     }
   }
+
+  private def isSame(a: Any, b: Any): Boolean = a.asInstanceOf[AnyRef] eq b.asInstanceOf[AnyRef]
 
   override def decode(schema: Schema): Any => T = {
     // By name, all symbols, and not only those in this schema: a record of another version of it can have others.
@@ -133,8 +143,13 @@ object EnumCodec {
 
   object Cases extends Derivation[Cases] {
     override def join[T](ctx: CaseClass[Cases, T]): Cases[T] = {
+      val value = ctx.rawConstruct(Nil)
+      // A case of an enum is an object. A case class without parameters makes a new value each time.
+      if (value.asInstanceOf[AnyRef] ne ctx.rawConstruct(Nil).asInstanceOf[AnyRef])
+        throw new Avro4sConfigurationException(
+          s"${ctx.typeInfo.full} is not an object. An enum codec is for case objects, and for cases of a Scala 3 enum without parentheses")
       val annotations = Annotations(ctx.annotations)
-      new Cases(ctx.typeInfo.full, Seq(ctx.rawConstruct(Nil) -> (Names(ctx.typeInfo, annotations).name +: annotations.aliases)))
+      new Cases(ctx.typeInfo.full, Seq(value -> (Names(ctx.typeInfo, annotations).name +: annotations.aliases)))
     }
 
     override def split[T](ctx: SealedTrait[Cases, T]): Cases[T] =

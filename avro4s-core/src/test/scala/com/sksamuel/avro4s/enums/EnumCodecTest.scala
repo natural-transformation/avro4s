@@ -89,6 +89,17 @@ object EnumCodecTest {
   case class Circle(radius: Int) extends Shape
   case object Point extends Shape
 
+  // Its objects are equal to each other.
+  sealed trait Same { override def equals(other: Any): Boolean = other.isInstanceOf[Same]; override def hashCode: Int = 0 }
+  case object First extends Same
+  case object Second extends Same
+
+  // A case class is not an object, also without parameters: each value is one of its own.
+  sealed trait Mixed
+  case object Plain extends Mixed
+  case class Empty() extends Mixed { var touched = false }
+  enum Cell { case Dead; case Alive() }
+
   // Its values have a member that cannot be serialized.
   enum Period {
     case Daily, Monthly
@@ -363,6 +374,27 @@ class EnumCodecTest extends AnyFunSuite with Matchers {
     val error = intercept[Avro4sConfigurationException](positional.decode(enumOf("Level", "Low", "High"))(symbol(other, "Peak")))
     error.getMessage should (include("schema that the data was written with") and not include ("@AvroAlias"))
     intercept[Avro4sConfigurationException](level.decode(enumOf("Level", "Low", "High"))(symbol(enumOf("Level", "Warp"), "Warp"))).getMessage should include("@AvroAlias")
+  }
+
+  test("cases that are equal are still different cases") {
+    val schema = enumOf("Same", "First", "Second")
+    for (mapping <- EnumMapping.values) withClue(s"$mapping: ") {
+      val codec = EnumCodec[Same](mapping)
+      Seq[Same](First, Second).map(codec.encode(schema)).map(_.toString) shouldBe Seq("First", "Second")
+      Seq("First", "Second").map(name => codec.decode(schema)(symbol(schema, name))).map(_.getClass) shouldBe Seq(First.getClass, Second.getClass)
+    }
+    Seq[Same](First, Second).map(Encoder[Same].encode(schema)).map(_.toString) shouldBe Seq("First", "Second")
+  }
+
+  test("a case class without parameters is no case of an enum, in both mappings") {
+    for (mapping <- EnumMapping.values) withClue(s"$mapping: ") {
+      val mixed = EnumCodec[Mixed](mapping)
+      val schema = enumOf("Mixed", "Plain", "Empty")
+      intercept[Avro4sConfigurationException](mixed.decode(schema)).getMessage should include("Empty")
+      intercept[Avro4sConfigurationException](mixed.encode(schema)).getMessage should include("Empty")
+      val cell = EnumCodec[Cell](mapping)
+      intercept[Avro4sConfigurationException](cell.decode(enumOf("Cell", "Dead", "Alive"))).getMessage should include("Alive")
+    }
   }
 
   test("an enum codec, and its decode function, can be serialized") {

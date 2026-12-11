@@ -212,8 +212,8 @@ The next major version will match by name. `EnumMapping.LegacyPositional` keeps 
 Data that avro4s wrote by position can have wrong symbols in it. Neither the data nor its schema says so:
 another program, or another version of the same program, can write the same bytes with the same schema
 and mean something else. So convert only data that you know avro4s wrote by position, and the data of
-each version of the program that wrote it on its own. A codec reads such data right if it writes the same
-symbol for each case as the version that wrote it.
+each version of the program that wrote it on its own. A codec reads such data right if it reads each
+symbol that this version wrote as the case that it meant.
 
 1. Let that version print which symbol it writes for each case: with its version of avro4s, and without
    a codec by name. `schema` is the schema of the enum that it gives to avro4s. (For a sealed trait, list
@@ -224,51 +224,51 @@ symbol for each case as the version that wrote it.
    for (size <- Size.values) println(s"$size is written as ${Encoder[Size].encode(schema)(size)}")
    ```
 
-2. Print the same in the program of today, with the codec by name and the same `schema`:
+2. In the program of today, write down what each printed symbol means, with one entry for each line of
+   step 1. Then let the codec by name read these symbols, with the same `schema`:
 
    ```scala
-   val byName = EnumCodec[Size](EnumMapping.ByName)
-   for (size <- Size.values) println(s"$size is written as ${byName.encode(schema)(size)}")
+   val meaning = Map("Large" -> Size.Small, "Small" -> Size.Large)
+   val byName = EnumCodec[Size](EnumMapping.ByName).decode(schema)
+   // By identity: a case object can be equal to another one.
+   val misread = meaning.filterNot((symbol, size) => Try(byName(new GenericData.EnumSymbol(schema, symbol))).toOption.exists(_ eq size))
    ```
 
-   If each case of step 1 is written as the same symbol, the data is right, and you are done. Do not
-   conclude it from the names or the order of the cases: for example, a case can have an `@AvroName`
-   that is the name of another case.
+   If `misread` is empty, the codec by name reads the data right, and you are done. Do not conclude it
+   from the names or the order of the cases: for example, a case can have an `@AvroName` that is the name
+   of another case.
 
    - A case that is new since then is not in the data. Leave it out.
-   - A case that is gone since then is read as the default of its field, or as an error. To give it
-     another value, convert the data.
-   - A case that step 1 shows as written as its own name, and that has another name today, needs an
-     `@AvroAlias` with that old name. Do not give a case an alias with a symbol that another case was
-     written as: convert the data instead.
+   - A case that is gone since then is read as the default of its field, or as an error. If you want
+     another value for it, give it the case of today that it means; step 2 then asks you to convert.
+   - A case that has another name today can get an `@AvroAlias` with the symbol that it was written as.
+     Then avro4s reads the data right. Other programs still read the symbols as they are; convert the data
+     if they matter.
    - This holds when the data is read without a reader schema, or with one that has each symbol of
      step 1. Avro ignores aliases when it reads with a reader schema. With an enum default in it, a symbol
      that it does not have is read as that default, without an error.
 
-3. Otherwise, convert the data. In the companion object, replace the codec by a decoder that knows what
-   each symbol means, as step 1 printed it, and an encoder by name. (Before Scala 3.7, the old codec
-   would go first.) This is for a `Small` that is written as `Large`, and a `Large` that is written as
-   `Small`:
+3. Otherwise, convert the data. In the companion object, replace the codec by a decoder that reads each
+   symbol as what it means, and an encoder by name. (Before Scala 3.7, the old codec would go first.)
 
    ```scala
    object Size {
+     // The meaning of step 2.
+     private val meaning = Map("Large" -> Size.Small, "Small" -> Size.Large)
+
      given Decoder[Size] = schema => {
        // Only for data of the version of step 1. Another schema is surely other data.
        require(schema.getEnumSymbols == java.util.List.of("Large", "Small"), s"Not the schema of the old data: $schema")
-       symbol => symbol.toString match {
-         case "Large" => Size.Small
-         case "Small" => Size.Large
-       }
+       symbol => meaning(symbol.toString)
      }
      given Encoder[Size] = EnumCodec(EnumMapping.ByName)
    }
    ```
 
-   For a case that is gone since then, choose one. Read each file with a stream of its own, without a
-   reader schema or with the schema that it was written with: `.build` for data files, and
-   `.build(schema, schema)` for binary and JSON. (A decoder that is prepared once for data of several
-   schemas, such as one `FromRecord`, does not check the schema of each record.) Write the data to new
-   files.
+   Read each file with a stream of its own, without a reader schema or with the schema that it was
+   written with: `.build` for data files, and `.build(schema, schema)` for binary and JSON. (A decoder
+   that is prepared once for data of several schemas, such as one `FromRecord`, does not check the
+   schema of each record.) Write the data to new files.
 
 4. Put the codec by name back. Let the program of today read the new files, and compare with what the
    version that wrote the old files reads in them. Replace the old files only if they are the same. Do
