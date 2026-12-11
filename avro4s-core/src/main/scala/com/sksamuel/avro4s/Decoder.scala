@@ -22,6 +22,7 @@ trait Decoder[T] extends Serializable {
     * Reject present record fields that cannot be decoded instead of replacing them with
     * Scala defaults. Missing fields still use defaults. Applies to nested records for
     * this decode call, on both generic and direct paths; the original decoder is unchanged.
+    * Explicit null Boolean and Byte values also fail instead of becoming false or zero.
     */
   final def strict: Decoder[T] = new StrictDecoder[T](self)
 

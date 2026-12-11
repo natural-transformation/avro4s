@@ -15,6 +15,8 @@ object StrictDecodingTest {
   case class Nested(values: List[Value] = Nil)
   case class Count(value: Int = 99)
   case class Text(value: String)
+  case class NullableFlag(flag: Boolean = true)
+  case class NullableByte(value: Byte = 7)
   case object Only
   private var defaults = 0
   def nextDefault(): Int = { defaults += 1; defaults }
@@ -39,6 +41,44 @@ class StrictDecodingTest extends AnyFunSuite with Matchers {
     // A failed strict call must not change subsequent compatible calls.
     generic(compatible, schema, bytes) shouldBe Value()
     direct(compatible, schema, bytes) shouldBe Value()
+  }
+
+  test("strict Boolean and Byte reject explicit null, including mapped decoders, but Option keeps None") {
+    def check[T](base: Decoder[T], tpe: Schema.Type, zero: T): Unit = {
+      val nullable = Schema.createUnion(Schema.create(Schema.Type.NULL), Schema.create(tpe))
+      for (schema <- List(nullable, Schema.create(Schema.Type.NULL))) {
+        val bytes = if (schema.isUnion) Array[Byte](0) else Array.emptyByteArray
+        for (decoder <- List(base, base.map(identity))) {
+          decoder.decode(schema)(null) shouldBe zero
+          direct(decoder, schema, bytes) shouldBe zero
+          intercept[Avro4sDecodingException](decoder.strict.decode(schema)(null))
+          intercept[Avro4sDecodingException](direct(decoder.strict, schema, bytes))
+        }
+        val optional = new com.sksamuel.avro4s.decoders.OptionDecoder[T](base).strict
+        optional.decode(schema)(null) shouldBe None
+        direct(optional, schema, bytes) shouldBe None
+      }
+    }
+    check(Decoder[Boolean], Schema.Type.BOOLEAN, false)
+    check(Decoder[Byte], Schema.Type.INT, 0.toByte)
+  }
+
+  test("strict null rejection reaches nested and lazy record fields without applying their defaults") {
+    def check[T](decoder: Decoder[T], name: String, field: String, tpe: Schema.Type, zero: T): Unit = {
+      val nullable = Schema.createUnion(Schema.create(Schema.Type.NULL), Schema.create(tpe))
+      val schema = SchemaBuilder.record(name).fields().name(field).`type`(nullable).noDefault().endRecord()
+      val record = recordOf(schema, field -> null)
+      val bytes = binaryOf(schema, record)
+      generic(decoder, schema, bytes) shouldBe zero
+      direct(decoder, schema, bytes) shouldBe zero
+      intercept[Avro4sDecodingException](generic(decoder.strict, schema, bytes))
+      intercept[Avro4sDecodingException](direct(decoder.strict, schema, bytes))
+      given Decoder[T] = decoder
+      val lazyValues = Decoder[Seq[T]].strict.decode(Schema.createArray(schema))(LazyList(record))
+      intercept[Avro4sDecodingException](lazyValues.head)
+    }
+    check(Decoder[NullableFlag], "NullableFlag", "flag", Schema.Type.BOOLEAN, NullableFlag(false))
+    check(Decoder[NullableByte], "NullableByte", "value", Schema.Type.INT, NullableByte(0.toByte))
   }
 
   test("strict decoding still uses defaults for missing fields on both paths") {

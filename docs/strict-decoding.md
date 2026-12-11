@@ -13,7 +13,10 @@ val stream = AvroInputStream.binary[Event](using strict)
 The original decoder remains compatible: an undecodable field can still take its
 Scala default. Strict mode is opt-in in this release. Missing fields continue to
 use defaults or the existing absent-value behavior (`Option` becomes `None`).
-It does not add schema validation or change custom decoders that deliberately
+Strict Boolean and Byte decoders also reject explicit null rather than converting
+it to `false` or zero, including through `map` and nested records. Compatible
+5.x decoders retain those coercions. An actual `Option` null still becomes `None`.
+It does not add general schema validation or change custom decoders that deliberately
 accept a value, including their own error recovery.
 
 The policy covers nested records, options, collections, and custom synchronous
@@ -29,8 +32,9 @@ setting, and another thread's compatible decoder remains compatible. Prepared
 record handlers also remember strictness, so lazy Scala collections retain it when
 their elements are forced after the call returns. Apply the
 wrapper at the root: it does not propagate to asynchronous work started by a custom
-decoder, or change recovery performed outside the wrapped call. Only failure paths
-check the policy in existing record codecs.
+decoder, or change recovery performed outside the wrapped call. Existing record
+codecs check the policy at preparation and on failure; Boolean and Byte decoders
+also check it for explicit null inputs.
 
 Two record fixes apply in both modes. `@AvroTransient(useDefault = true)` now uses
 the same default evaluator as ordinary missing fields, so a supported Scala default

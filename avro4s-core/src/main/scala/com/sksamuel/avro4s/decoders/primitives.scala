@@ -1,12 +1,12 @@
 package com.sksamuel.avro4s.decoders
 
 import com.sksamuel.avro4s.{Avro4sDecodingException, Decoder}
-import com.sksamuel.avro4s.DirectReader
+import com.sksamuel.avro4s.{DirectReader, StrictDecoding}
 import org.apache.avro.Schema
 
 trait PrimitiveDecoders {
 
-  given Decoder[Byte] = new BasicDecoder[Byte] {
+  given Decoder[Byte] = new StrictNullCheckingDecoder[Byte]("BYTE") {
     override def decode(value: Any): Byte = value match {
       case b: Byte => b
       case _ => value.asInstanceOf[Int].byteValue
@@ -81,7 +81,7 @@ trait PrimitiveDecoders {
       else super.directReader(schema)
   }
 
-  given Decoder[Boolean] = new BasicDecoder[Boolean] {
+  given Decoder[Boolean] = new StrictNullCheckingDecoder[Boolean]("BOOLEAN") {
     override def decode(value: Any): Boolean = value.asInstanceOf[Boolean]
 
     override def directReader(schema: Schema): DirectReader[Boolean] =
@@ -113,6 +113,19 @@ trait BasicDecoder[T] extends Decoder[T] :
   def decode(value: Any): T
   override def decode(schema: Schema): Any => T = { value => decode(value) }
 
+
+/** Preserves 5.x null coercion unless this prepared decoder or its calling scope is strict. */
+private[avro4s] abstract class StrictNullCheckingDecoder[T](name: String) extends BasicDecoder[T] {
+  override def decode(schema: Schema): Any => T = {
+    // Retained for nested decoding through lazy Scala collections.
+    val strict = StrictDecoding.enabled
+    value => {
+      if (value == null && (strict || StrictDecoding.enabled))
+        throw new Avro4sDecodingException(s"Cannot convert null to type $name", value)
+      decode(value)
+    }
+  }
+}
 
 /**
   * A [[BasicDecoder]] for a primitive whose Avro input usually arrives already boxed
