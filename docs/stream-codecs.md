@@ -22,3 +22,18 @@ decoder with the array's `items` schema. The old array-schema argument prevented
 schema-sensitive element decoders, including record and enum decoders, from
 reading otherwise valid data. Encoded schemas and bytes are unchanged. Empty
 collections remain invalid, and each element decoder is still prepared once.
+
+## Scalar container-file encoders
+
+Data-file output now uses the supplied `Encoder[T]` for scalar schemas as well as
+records and collections. This enables root UUID, date and temporal values, and
+honors custom scalar encoders. Ordinary primitive encoders keep their Avro datum
+values and wire representation. Container files still include a random sync
+marker, so whole files are not byte-identical across writes.
+
+This intentionally changes the old behavior that silently ignored a scalar
+encoder. Encoder preparation and value-validation errors now surface as they do
+for records. Encoding failures occur before append and are unwrapped; invalid
+generic data is still reported as `DataFileWriter.AppendWriteException`. A failed
+value does not prevent subsequent valid values from being written. The public
+container writer continues to accept generic Avro data directly.
