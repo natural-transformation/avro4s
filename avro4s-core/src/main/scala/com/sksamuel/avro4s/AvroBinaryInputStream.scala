@@ -1,5 +1,6 @@
 package com.sksamuel.avro4s
 
+import com.sksamuel.avro4s.decoders.FieldSchemas
 import org.apache.avro.Schema
 import org.apache.avro.generic.GenericDatumReader
 import org.apache.avro.io.{BinaryDecoder, DecoderFactory}
@@ -32,6 +33,8 @@ class AvroBinaryInputStream[T] private[avro4s](in: InputStream,
   /** Reads `in` through Avro's buffered binary decoder. */
   def this(in: InputStream, writerSchema: Schema, readerSchema: Schema)(using decoder: Decoder[T]) =
     this(in, writerSchema, readerSchema, DecoderFactory.get().binaryDecoder(in, null))
+
+  FieldSchemas.requireCompatibleUnits(writerSchema, readerSchema)
 
   // Reads T straight from the bytes when the schemas are equal. Null means the generic path.
   // It takes the place of the decode function: the decoder is prepared once per stream,

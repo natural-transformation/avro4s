@@ -2,6 +2,8 @@ package com.sksamuel.avro4s
 
 import java.io.InputStream
 
+import com.sksamuel.avro4s.decoders.FieldSchemas
+
 import org.apache.avro.{AvroRuntimeException, Schema}
 import org.apache.avro.file.DataFileStream
 import org.apache.avro.io.DatumReader
@@ -41,12 +43,14 @@ class AvroDataInputStream[T](in: InputStream,
 
   // A null writer schema is replaced by the schema in the file; a null reader schema means "same as writer".
   private val datumReader: DatumReader[Any] =
-    ReleasingData.createDatumReader(writerSchema.orNull, readerSchema.orNull).asInstanceOf[DatumReader[Any]]
+    ReleasingData.createDatumReader(null, readerSchema.orNull).asInstanceOf[DatumReader[Any]]
 
   // Reads T straight from each block when the file's schema equals the reader schema.
   // It wraps the generic reader and uses it for everything else. See DirectDataFileReader.
   private val directReader = new DirectDataFileReader[T](datumReader, readerSchema, decoder)
   private val dataFileReader = new DataFileStream[Any](in, directReader)
+
+  readerSchema.foreach(schema => FieldSchemas.requireCompatibleUnits(dataFileReader.getSchema, schema))
 
   // With a reader schema, prepare once, right after the header is read.
   // The direct reader replaces the decode function when it applies, so the decoder

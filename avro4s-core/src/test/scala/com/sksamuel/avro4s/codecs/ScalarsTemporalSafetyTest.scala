@@ -64,16 +64,18 @@ class ScalarsTemporalSafetyTest extends AnyFunSuite with Matchers {
     }
   }
 
-  test("instants and local date times encode to the same Long for every timestamp precision") {
+  test("instants and local date times encode exact Long values or reject overflow") {
     val instants = longs.map(l => Instant.ofEpochSecond(l % 100000000000L, Math.floorMod(l, 1000000000L)))
     Seq(millisSchema, microsSchema, nanosSchema).foreach { schema =>
       val encodeInstant = Encoder[Instant].encode(schema)
       val encodeLocal = Encoder[LocalDateTime].encode(schema)
       instants.foreach { instant =>
+        def checked(value: BigInt): Long =
+          if (value.isValidLong) value.longValue else throw new ArithmeticException("long overflow")
         val expected = schema match {
           case `millisSchema` => Try(instant.toEpochMilli)
-          case `microsSchema` => Try(instant.getEpochSecond * 1000000L + instant.getNano / 1000L)
-          case _ => Try(instant.getEpochSecond * 1000000000L + instant.getNano)
+          case `microsSchema` => Try(checked(BigInt(instant.getEpochSecond) * 1000000L + instant.getNano / 1000L))
+          case _ => Try(checked(BigInt(instant.getEpochSecond) * 1000000000L + instant.getNano))
         }
         sameOutcome(encodeInstant(instant), java.lang.Long.valueOf(expected.get))
         sameOutcome(encodeLocal(LocalDateTime.ofInstant(instant, ZoneOffset.UTC)), java.lang.Long.valueOf(expected.get))
