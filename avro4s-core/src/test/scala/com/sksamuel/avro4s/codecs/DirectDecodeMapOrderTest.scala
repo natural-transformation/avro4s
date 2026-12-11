@@ -1,6 +1,7 @@
 package com.sksamuel.avro4s.codecs
 
 import com.sksamuel.avro4s.*
+import com.sksamuel.avro4s.decoders.{MapDecoder, OptionDecoder}
 import org.apache.avro.{Schema, SchemaBuilder}
 import org.apache.avro.generic.GenericData
 import org.apache.avro.io.EncoderFactory
@@ -8,6 +9,7 @@ import org.scalatest.funsuite.AnyFunSuite
 import org.scalatest.matchers.should.Matchers
 
 import java.io.ByteArrayOutputStream
+import scala.collection.mutable.ArrayBuffer
 import scala.util.Random
 
 /**
@@ -48,6 +50,29 @@ class DirectDecodeMapOrderTest extends AnyFunSuite with Matchers {
       actual.getClass shouldBe expected.getClass
     }
 
+  private def counter(seen: ArrayBuffer[Int]): Decoder[Int] = new Decoder[Int] {
+    override def decode(schema: Schema): Any => Int = value => {
+      seen += value.asInstanceOf[Int]
+      seen.size
+    }
+  }
+
+  /** Fresh state on each path; only surviving values may reach the value decoder. */
+  private def checkStateful[T](schema: Schema, bytes: Array[Byte], surviving: List[Int])
+                              (element: ArrayBuffer[Int] => Decoder[T]): Unit = {
+    def read(useDirect: Boolean): (Map[String, T], List[Int]) = {
+      val seen = ArrayBuffer.empty[Int]
+      val decoder = new MapDecoder[T](element(seen))
+      val value = if (useDirect) direct(decoder, schema, bytes) else generic(decoder, schema, bytes)
+      (value, seen.toList)
+    }
+    val (expected, expectedCalls) = read(useDirect = false)
+    expectedCalls.sorted shouldBe surviving.sorted
+    val (actual, actualCalls) = read(useDirect = true)
+    actual.toList shouldBe expected.toList
+    actualCalls shouldBe expectedCalls
+  }
+
   // Strings made of "Aa" and "BB" blocks share one String hash code, and one Utf8 hash code.
   private def collidingKeys(blocks: Int): Seq[String] =
     (0 until (1 << blocks)).map(bits => (0 until blocks).map(b => if ((bits >> b & 1) == 1) "Aa" else "BB").mkString)
@@ -85,5 +110,41 @@ class DirectDecodeMapOrderTest extends AnyFunSuite with Matchers {
   test("repeated keys keep the first position and the last value") {
     checkSame(Seq("a" -> 1, "b" -> 2, "a" -> 3))
     checkSame(Seq("x" -> 1, "y" -> 2, "z" -> 3, "w" -> 4, "v" -> 5, "x" -> 6, "y" -> 7), blockSize = 2)
+  }
+
+  test("custom value decoders assign IDs in the generic reader's map order") {
+    for (schema <- List(utf8Schema, stringSchema);
+         entries <- List(Seq("z" -> 0, "a" -> 0), Seq("z" -> 11, "a" -> 22))) {
+      checkStateful(schema, rawMap(entries, 2), entries.map(_._2).toList)(counter)
+    }
+  }
+
+  test("custom value decoders skip entries overwritten in later map blocks") {
+    val entries = Seq("z" -> 11, "a" -> 22, "z" -> 33, "a" -> 44)
+    for (schema <- List(utf8Schema, stringSchema)) {
+      checkStateful(schema, rawMap(entries, 1), List(33, 44))(counter)
+    }
+  }
+
+  test("mapped decoders inside optional map values keep order and skip overwritten entries") {
+    val entries = Seq("z" -> 11, "a" -> 22, "z" -> 33)
+    val bytes = rawBytes { out =>
+      entries.foreach { (key, value) =>
+        out.writeLong(1L)
+        out.writeString(key)
+        out.writeIndex(1)
+        out.writeInt(value)
+      }
+      out.writeLong(0L)
+    }
+    for (stringKeys <- List(false, true)) {
+      val optional = Schema.createUnion(Schema.create(Schema.Type.NULL), Schema.create(Schema.Type.INT))
+      val schema = Schema.createMap(optional)
+      if (stringKeys) GenericData.setStringType(schema, GenericData.StringType.String)
+      checkStateful(schema, bytes, List(22, 33)) { seen =>
+        val mapped = Decoder.IntDecoder.map { value => seen += value; seen.size }
+        new OptionDecoder[Int](mapped)
+      }
+    }
   }
 }

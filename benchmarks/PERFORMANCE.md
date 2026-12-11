@@ -33,6 +33,9 @@ Then avro4s builds generic objects, as before.
   Fields declared as `List` or `Vector` still use direct writers.
 - When writing maps, only built-in string, boolean and primitive numeric encoders run in wire order. Other values
   are encoded in Scala iteration order first, so custom encoders see the same inputs in the same order.
+- When reading maps with custom, mapped or composite value decoders, Avro first resolves duplicate keys.
+  The value decoder then runs once per surviving entry in the generic reader's iteration order.
+  Maps with supported built-in scalar decoders still use the direct reader.
 - Your own `Encoder` or `Decoder`, or a subclass of one of avro4s, for the values that it handles. It keeps working. To make
   it faster, override `directWriter` or `directReader`; `DirectWriter` and `DirectReader` say what they have to do.
 - Logical type conversions are registered with `GenericData.get`: nothing is written directly, and the values that they convert are not read directly.
@@ -41,8 +44,6 @@ Then avro4s builds generic objects, as before.
 
 The results are the same, and so are the bytes. These differences remain:
 
-- Map values are decoded in the order of the data, and not in that of a `java.util.HashMap`. When one fails, the decoder
-  of the values is prepared once more. Only a decoder or default with side effects can tell.
 - When the data ends or is corrupt inside a record, your decoders may have run for its first fields.
 - `AvroInputStream.binary[T].from`, with an array or a `ByteBuffer`, reads the bytes in place. Do not change them until
   everything is read.
@@ -62,7 +63,7 @@ The results are the same, and so are the bytes. These differences remain:
 
 The original comparison covered several million random cases, including damaged data, missing, renamed
 and reordered fields, and code that fails. The tests in `codecs` compare the direct and generic paths.
-Regression tests also cover multiple failures in one record, lazy sequences, custom map encoders,
+Regression tests also cover multiple failures in one record, lazy sequences, custom map codecs,
 Avro's string length limit for UUIDs and simultaneous calls to a Kafka serde.
 
 ### Tried, and not kept

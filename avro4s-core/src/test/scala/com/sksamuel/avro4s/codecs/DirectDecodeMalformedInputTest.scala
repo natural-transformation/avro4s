@@ -62,21 +62,20 @@ class DirectDecodeMalformedInputTest extends AnyFunSuite with Matchers {
     callsOf(Decoder[Loose], schema, bytes) shouldBe 1
   }
 
-  test("a map of malformed values converts few of them") {
+  test("a map of malformed values stops converting at the first failure") {
     val schema = SchemaBuilder.map().values().intType()
     val bytes = binaryOf(schema, (1 to 1000).map(i => s"key-$i" -> -i).toMap.asJava)
-    // One call to find the failure, and one for the entry that the generic path converts first.
-    callsOf(Decoder[Map[String, Item]], schema, bytes) should be <= 2
+    callsOf(Decoder[Map[String, Item]], schema, bytes) shouldBe 1
   }
 
-  test("a map converts the values behind a failed entry that a repeated key overwrites") {
+  test("a map only converts the surviving entries when a repeated key overwrites an invalid value") {
     val schema = SchemaBuilder.map().values().intType()
     def entries(values: (String, Int)*) = rawBytes { e =>
       e.writeLong(values.size.toLong)
       values.foreach { (k, v) => e.writeString(k); e.writeInt(v) }
       e.writeLong(0L)
     }
-    callsOf(Decoder[Map[String, Item]], schema, entries("a" -> -1, "b" -> 2, "c" -> 3, "a" -> 4)) should be > 1
+    callsOf(Decoder[Map[String, Item]], schema, entries("a" -> -1, "b" -> 2, "c" -> 3, "a" -> 4)) shouldBe 3
     callsOf(Decoder[Map[String, Item]], schema, entries("a" -> -1, "b" -> 2, "a" -> -3, "c" -> 4))
     callsOf(Decoder[Map[String, Item]], schema, entries("a" -> 1, "b" -> -2, "c" -> -3, "b" -> 4, "d" -> -5))
   }

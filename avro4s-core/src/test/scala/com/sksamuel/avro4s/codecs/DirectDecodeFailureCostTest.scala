@@ -113,16 +113,16 @@ class DirectDecodeFailureCostTest extends AnyFunSuite with Matchers {
     costsLikeTheGenericPath(Decoder[Map[String, Place]], SchemaBuilder.map().values(placeSchema), entries)
   }
 
-  test("a map prepares its value decoder once more at the first failure, and not again") {
+  test("a map prepares a custom decoder once even when a duplicate key replaces an invalid value") {
     val schema = SchemaBuilder.map().values().intType()
-    // The last entry replaces the failed one, so the map is converted after all.
+    // The last entry replaces the invalid one before the decoder sees it.
     val bytes = rawBytes { e =>
       e.writeLong(3L)
       for ((key, value) <- Seq("a" -> -1, "b" -> 2, "a" -> 3)) { e.writeString(key); e.writeInt(value) }
       e.writeLong(0L)
     }
-    val reader = new MapDecoder[Level](levelDecoder).directReader(schema)
     val before = prepared.get
+    val reader = new MapDecoder[Level](levelDecoder).directReader(schema)
     for (_ <- 1 to 5)
       reader.read(DecoderFactory.get().binaryDecoder(bytes, null)) shouldBe Map("a" -> Level(3), "b" -> Level(2))
     prepared.get - before shouldBe 1

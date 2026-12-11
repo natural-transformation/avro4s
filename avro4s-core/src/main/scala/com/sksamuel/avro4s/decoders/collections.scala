@@ -126,9 +126,26 @@ class MapDecoder[T](decoder: Decoder[T]) extends Decoder[Map[String, T]] :
     (builder ++= decoded).result()
   }
 
-  // Reads the entries without the HashMap and its Utf8 keys. See MapDirectReader.
-  // Other schemas fall back. A user's subclass falls back too, because it may override decode.
+  // MapDirectReader converts values as they arrive. Only known scalar decoders
+  // can run before Avro drops overwritten entries and orders the surviving keys.
+  // Check identity before preparation: even a mapped or nested decoder can run
+  // user code, and falling back after preparing it would prepare it twice.
+  private def canDecodeInWireOrder(value: Schema): Boolean =
+    !DirectReader.hasConversion(value) && (value.getType match {
+      case Schema.Type.STRING =>
+        (decoder eq StringDecoder) || (decoder eq UTF8Decoder) || (decoder eq CharSequenceDecoder) || (decoder eq UUIDDecoder)
+      case Schema.Type.INT =>
+        (decoder eq Decoder.IntDecoder) || (decoder eq Decoder[Long]) || (decoder eq Decoder[Short]) || (decoder eq Decoder[Byte])
+      case Schema.Type.LONG => decoder eq Decoder[Long]
+      case Schema.Type.DOUBLE => decoder eq Decoder[Double]
+      case Schema.Type.FLOAT => decoder eq Decoder[Float]
+      case Schema.Type.BOOLEAN => decoder eq Decoder[Boolean]
+      case Schema.Type.BYTES | Schema.Type.FIXED => (decoder eq ArrayByteDecoder) || (decoder eq ByteBufferDecoder)
+      case _ => false
+    })
+
   override def directReader(schema: Schema): DirectReader[Map[String, T]] =
-    if ((getClass eq classOf[MapDecoder[?]]) && DirectReader.isPlain(schema, Schema.Type.MAP))
+    if ((getClass eq classOf[MapDecoder[?]]) && DirectReader.isPlain(schema, Schema.Type.MAP) &&
+        canDecodeInWireOrder(schema.getValueType))
       new MapDirectReader[T](decoder.directReader(schema.getValueType), decoder, schema)
     else super.directReader(schema)
