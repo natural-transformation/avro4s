@@ -142,6 +142,18 @@ object SchemaHelper {
   def extractEitherRightSchema(schema: Schema): Schema = getSecondFromUnionOfTwo(schema, "Either")
 
   /**
+    * A flattened Either with a derived record union on the right keeps its first
+    * branch for Left. Two-branch schemas retain the public helpers' contract.
+    * Other expanded unions are rejected rather than guessing how to split them.
+    */
+  private[avro4s] def eitherSchemas(schema: Schema, leftIsUnion: Boolean, rightIsUnion: Boolean): (Schema, Schema) = {
+    if (!leftIsUnion && rightIsUnion && schema.isUnion && schema.getTypes.size() > 2 &&
+        schema.getTypes.asScala.drop(1).forall(_.getType == Schema.Type.RECORD))
+      (schema.getTypes.get(0), Schema.createUnion(schema.getTypes.asScala.drop(1).asJava))
+    else (extractEitherLeftSchema(schema), extractEitherRightSchema(schema))
+  }
+
+  /**
     * Requires a UNION schema and will attempt to find a subschema that
     * matches the default value type. If one matches it will move that
     * schema to the head, as required by the spec.

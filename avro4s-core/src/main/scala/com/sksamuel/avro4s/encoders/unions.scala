@@ -13,6 +13,8 @@ object TypeUnions {
     * Builds an [[Encoder]] for a sealed trait enum.
     */
   def encoder[T](ctx: SealedTrait[Encoder, T]): Encoder[T] = new Encoder[T] {
+    override private[avro4s] def isUnionEncoder: Boolean = true
+
     override def encode(schema: Schema): T => AnyRef = {
       require(schema.isUnion)
 
