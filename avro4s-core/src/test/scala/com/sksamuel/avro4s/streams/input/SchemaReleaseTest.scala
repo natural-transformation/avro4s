@@ -2,7 +2,7 @@ package com.sksamuel.avro4s.streams.input
 
 import com.sksamuel.avro4s.*
 import org.apache.avro.{Conversion, LogicalType, Schema}
-import org.apache.avro.generic.GenericData
+import org.apache.avro.generic.{GenericData, GenericRecord}
 import org.scalatest.concurrent.Eventually
 import org.scalatest.funsuite.AnyFunSuite
 import org.scalatest.matchers.should.Matchers
@@ -61,6 +61,30 @@ class SchemaReleaseTest extends AnyFunSuite with Matchers with Eventually {
     }
   }
 
+  test("schema evolution releases the schemas of record-valued defaults") {
+    val bytes = written(AvroOutputStream.binary[Message])
+    val recordDecoder = new Decoder[GenericRecord] {
+      def decode(schema: Schema): Any => GenericRecord = _.asInstanceOf[GenericRecord]
+    }
+    def evolved(name: String) =
+      s"""{"type":"record","name":"${schema.getFullName}","fields":[
+         |  {"name":"id","type":"int"},
+         |  {"name":"extra","type":{"type":"record","name":"$name","fields":[
+         |    {"name":"n","type":"int"}]},"default":{"n":42}}
+         |]}""".stripMargin
+    // Distinct types prevent Avro from serving one cached default to every read.
+    val names = Iterator.from(1).map(i => s"Extra$i")
+    shouldFreeSchemas { () =>
+      val reader = new Schema.Parser().parse(evolved(names.next()))
+      val in = AvroInputStream.binary[GenericRecord](using recordDecoder).from(bytes).build(schema, reader)
+      try {
+        val extra = in.iterator.next().get("extra").asInstanceOf[GenericRecord]
+        extra.get("n") shouldBe Integer.valueOf(42)
+        extra.getSchema
+      } finally in.close()
+    }
+  }
+
   test("json streams free their schemas") {
     val json = written(AvroOutputStream.json[Message])
     shouldFreeSchemas { () =>
@@ -85,11 +109,13 @@ class SchemaReleaseTest extends AnyFunSuite with Matchers with Eventually {
     val bytes = Array[Byte](2, 'a')
     def kindOfReader = AvroInputStream.binary[ReaderKind](using readerKind).from(bytes).build(schema, schema).iterator.next()
 
-    withConversion(conversion) {
+    val wasFast = GenericData.get.isFastReaderEnabled
+    try withConversion(conversion) {
+      GenericData.get.setFastReaderEnabled(true)
       kindOfReader shouldBe ReaderKind("fast")
       GenericData.get.setFastReaderEnabled(false)
-      try kindOfReader shouldBe ReaderKind("classic") finally GenericData.get.setFastReaderEnabled(true)
-    }
+      kindOfReader shouldBe ReaderKind("classic")
+    } finally GenericData.get.setFastReaderEnabled(wasFast)
     GenericData.get.getConversionFor(logicalType) shouldBe null
     GenericData.get.getConversionByClass(classOf[ReaderKind]) shouldBe null
   }

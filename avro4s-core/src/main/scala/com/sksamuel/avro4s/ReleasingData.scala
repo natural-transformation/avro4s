@@ -38,7 +38,9 @@ private[avro4s] object ReleasingData extends GenericData {
     val key = new Key(readerSchema)
     Option(builders.get(key)).flatMap(reference => Option(reference.get)).getOrElse {
       Iterator.continually(freedKeys.poll()).takeWhile(_ != null).foreach(builders.remove)
-      val newBuilder = new FastReaderBuilder(GenericData.get)
+      // Avro uses the builder's data model to read record-valued defaults.
+      // Passing the singleton here would put those schemas back in its cache.
+      val newBuilder = new FastReaderBuilder(this)
       builders.put(key, new WeakReference(newBuilder))
       newBuilder
     }
@@ -48,7 +50,7 @@ private[avro4s] object ReleasingData extends GenericData {
   private def shared(readerSchema: Schema): Schema =
     if (readerSchema.getType == Schema.Type.ARRAY) readerSchema.getElementType else readerSchema
 
-  private val fastReaders = new FastReaderBuilder(GenericData.get) {
+  private val fastReaders = new FastReaderBuilder(this) {
     override def createDatumReader[D](writerSchema: Schema, readerSchema: Schema): DatumReader[D] =
       builder(shared(readerSchema)).createDatumReader(writerSchema, readerSchema)
   }
