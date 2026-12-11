@@ -1,0 +1,12 @@
+{"id": 0, "size": "Large", "colour": "Blue", "heat": "warm", "spare": {"com.sksamuel.avro4s.enums.Size": "Small"}, "sizes": [], "colours": {"first": "Red", "second": "Green"}}
+{"id": 1, "size": "Small", "colour": "Red", "heat": "cool", "spare": null, "sizes": ["Small"], "colours": {"first": "Green", "second": "Blue"}}
+{"id": 2, "size": "Medium", "colour": "Green", "heat": "warm", "spare": {"com.sksamuel.avro4s.enums.Size": "Large"}, "sizes": ["Medium", "Large"], "colours": {"first": "Blue", "second": "Red"}}
+{"id": 3, "size": "Large", "colour": "Blue", "heat": "cool", "spare": null, "sizes": ["Large", "Small", "Medium"], "colours": {"first": "Red", "second": "Green"}}
+{"id": 4, "size": "Small", "colour": "Red", "heat": "warm", "spare": {"com.sksamuel.avro4s.enums.Size": "Medium"}, "sizes": [], "colours": {"first": "Green", "second": "Blue"}}
+{"id": 5, "size": "Medium", "colour": "Green", "heat": "cool", "spare": null, "sizes": ["Medium"], "colours": {"first": "Blue", "second": "Red"}}
+{"id": 6, "size": "Large", "colour": "Blue", "heat": "warm", "spare": {"com.sksamuel.avro4s.enums.Size": "Small"}, "sizes": ["Large", "Small"], "colours": {"first": "Red", "second": "Green"}}
+{"id": 7, "size": "Small", "colour": "Red", "heat": "cool", "spare": null, "sizes": ["Small", "Medium", "Large"], "colours": {"first": "Green", "second": "Blue"}}
+{"id": 8, "size": "Medium", "colour": "Green", "heat": "warm", "spare": {"com.sksamuel.avro4s.enums.Size": "Large"}, "sizes": [], "colours": {"first": "Blue", "second": "Red"}}
+{"id": 9, "size": "Large", "colour": "Blue", "heat": "cool", "spare": null, "sizes": ["Large"], "colours": {"first": "Red", "second": "Green"}}
+{"id": 10, "size": "Small", "colour": "Red", "heat": "warm", "spare": {"com.sksamuel.avro4s.enums.Size": "Medium"}, "sizes": ["Small", "Medium"], "colours": {"first": "Green", "second": "Blue"}}
+{"id": 11, "size": "Medium", "colour": "Green", "heat": "cool", "spare": null, "sizes": ["Medium", "Large", "Small"], "colours": {"first": "Blue", "second": "Red"}}

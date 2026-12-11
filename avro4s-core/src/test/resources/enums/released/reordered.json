@@ -1,0 +1,6 @@
+{"id":0,"size":"Large","colour":"Blue","heat":"cool","spare":{"com.sksamuel.avro4s.enums.Size":"Small"},"sizes":[],"colours":{"first":"Red","second":"Green"}}
+{"id":1,"size":"Small","colour":"Red","heat":"warm","spare":null,"sizes":["Large"],"colours":{"first":"Green","second":"Blue"}}
+{"id":2,"size":"Medium","colour":"Green","heat":"cool","spare":{"com.sksamuel.avro4s.enums.Size":"Large"},"sizes":["Large","Small"],"colours":{"first":"Blue","second":"Red"}}
+{"id":3,"size":"Large","colour":"Blue","heat":"warm","spare":null,"sizes":["Large","Small","Medium"],"colours":{"first":"Red","second":"Green"}}
+{"id":4,"size":"Small","colour":"Red","heat":"cool","spare":{"com.sksamuel.avro4s.enums.Size":"Medium"},"sizes":[],"colours":{"first":"Green","second":"Blue"}}
+{"id":5,"size":"Medium","colour":"Green","heat":"warm","spare":null,"sizes":["Large"],"colours":{"first":"Blue","second":"Red"}}
