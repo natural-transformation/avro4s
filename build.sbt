@@ -45,7 +45,8 @@ val `avro4s-kafka` = project.in(file("avro4s-kafka"))
 
 val benchmarks = project
   .in(file("benchmarks"))
-  .dependsOn(`avro4s-core`)
+  // The Kafka module is measured through its serde, one message per call.
+  .dependsOn(`avro4s-core`, `avro4s-kafka`)
   .enablePlugins(JmhPlugin)
   .settings(
     Test / fork := true,
