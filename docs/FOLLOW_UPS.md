@@ -1,0 +1,60 @@
+# 5.4.0 follow-up decisions
+
+This checklist records the candidate changes reviewed after #23–#26. Each
+link is the source of truth for merge status. Do not treat an open PR as part
+of a published release. The [release notes](RELEASE_NOTES_5.4.0.md) separate
+merged functionality from proposed changes.
+
+## Review order
+
+Merge #30 before #35 using a merge commit. The latter builds on the same
+schema-resolution code. The other changes can be reviewed independently.
+Require green CI and the repository's normal approvals. Recheck the combined
+tree after changes to common schema and stream code.
+
+| PR | Area | Decision |
+| --- | --- | --- |
+| [#27](https://github.com/natural-transformation/avro4s/pull/27) | Decimal field defaults | Encode signed unscaled bytes using the field's rounding and precision. Compare generated schemas before registering them. |
+| [#28](https://github.com/natural-transformation/avro4s/pull/28) | Stream boundaries and ownership | Respect buffer views and caller positions. Use the actual scalar encoder and the Cats item schema, and close Kafka streams on failure. |
+| [#29](https://github.com/natural-transformation/avro4s/pull/29) | Strict decoding | Opt in at the root decoder. Keep 5.x missing-field and lenient behavior by default. Refresh transient defaults per record. |
+| [#30](https://github.com/natural-transformation/avro4s/pull/30) | Logical units and overflow | Reject ambiguous unit changes. Use the actual file header and check signed arithmetic at the limits. |
+| [#31](https://github.com/natural-transformation/avro4s/pull/31) | Composite defaults | Convert values recursively. Preserve left/right order for Either, which needs Avro 1.12 support for defaults on later branches. |
+| [#32](https://github.com/natural-transformation/avro4s/pull/32) | Enum safety | Fail before discarding case arguments. Use the derived symbol for renamed defaults. Keep the 5.x positional contract. |
+| [#33](https://github.com/natural-transformation/avro4s/pull/33) | Tuples and unions | Prepare tuple children by name and support a record union on the right of Either. Match legacy Java enums by full schema name. |
+| [#34](https://github.com/natural-transformation/avro4s/pull/34) | Data-file recovery | Report skipped records and resume at the next verified block. Detect partial counts where Avro's framing state is accessible. |
+| [#35](https://github.com/natural-transformation/avro4s/pull/35) | Recursive readers and strings | Use a reader-owned classic resolver for recursive schemas. Keep trailing NUL removal explicit because padding is ambiguous. |
+| [#36](https://github.com/natural-transformation/avro4s/pull/36) | Direct projections | Specialize verified ordered projections of built-in scalar fields only. Other layouts keep Avro resolution. |
+| [#37](https://github.com/natural-transformation/avro4s/pull/37) | Test compilation | Share repeated test derivations, preserving all inputs and assertions. Retain the 3 GB heap allowance. |
+| [#38](https://github.com/natural-transformation/avro4s/pull/38) | UUIDs and benchmark fixtures | Write into the reserved byte array. Keep the unboxed writer macro experimental. Measure repeated references and restore legacy JMH fixtures. |
+| [#39](https://github.com/natural-transformation/avro4s/pull/39) | Numeric array promotion | Use a tested writer-schema migration path until Avro handles promoted numeric array lengths. Preserve malformed-input bounds checks. |
+
+## Integration evidence
+
+All thirteen branches merged locally without conflict on the master tree at
+`0c6c0443`. On the combined tree the Java 25 Nix shell passed 1,280 core,
+6 Cats and 29 Kafka tests. Benchmark compilation and four legacy smoke
+cases also passed. The smoke cases test fixture execution, not speed.
+
+```sh
+nix develop .#java25 --command sbt -batch test 'benchmarks/Jmh/compile' \
+  'benchmarks/Jmh/run -wi 0 -i 1 -r 100ms -f 1 -foe true benchmarks.Encoding.* benchmarks.Decoding.*'
+```
+
+## Release boundaries
+
+- Keep name-based enum mapping and strict decoding opt-in for 5.x. Changing
+  defaults requires a major release, historical fixture checks and a
+  migration plan. Do not reinterpret a historical writer schema by guessing
+  whether its symbols happen to match Scala case names.
+- Keep primitive specialization in the benchmark module until a general
+  implementation can preserve runtime ordering, annotations, custom codecs,
+  failure semantics and serialization. The fixed fixtures measure headroom.
+- Keep the original experimental worktree and its local handoff archive.
+  They contain uncommitted source, patches and measurements. Only reviewed
+  code, decision records and reproducible evidence belong in the repository.
+- The [master workflow after #25](https://github.com/natural-transformation/avro4s/actions/runs/48893269472)
+  completed validation, signing and snapshot publishing. This does not
+  authorize a release tag or establish that a final release has been published.
+- Keep upstream-dependent build replacements and the compatibility work
+  reserved for a future major version on the [maintenance list](PENDING_WORK.md).
+  They are outside this release's codec changes.
