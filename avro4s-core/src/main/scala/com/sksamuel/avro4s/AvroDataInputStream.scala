@@ -7,6 +7,7 @@ import org.apache.avro.file.DataFileStream
 import org.apache.avro.io.DatumReader
 
 import scala.util.{Failure, Success, Try}
+import scala.util.control.NonFatal
 
 /**
   * An implementation of [[AvroInputStream]] that reads values of type T
@@ -42,12 +43,33 @@ class AvroDataInputStream[T](in: InputStream,
   private val datumReader: DatumReader[Any] =
     ReleasingData.createDatumReader(writerSchema.orNull, readerSchema.orNull).asInstanceOf[DatumReader[Any]]
 
-  private val dataFileReader = new DataFileStream[Any](in, datumReader)
-  private val decodeT = readerSchema.map(decoder.decode)
-  // Without a reader schema, decode with the file's writer schema, prepared once for the stream.
-  private lazy val decodeWithWriterSchema = decoder.decode(dataFileReader.getSchema)
+  // Reads T straight from each block when the file's schema equals the reader schema.
+  // It wraps the generic reader and uses it for everything else. See DirectDataFileReader.
+  private val directReader = new DirectDataFileReader[T](datumReader, readerSchema, decoder)
+  private val dataFileReader = new DataFileStream[Any](in, directReader)
 
-  private def decode(record: Any) = decodeT.getOrElse(decodeWithWriterSchema).apply(record)
+  // With a reader schema, prepare once, right after the header is read.
+  // The direct reader replaces the decode function when it applies, so the decoder
+  // is still prepared exactly once, and a preparation failure fails this constructor.
+  private val decodeT: Option[Any => T] =
+    readerSchema.flatMap(schema => if (directReader.prepareGiven()) None else Some(decoder.decode(schema)))
+
+  // Without a reader schema, decode with the file's writer schema, prepared once for the stream.
+  // A lazy val keeps no failed result: a failed preparation fails again on the next record.
+  // With the direct path in place, this is used only when it does not apply
+  // (Avro's fast reader switched off).
+  private lazy val decodeWithWriterSchema: Any => T = decoder.decode(dataFileReader.getSchema)
+
+  // A match instead of getOrElse: getOrElse would allocate a closure per record.
+  // A direct reader already returned T, or a conversion failure to throw here.
+  // Without a reader schema, a failed direct preparation is also reported here, for
+  // the record it consumed (see DirectDataFileReader).
+  private def decode(record: Any): T =
+    if (directReader.isDirect || record.isInstanceOf[DirectDataFailure]) directReader.value(record)
+    else decodeT match {
+      case Some(decodeWithReaderSchema) => decodeWithReaderSchema(record)
+      case None => decodeWithWriterSchema(record)
+    }
 
   // When the input ends, Avro says that there are no more records, even inside a block. But then the
   // records of that block are still to come, so it says yes when it is asked again.
@@ -58,20 +80,80 @@ class AvroDataInputStream[T](in: InputStream,
 
   // All iterators of this stream share this one. It ends when the position in the file is lost: after
   // a block that cannot be read, or a record that cannot be read when its block cannot be skipped.
-  private val values: Iterator[Try[T]] = Iterator.unfold(false) { lost =>
-    if (lost) None
-    else Try(hasRecord) match {
-      case Success(false) => None
-      case Success(true) => Try(dataFileReader.next) match {
-        case Success(record) => Some((Try(decode(record)), false))
-        // in case of exception, skip to next block. Avro can do that only at the first record of a block.
-        case Failure(error) => Some((Failure(error), Try(dataFileReader.nextBlock()).isFailure))
-      }
-      case Failure(error) => Some((Failure(error), true))
+  // It is written by hand, because Iterator.unfold allocates a state, an Option and Trys per record.
+  // Like that one, hasNext reads and decodes the next value, and next only gives it.
+  private final class Values extends Iterator[Try[T]] {
+    private var ended = false
+    // True when hasNext has found something that next has not given yet: a value, or the failure of one.
+    private var ready = false
+    private var value: T = null.asInstanceOf[T]
+    private var failure: Throwable = null
+
+    override def hasNext: Boolean = {
+      if (!ready && !ended) find()
+      ready
     }
+
+    override def next(): Try[T] = {
+      if (!hasNext) Iterator.empty.next()
+      val result = if (failure == null) Success(value) else Failure(failure)
+      clear()
+      result
+    }
+
+    /** The next value without a Try around it. */
+    def nextValue(): T = {
+      if (!hasNext) Iterator.empty.next()
+      val result = value
+      val error = failure
+      clear()
+      if (error != null) throw error
+      result
+    }
+
+    private def clear(): Unit = {
+      ready = false
+      value = null.asInstanceOf[T]
+      failure = null
+    }
+
+    private def find(): Unit = {
+      val found =
+        try hasRecord
+        catch { case NonFatal(error) =>
+          fail(error)
+          ended = true
+          false
+        }
+      if (found) read() else ended = true
+    }
+
+    private def read(): Unit =
+      try {
+        value = decode(nextRecord())
+        ready = true
+      } catch { case NonFatal(error) => fail(error) }
+
+    private def fail(error: Throwable): Unit = {
+      failure = error
+      ready = true
+    }
+
+    private def nextRecord(): Any =
+      try dataFileReader.next
+      catch { case NonFatal(error) =>
+        // in case of exception, skip to next block. Avro can do that only at the first record of a block.
+        ended = Try(dataFileReader.nextBlock()).isFailure
+        throw error
+      }
   }
 
-  override def iterator: Iterator[T] = values.map(_.get)
+  private val values = new Values
+
+  override def iterator: Iterator[T] = new Iterator[T] {
+    override def hasNext: Boolean = values.hasNext
+    override def next(): T = values.nextValue()
+  }
 
   override def tryIterator: Iterator[Try[T]] = values
 

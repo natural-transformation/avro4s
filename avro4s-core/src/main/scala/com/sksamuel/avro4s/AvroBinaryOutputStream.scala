@@ -10,8 +10,14 @@ class AvroBinaryOutputStream[T](schema: Schema,
                                 serializer: org.apache.avro.io.Encoder)
                                (using encoder: Encoder[T]) extends AvroOutputStream[T] {
 
-  private val datumWriter = new GenericDatumWriter[Any](schema)
-  private val encodeT = encoder.encode(schema)
+  // Plain binary serializers take the direct path: values are written straight to
+  // them, without building generic records. Every other serializer keeps the generic
+  // path: JSON, and the blocking binary encoders. See DirectStreamWriter.isPlainBinary.
+  private val direct: DirectStreamWriter[T] | Null =
+    if (DirectStreamWriter.isPlainBinary(serializer)) DirectStreamWriter.prepare(encoder, schema) else null
+
+  private val datumWriter = if (direct == null) new GenericDatumWriter[Any](schema) else null
+  private val encodeT = if (direct == null) encoder.encode(schema) else null
 
   override def close(): Unit = {
     flush()
@@ -19,8 +25,12 @@ class AvroBinaryOutputStream[T](schema: Schema,
   }
 
   override def write(t: T): Unit = {
-    val datum = encodeT(t)
-    datumWriter.write(datum, serializer)
+    val directWriter = direct
+    if (directWriter != null) directWriter.writeBinary(t, serializer)
+    else {
+      val datum = encodeT(t)
+      datumWriter.write(datum, serializer)
+    }
   }
 
   override def flush(): Unit = serializer.flush()

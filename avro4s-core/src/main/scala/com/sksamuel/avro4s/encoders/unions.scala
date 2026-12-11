@@ -3,7 +3,7 @@ package com.sksamuel.avro4s.encoders
 import com.sksamuel.avro4s.avroutils.SchemaHelper
 import com.sksamuel.avro4s.typeutils.SubtypeOrdering
 import com.sksamuel.avro4s.typeutils.{Annotations, Names}
-import com.sksamuel.avro4s.{Encoder, SchemaFor}
+import com.sksamuel.avro4s.{DirectWriter, Encoder, SchemaFor}
 import magnolia1.SealedTrait
 import org.apache.avro.Schema
 
@@ -27,11 +27,19 @@ object TypeUnions {
         (st, encodeT)
       }).toMap
 
+      // Subtypes and their prepared encoders, in the order Magnolia's `choose` tries them.
+      // SubtypeDispatch walks these arrays per value. Unlike `ctx.choose` it allocates
+      // no SubtypeValue and no capturing closure for each encoded value.
+      val subtypes = SubtypeDispatch.subtypes(ctx)
+      val encoders: Array[T => Any] = subtypes.map(st => encoderBySubtype(st))
+
       { value =>
-        ctx.choose(value) { st =>
-          encoderBySubtype(st.subtype).apply(st.cast(value)).asInstanceOf[AnyRef]
-        }
+        val i = SubtypeDispatch.indexOf(ctx, subtypes, value)
+        // No `subtypes(i).cast(value)`: the subtype has accepted the value, so that only costs a call.
+        encoders(i).apply(value).asInstanceOf[AnyRef]
       }
     }
+
+    override def directWriter(schema: Schema): DirectWriter[T] = UnionDirectWriters.typeUnion(ctx, this, schema)
   }
 }

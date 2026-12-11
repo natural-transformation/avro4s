@@ -14,18 +14,14 @@ usage compatible with Java 21. Supporting 25 does not replace support for 21.
    macro speedup. Write semantic tests and benchmarks before implementation;
    preserve runtime schema ordering, renamed/transient fields, defaults, recursive
    types, custom codecs and wrapper serialization. Retain a general fallback if
-   specialization cannot support the complete contract.
-3. **Broaden benchmark coverage.** `CoverageBenchmarks.scala` now covers a
-   30-field record with strings, sealed traits (record union and case-object
-   enum), present and absent options, and evolving writer schemas (older,
-   reordered, alternating and Avro-resolved binary). Their reference baseline
-   still has to be measured with the Nix JDK on the controlled machine. Still
-   missing: reference values (shared object graphs) and representative streaming
-   payloads (`AvroOutputStream`/`AvroInputStream` over many records).
-4. **Retain rejected experiments as deferred work.** Generic iterator collection
-   decoding, indexed-sequence encoding and map presizing had regressions or
-   inconclusive measurements. Revisit only with a new hypothesis and evidence
-   across empty, small and large inputs.
+   specialization cannot support the complete contract. With the direct binary
+   codecs, what is left to win are the boxes of primitive fields.
+3. **Read directly when the schemas differ.** The direct binary codecs are used only
+   when the writer and the reader schema are equal. With a reader schema that only
+   leaves out fields, they could be used too.
+4. **Retain rejected experiments as deferred work.** Map presizing, and those in
+   `benchmarks/PERFORMANCE.md`, had regressions or inconclusive measurements. Revisit
+   only with a new hypothesis and evidence across empty, small and large inputs.
 5. **Match enum symbols by name by default, in the next major version.** The
    derived codecs of 5.x match them by position (`EnumMapping.LegacyPositional`),
    so a schema with its symbols in another order gives other values without an
@@ -38,11 +34,10 @@ usage compatible with Java 21. Supporting 25 does not replace support for 21.
    default of an enum field is the Scala name of the case, and not its `@AvroName`.
    A Java enum that an older version of Avro generated is read by name, but not yet
    in an `Either`: `TypeGuardedDecoding` does not know it.
-6. **Speed up the positional case-object enum decoder (tests first).** In
-   `decoders/sealedtraits.scala`, every decoded value prepares the subtype decoder
-   again (`tc.decode(value.getSchema)`); `SealedTraitBenchmarks.decodeSealed`
-   includes that cost. Prepare once per symbol, then measure. The decoder by name
-   does so already.
+6. **Give the tests less to compile.** They need more than sbt's 1 GB of memory, so
+   `.jvmopts` gives it 3 GB. Most of it is derived codecs in `codecs/`.
+7. **Broaden benchmark coverage.** Reference values (shared object graphs) are still
+   missing.
 
 For every Scala optimization, add tests/benchmarks first, measure the unchanged
 baseline, implement the candidate, then retain it only when correctness and the
@@ -104,6 +99,24 @@ separate from codec changes when attributing performance results.
   - `RecordDecoder` turns a `GenericData.EnumSymbol` into a case class by passing
     magnolia `Param` objects as field values.
   - `TransientFieldDecoder` reuses one memoized Scala default for every record.
+- Pre-existing issues found while making the direct binary codecs. They still behave the same:
+  - Recursive schemas can still be retained with Avro's fast reader disabled or
+    with `DefaultAwareDatumReader`. Streams and direct codec fallbacks use
+    `ReleasingData` to avoid retaining schemas in Avro's fast reader cache.
+  - `ByteBufferHelper.asArray` returns the whole backing array, and ignores the
+    position, the limit and the offset of the buffer.
+  - Tuple encoders prepare element `i` with the schema of field `i`, but put values by
+    the names `_1`, `_2` and so on. So a tuple schema in another order mixes them up.
+  - `Either[A, B]` fails at preparation when `B` is a sealed trait of records.
+  - A string in a fixed schema keeps its zeros when it is read.
+  - Timestamps in microseconds and nanoseconds overflow without an error far from now.
+  - Schema derivation fails for some defaults: `Short`, `Byte`, `LocalDate`, `Either`,
+    lists of case classes.
+  - `GenericSerde` does not close its stream when reading or writing fails.
+  - A data file of single values, and not records, does not use the encoder. So a
+    file of `UUID` or `Instant` fails, and a custom encoder is ignored. A binary
+    stream of them works.
+  - The benchmarks `benchmarks.Encoding` and `benchmarks.Decoding` do not run.
 - Rerun the complete resolved dependency vulnerability scan regularly and when
   dependencies change. A clean scan means no known matching advisories in that
   database at scan time, not immunity from future discoveries.

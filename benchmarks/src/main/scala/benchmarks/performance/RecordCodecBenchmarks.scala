@@ -130,4 +130,17 @@ class RecordBinaryBenchmarks extends CodecBenchmarkParams {
     binaryDecoder = DecoderFactory.get().binaryDecoder(bytes, binaryDecoder)
     decode(reader.read(null, binaryDecoder))
   }
+
+  // The direct path writes the same bytes without building the generic record.
+  private val directWriter = Encoder[Nested].directWriter(schema)
+
+  @Setup(Level.Trial)
+  def checkDirect(): Unit = require(java.util.Arrays.equals(encodeBinaryDirect(), bytes))
+
+  @Benchmark def encodeBinaryDirect(): Array[Byte] = {
+    output.reset()
+    directWriter.write(nested, binaryEncoder)
+    binaryEncoder.flush()
+    output.toByteArray
+  }
 }

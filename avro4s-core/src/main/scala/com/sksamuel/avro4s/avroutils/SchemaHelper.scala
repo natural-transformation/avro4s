@@ -187,10 +187,29 @@ object SchemaHelper {
   def moveNullToHead(schema: Schema): Schema = {
     if (schema.getType != Schema.Type.UNION)
       throw new Avro4sConfigurationException(s"Can order types only in UNION, but got $schema")
-    if (schema.getTypes.asScala.exists(_.getType == Schema.Type.NULL)) {
-      val (nulls, rest) = schema.getTypes.asScala.partition(_.getType == Schema.Type.NULL)
-      val result = Schema.createUnion(nulls.headOption.toSeq ++ rest: _*)
-      schema.getObjectProps.asScala.foreach { case (k, v) => result.addProp(k, v) }
+    // Index loops over the Java list give the same order as the former
+    // exists/partition/headOption ++ rest: the first null, then every non-null type.
+    // They avoid the Scala wrappers, buffers and tuples on every optional field.
+    val types = schema.getTypes
+    var nullIndex = -1
+    var i = 0
+    while (nullIndex < 0 && i < types.size) {
+      if (types.get(i).getType == Schema.Type.NULL) nullIndex = i
+      i += 1
+    }
+    if (nullIndex >= 0) {
+      val reordered = new java.util.ArrayList[Schema](types.size)
+      reordered.add(types.get(nullIndex))
+      i = 0
+      while (i < types.size) {
+        val t = types.get(i)
+        if (t.getType != Schema.Type.NULL) reordered.add(t)
+        i += 1
+      }
+      // Still a new union, as before: the field never shares the input union object.
+      val result = Schema.createUnion(reordered)
+      // getObjectProps builds a new map, so it is only called when there are props.
+      if (schema.hasProps) schema.getObjectProps.asScala.foreach { case (k, v) => result.addProp(k, v) }
       result
     } else schema
   }
@@ -205,7 +224,10 @@ object SchemaHelper {
     * flattened into a single union.
     */
   def createSafeUnion(schemas: Schema*): Schema = {
-    val flattened = schemas.flatMap(schema => scala.util.Try(schema.getTypes.asScala).getOrElse(Seq(schema)))
+    // Only a union has types. The former Try(schema.getTypes) threw an AvroRuntimeException
+    // for every other schema, and its message rendered the whole schema as JSON.
+    // Testing isUnion first gives the same result without the exception.
+    val flattened = schemas.flatMap(schema => if (schema.isUnion) schema.getTypes.asScala else Seq(schema))
     val (nulls, rest) = flattened.partition(_.getType == Schema.Type.NULL)
     Schema.createUnion(nulls.headOption.toSeq ++ rest: _*)
   }

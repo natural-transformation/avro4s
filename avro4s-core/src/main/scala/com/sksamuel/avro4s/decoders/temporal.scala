@@ -1,9 +1,12 @@
 package com.sksamuel.avro4s.decoders
 
+import com.sksamuel.avro4s.avroutils.IsoOffsetDateTime
 import com.sksamuel.avro4s.schemas.{NanosOfTheDayLogicalType, TimestampNanosLogicalType}
 import com.sksamuel.avro4s.{Avro4sConfigurationException, Decoder, SchemaFor}
+import com.sksamuel.avro4s.DirectReader
 import org.apache.avro.LogicalTypes.{TimeMicros, TimeMillis, TimestampMicros, TimestampMillis}
 import org.apache.avro.Schema
+import org.apache.avro.util.Utf8
 
 import java.sql.{Date, Timestamp}
 import java.time.format.DateTimeFormatter
@@ -21,9 +24,26 @@ trait TemporalDecoders:
   given DateDecoder: Decoder[Date] = LocalDateDecoder.map[Date](Date.valueOf)
 
   given OffsetDateTimeDecoder: Decoder[OffsetDateTime] = new Decoder[OffsetDateTime] {
+    // Strings and Utf8s in the common ISO shape are parsed directly, a Utf8 from its bytes.
+    // Everything else goes to the JDK formatter as before. See IsoOffsetDateTime.
     override def decode(schema: Schema): Any => OffsetDateTime = { value =>
-      OffsetDateTime.parse(value.toString, DateTimeFormatter.ISO_OFFSET_DATE_TIME)
+      val fast = value match {
+        case string: String => IsoOffsetDateTime.parseOrNull(string)
+        case utf8: Utf8 => IsoOffsetDateTime.parseOrNull(utf8.getBytes, utf8.getByteLength)
+        case _ => null
+      }
+      if (fast != null) fast else OffsetDateTime.parse(value.toString, DateTimeFormatter.ISO_OFFSET_DATE_TIME)
     }
+
+    // A STRING datum is read as a String and parsed like a String input above. The text is
+    // the same as the generic path's Utf8, so both parsers give the same value or error.
+    override def directReader(schema: Schema): DirectReader[OffsetDateTime] =
+      if (DirectReader.isPlain(schema, Schema.Type.STRING))
+        DirectReader.mapped(DirectStrings.stringReader, { (string: String) =>
+          val fast = IsoOffsetDateTime.parseOrNull(string)
+          if (fast != null) fast else OffsetDateTime.parse(string, DateTimeFormatter.ISO_OFFSET_DATE_TIME)
+        })
+      else super.directReader(schema)
   }
 
   given LocalDateTimeDecoder: Decoder[LocalDateTime] = new TemporalWithLogicalTypeDecoder[LocalDateTime] {
@@ -55,8 +75,19 @@ trait TemporalDecoders:
     }
   }
 
-  given LocalDateDecoder: Decoder[LocalDate] =
-    Decoder.IntDecoder.map[LocalDate](i => LocalDate.ofEpochDay(i.toLong))
+  given LocalDateDecoder: Decoder[LocalDate] = new Decoder[LocalDate] {
+    override def decode(schema: Schema): Any => LocalDate =
+      Decoder.IntDecoder.map[LocalDate](i => LocalDate.ofEpochDay(i.toLong)).decode(schema)
+
+    // An INT datum is read without its box. The direct reader of IntDecoder.map would box it
+    // to pass it to the function. Other schemas fall back, as IntDecoder does.
+    override def directReader(schema: Schema): DirectReader[LocalDate] =
+      if (DirectReader.isPlain(schema, Schema.Type.INT)) DirectReader.of { in =>
+        val days = in.readInt()
+        DirectReader.guard(LocalDate.ofEpochDay(days.toLong))
+      }
+      else super.directReader(schema)
+  }
 
 
 private abstract class TemporalWithLogicalTypeDecoder[T] extends Decoder[T] {
@@ -88,4 +119,26 @@ private abstract class TemporalWithLogicalTypeDecoder[T] extends Decoder[T] {
 
     { value => decoder(value) }
   }
+
+  /**
+    * A LONG timestamp is a boxed Long on the generic path. Read the long directly.
+    * The arithmetic is the same as in decode. Other shapes fall back.
+    */
+  override def directReader(schema: Schema): DirectReader[T] =
+    if (!DirectReader.isPlain(schema, Schema.Type.LONG)) super.directReader(schema)
+    else schema.getLogicalType match {
+      case _: TimestampMillis => DirectReader.of { in =>
+        val l = in.readLong()
+        DirectReader.guard(ofEpochMillis(l))
+      }
+      case _: TimestampMicros => DirectReader.of { in =>
+        val l = in.readLong()
+        DirectReader.guard(ofEpochSeconds(l / 1000000, l % 1000000 * 1000))
+      }
+      case TimestampNanosLogicalType => DirectReader.of { in =>
+        val l = in.readLong()
+        DirectReader.guard(ofEpochSeconds(l / 1000000000, l % 1000000000))
+      }
+      case _ => super.directReader(schema)
+    }
 }

@@ -1,6 +1,6 @@
 package com.sksamuel.avro4s.encoders
 
-import com.sksamuel.avro4s.Encoder
+import com.sksamuel.avro4s.{DirectWriter, Encoder}
 import com.sksamuel.avro4s.FieldMapper
 import org.apache.avro.Schema
 
@@ -26,6 +26,13 @@ class OptionEncoder[T](encoder: Encoder[T]) extends Encoder[Option[T]] {
     val elementEncoder = encoder.encode(elementSchema)
     { option => option.fold(null: AnyRef)(elementEncoder) }
   }
+
+  // The same checks as encode, in the same order, with the same messages, and the same
+  // element schema, computed without the Scala list conversions. See DirectPreparation.
+  override def directWriter(schema: Schema): DirectWriter[Option[T]] =
+    DirectWriter.onlyFor(this, classOf[OptionEncoder[?]], schema) {
+      new OptionDirectWriter(this, schema, encoder.directWriter(DirectPreparation.optionElementSchema(schema)))
+    }
 }
 
 trait OptionEncoders:

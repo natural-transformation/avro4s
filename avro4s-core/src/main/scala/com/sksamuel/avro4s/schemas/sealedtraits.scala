@@ -1,7 +1,7 @@
 package com.sksamuel.avro4s.schemas
 
 import com.sksamuel.avro4s.{AvroName, SchemaFor}
-import com.sksamuel.avro4s.typeutils.{Annotations, Names, EnumOrdering}
+import com.sksamuel.avro4s.typeutils.{Annotations, EnumOrdering, Names}
 import magnolia1.SealedTrait
 import org.apache.avro.{Schema, SchemaBuilder}
 import com.sksamuel.avro4s.CustomDefaults
@@ -29,15 +29,13 @@ object SealedTraits {
       ).name
     }
 
-    val builder = SchemaBuilder.enumeration(names.name).namespace(names.namespace)
+    val default = CustomDefaults.sealedTraitEnumDefaultValue(ctx)
 
-    val builderWithDefault = CustomDefaults.sealedTraitEnumDefaultValue(ctx) match {
-      case Some(default) => 
-        builder.defaultSymbol(default)
-      case None          => builder
-    }
-
-    builderWithDefault.symbols(symbols*)
-    
+    // SchemaBuilder.enumeration creates a name context with all eight primitive
+    // schemas on every call. Schema.createEnum is what the builder calls in the end,
+    // here with no doc, aliases or props, so the schema is the same.
+    // The builder's extra name check ("Can't redefine") only rejects primitive type
+    // names, and Schema.createEnum already rejects those with the same exception as before.
+    Schema.createEnum(names.name, null, names.namespace, java.util.Arrays.asList(symbols*), default.orNull)
   }
 }

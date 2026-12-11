@@ -1,20 +1,47 @@
 package com.sksamuel.avro4s.encoders
 
-import com.sksamuel.avro4s.Encoder
+import com.sksamuel.avro4s.{DirectWriter, Encoder}
 import org.apache.avro.Schema
 
 import java.nio.ByteBuffer
 
+// Each function returns the box it receives instead of unboxing and boxing again.
+// See PrimitiveBoxes for why this saves one allocation per value and why it is safe.
 trait PrimitiveEncoders {
-  given LongEncoder: Encoder[Long] = Encoder(a => java.lang.Long.valueOf(a))
+  given LongEncoder: Encoder[Long] = new BoxEncoder[Long](PrimitiveBoxes.LongBox, Schema.Type.LONG)
   given Encoder[Int] = IntEncoder
-  given ShortEncoder: Encoder[Short] = Encoder(a => java.lang.Short.valueOf(a))
-  given ByteEncoder: Encoder[Byte] = Encoder(a => java.lang.Byte.valueOf(a))
-  given DoubleEncoder: Encoder[Double] = Encoder(a => java.lang.Double.valueOf(a))
-  given FloatEncoder: Encoder[Float] = Encoder(a => java.lang.Float.valueOf(a))
-  given BooleanEncoder: Encoder[Boolean] = Encoder(a => java.lang.Boolean.valueOf(a))
+  // GenericData gives a java.lang.Short or java.lang.Byte no name, so inside a union
+  // the generic writer fails on them. A null branch type keeps that path and its error.
+  given ShortEncoder: Encoder[Short] = new BoxEncoder[Short](PrimitiveBoxes.ShortBox, null)
+  given ByteEncoder: Encoder[Byte] = new BoxEncoder[Byte](PrimitiveBoxes.ByteBox, null)
+  given DoubleEncoder: Encoder[Double] = new BoxEncoder[Double](PrimitiveBoxes.DoubleBox, Schema.Type.DOUBLE)
+  given FloatEncoder: Encoder[Float] = new BoxEncoder[Float](PrimitiveBoxes.FloatBox, Schema.Type.FLOAT)
+  given BooleanEncoder: Encoder[Boolean] = BooleanBoxEncoder
 }
 
 object IntEncoder extends Encoder[Int] {
-  override def encode(schema: Schema): Int => AnyRef = { value => java.lang.Integer.valueOf(value) }
+  override def encode(schema: Schema): Int => AnyRef = PrimitiveBoxes.IntBox
+
+  override def directWriter(schema: Schema): DirectWriter[Int] =
+    NumberDirectWriter.forSchema(this, PrimitiveBoxes.IntBox, Schema.Type.INT, schema)
+}
+
+/**
+  * The encoder of a boxed JVM number. Its encode function is one of the [[PrimitiveBoxes]],
+  * exactly as before. It used to be an anonymous `Encoder(f)`; a named class can also
+  * give its direct writer.
+  *
+  * @param branchType the type of the union branch GenericData picks for the box, or null for none.
+  */
+private[avro4s] final class BoxEncoder[T](box: Any => AnyRef, branchType: Schema.Type) extends Encoder[T] {
+  override def encode(schema: Schema): T => AnyRef = box
+
+  override def directWriter(schema: Schema): DirectWriter[T] =
+    NumberDirectWriter.forSchema(this, box, branchType, schema)
+}
+
+private[avro4s] object BooleanBoxEncoder extends Encoder[Boolean] {
+  override def encode(schema: Schema): Boolean => AnyRef = PrimitiveBoxes.BooleanBox
+
+  override def directWriter(schema: Schema): DirectWriter[Boolean] = BooleanDirectWriter.forSchema(this, schema)
 }

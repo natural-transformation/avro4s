@@ -21,7 +21,8 @@ object TypeUnions {
   //  }
 
   def schema[T](ctx: SealedTrait[SchemaFor, T]): SchemaFor[T] = {
-    val schemas = Seq(SchemaBuilder.builder().booleanType(), SchemaBuilder.builder().intType())
+    // (An unused Seq of two SchemaBuilder-made schemas was removed here. Each
+    // SchemaBuilder.builder() creates a name context with all primitive schemas.)
     val sortedSubtypes = ctx.subtypes.sorted(SubtypeOrdering).map(_.typeclass.schema)
     SchemaFor(SchemaHelper.createSafeUnion(sortedSubtypes: _*))
   }

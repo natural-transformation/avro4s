@@ -24,6 +24,22 @@ trait Decoder[T] extends Serializable {
     */
   private[avro4s] def absentValue: Option[() => T] = None
 
+  /**
+    * Prepares a [[DirectReader]] that reads T straight from Avro binary data
+    * written with exactly this schema, without building generic Avro objects.
+    *
+    * Contract: the reader returns what `decode(schema)` returns for the generic value
+    * Avro's reader builds from the same bytes, and preparing it fails with the same
+    * exception as `decode(schema)`. When the writer schema equals the reader schema, the
+    * input streams call this and not `decode`, just as often. See [[DirectReader]].
+    * Like `decode`, every call prepares anew: the built-in decoders keep nothing prepared.
+    *
+    * The default reads the generic Avro value of this datum and applies
+    * [[decode]], so custom decoders keep working unchanged. Built-in decoders
+    * override it to skip the generic objects.
+    */
+  def directReader(schema: Schema): DirectReader[T] = DirectReader.fallback(this, schema)
+
   final def map[U](f: T => U): Decoder[U] = new Decoder[U] {
     override def decode(schema: Schema): Any => U = {
       val decodeT = self.decode(schema)
@@ -31,6 +47,10 @@ trait Decoder[T] extends Serializable {
     }
 
     override private[avro4s] def absentValue: Option[() => U] = self.absentValue.map(value => () => f(value()))
+
+    // Read T directly, then apply f to the result.
+    override def directReader(schema: Schema): DirectReader[U] =
+      DirectReader.mapped(self.directReader(schema), f)
   }
 }
 

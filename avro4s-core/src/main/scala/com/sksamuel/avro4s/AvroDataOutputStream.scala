@@ -36,14 +36,16 @@ case class AvroDataOutputStream[T](schema: Schema,
       // No encoding needed for these primitive types
       (dataFileWriter, (t: T) => dataFileWriter.append(t))
     case _ => // RECORD, ENUM, ARRAY, MAP, UNION, FIXED, BYTES, NULL
-      val datumWriter = new GenericDatumWriter[Any](schema)
-      val dataFileWriter = new DataFileWriter[Any](datumWriter)
+      // The datum writer copies the bytes of records that the direct path already wrote.
+      val dataFileWriter = new DataFileWriter[Any](new ScratchDatumWriter(schema))
       dataFileWriter.setCodec(codec)
       dataFileWriter.create(schema, out)
-      val encodeT = encoder.encode(schema)
+      // Prepared after the header is written, as the generic path was. A preparation
+      // error is the generic path's error, at the same call. See DirectStreamWriter.
+      val direct = DirectStreamWriter.prepare(encoder, schema)
       (dataFileWriter, (t: T) => {
-        val encoded = encodeT.apply(t)
-        dataFileWriter.append(encoded)
+        // Encoding errors surface before append, unwrapped, as they did before.
+        direct.writeDataFile(t, dataFileWriter)
       })
   }
 

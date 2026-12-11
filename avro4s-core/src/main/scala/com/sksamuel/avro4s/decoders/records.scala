@@ -1,29 +1,65 @@
 package com.sksamuel.avro4s.decoders
 
+import com.sksamuel.avro4s.UnfitEnumException
+
 import com.sksamuel.avro4s.encoders.FieldEncoder
 import com.sksamuel.avro4s.typeutils.Annotations
-import com.sksamuel.avro4s.{Avro4sDecodingException, Decoder, Encoder, ImmutableRecord, UnfitEnumException}
+import com.sksamuel.avro4s.{Avro4sDecodingException, AvroNameable, AvroTransient, Decoder, DirectReader, Encoder, ImmutableRecord}
 import org.apache.avro.Schema
 import org.apache.avro.generic.IndexedRecord
 
 import scala.annotation.tailrec
+import scala.deriving.Mirror
 import scala.jdk.CollectionConverters._
 import scala.util.control.NonFatal
 import org.apache.avro.generic.GenericData
 
 class RecordDecoder[T](ctx: magnolia1.CaseClass[Decoder, T]) extends Decoder[T] {
 
+  // The case class mirror Magnolia derived, or null when it is not available.
+  // ctx already holds this same mirror, so keeping it here adds nothing new to serialize.
+  private val mirror: Mirror.Product = RecordConstruction.mirrorOf(ctx)
+
+  /** True when decoded values are built through the mirror rather than `ctx.rawConstruct`. */
+  private[avro4s] def constructsThroughMirror: Boolean = mirror != null
+
+  // Reads the fields straight into the constructor. See DirectRecords.
+  // Each call prepares a new reader, like each call of decode prepares a new function:
+  // nothing prepared is kept inside the decoder.
+  // A user's subclass may override decode, so it falls back to a reader that calls decode.
+  override def directReader(schema: Schema): DirectReader[T] = {
+    val reader = if (getClass eq classOf[RecordDecoder[?]]) DirectRecords.reader(ctx, mirror, schema) else null
+    if (reader != null) reader else super.directReader(schema)
+  }
+
   override def decode(schema: Schema): Any => T = {
-    val decoders: Array[FieldDecoder[T]] = ctx.params
-      .map { param =>
-        val annos = Annotations(param.annotations)
-        if (annos.transient) new TransientFieldDecoder(param, annos.transientUseDefault)
-        else new SchemaFieldDecoder(param, schema)
-      }.toArray
+    val params = ctx.params
+    // A plain loop fills the decoder array directly.
+    // IArray.map(...).toArray would allocate a closure, a second array and copy into it.
+    val decoders = new Array[FieldDecoder[T]](params.length)
+    var i = 0
+    while (i < params.length) {
+      decoders(i) = fieldDecoder(params(i), schema)
+      i += 1
+    }
     { t => decodeT(schema, decoders, t) }
   }
 
+  // Same choice as Annotations(param.annotations).transient, read straight from the IArray.
+  // `find` with a non-capturing lambda allocates nothing when the field has no @AvroTransient.
+  // For a field with other annotations, Annotations would build an instance, a Seq wrapper
+  // and a partial function.
+  private def fieldDecoder(param: magnolia1.CaseClass.Param[Decoder, T], schema: Schema): FieldDecoder[T] =
+    param.annotations.find(_.isInstanceOf[AvroTransient]) match {
+      case Some(transient: AvroTransient) => new TransientFieldDecoder(param, transient.useDefault)
+      case _ => new SchemaFieldDecoder(param, schema)
+    }
+
   private def decodeT(schema: Schema, decoders: Array[FieldDecoder[T]], value: Any): T = value match {
+    case record: IndexedRecord if mirror != null =>
+      // hot code path. The mirror pulls each field straight from the record.
+      // This skips the values array and the tuple that rawConstruct would build.
+      mirror.fromProduct(new RecordFieldsProduct(record, decoders)).asInstanceOf[T]
     case record: IndexedRecord =>
       // hot code path. Sacrificing functional programming to the gods of performance.
       val length = decoders.length
@@ -79,7 +115,7 @@ class TransientFieldDecoder[T](param: magnolia1.CaseClass.Param[Decoder, T], use
 class SchemaFieldDecoder[T](param: magnolia1.CaseClass.Param[Decoder, T], schema: Schema) extends FieldDecoder[T] :
   require(schema.getType == Schema.Type.RECORD)
 
-  private val fieldName = Annotations(param.annotations).name.getOrElse(param.label)
+  private val fieldName = SchemaFieldDecoder.fieldName(param)
   private val field: Schema.Field = SchemaFieldDecoder.findField(schema, fieldName, param.annotations)
   // Other names to try, in order, in a record whose schema lacks the field name. Lazy, because some
   // callers prepare a decoder for every message, and few of them need these names.
@@ -166,7 +202,8 @@ class SchemaFieldDecoder[T](param: magnolia1.CaseClass.Param[Decoder, T], schema
     else if (FieldSchemas.typesDiffer(other, fieldSchema)) try prepare(other) catch { case NonFatal(_) => decoder }
     else decoder
 
-  private def missingValue(recordSchema: Schema): Any = scalaDefault() match {
+  /** The value for a record whose schema does not have the field. */
+  private[decoders] def missingValue(recordSchema: Schema): Any = scalaDefault() match {
     case Some(default) => default
     case None if fieldSchema != null && FieldSchemas.isNullable(fieldSchema) => decoder.apply(null)
     case None => param.typeclass.absentValue.fold(throw missingField(recordSchema))(_())
@@ -192,6 +229,13 @@ object SchemaFieldDecoder:
   // Enough for the versions of a schema that are in use at one time, and for the copies of a schema
   // that the clients of a schema registry in one JVM can have.
   private val MaxOtherDecoders = 32
+
+  /** Same name as Annotations(param.annotations).name.getOrElse(param.label), without the wrappers. */
+  private[decoders] def fieldName(param: magnolia1.CaseClass.Param[?, ?]): String =
+    param.annotations.find(_.isInstanceOf[AvroNameable]) match {
+      case Some(nameable: AvroNameable) => nameable.name
+      case _ => param.label
+    }
 
   private[decoders] def findField(schema: Schema, name: String, annotations: Seq[Any]): Schema.Field = {
     val field = schema.getField(name)

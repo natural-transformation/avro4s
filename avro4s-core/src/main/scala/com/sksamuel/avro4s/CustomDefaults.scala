@@ -64,7 +64,10 @@ object CustomDefaults {
 
  def sealedTraitEnumDefaultValue[T](ctx: SealedTrait[SchemaFor, T]): Option[String] =
     val defaultExtractor = Annotations(ctx.annotations)
-    defaultExtractor.enumDefault.flatMap { default =>
+    // A match instead of flatMap: the closure is only needed when a default is annotated.
+    defaultExtractor.enumDefault match {
+      case None => None
+      case Some(default) =>
         ctx.subtypes.flatMap { (st: SealedTrait.Subtype[SchemaFor, T, _]) =>
         if st.typeInfo.short == default.toString then
             Some(st.typeInfo.short)

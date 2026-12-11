@@ -1,6 +1,8 @@
 package com.sksamuel.avro4s.decoders
 
 import com.sksamuel.avro4s.Decoder
+import com.sksamuel.avro4s.{DirectReader, GenericValueReader}
+import org.apache.avro.io.{Decoder => AvroDecoder}
 import com.sksamuel.avro4s.Encoder
 import org.apache.avro.Schema
 
@@ -30,6 +32,38 @@ class OptionDecoder[T](decoder: Decoder[T]) extends Decoder[Option[T]] {
       case more => Schema.createUnion(more.asJava)
     }
   }
+
+  /**
+    * Covers the usual two-branch union of null and one type, and the schema of the value itself.
+    * Larger unions fall back: their element decoder expects the remaining union.
+    * A branch whose logical type Avro converts falls back, because the converted value can be null.
+    * A user's subclass falls back too, because it may override decode.
+    */
+  override def directReader(schema: Schema): DirectReader[Option[T]] =
+    if (!(getClass eq classOf[OptionDecoder[?]])) super.directReader(schema)
+    else if (schema.getType == Schema.Type.UNION && schema.getTypes.size == 2) {
+      // Plain index checks: this runs once per stream, and asScala would allocate wrappers.
+      val firstIsNull = schema.getTypes.get(0).getType == Schema.Type.NULL
+      val secondIsNull = schema.getTypes.get(1).getType == Schema.Type.NULL
+      val nullIndex = if (firstIsNull) 0 else 1
+      val elementSchema = schema.getTypes.get(1 - nullIndex)
+      if (firstIsNull != secondIsNull && !DirectReader.hasConversion(elementSchema))
+        new OptionDirectReader[T](decoder.directReader(elementSchema), nullIndex)
+      else super.directReader(schema)
+    } else if (schema.getType == Schema.Type.UNION || schema.getType == Schema.Type.NULL || DirectReader.hasConversion(schema))
+      super.directReader(schema)
+    else
+      // Data that was written before the value became optional. Its values are never null.
+      DirectReader.mapped(decoder.directReader(schema), (value: T) => Some(value))
+}
+
+/** Reads the branch index. The null branch has no bytes. */
+private final class OptionDirectReader[T](reader: DirectReader[T], nullIndex: Int) extends DirectReader[Option[T]] {
+  override def read(in: AvroDecoder): Option[T] =
+    if (GenericValueReader.unionIndex(in, 2) == nullIndex) {
+      in.readNull()
+      None
+    } else Some(reader.read(in))
 }
 
 trait OptionDecoders:

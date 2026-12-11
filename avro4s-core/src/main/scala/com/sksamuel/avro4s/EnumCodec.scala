@@ -4,6 +4,7 @@ import com.sksamuel.avro4s.typeutils.{Annotations, EnumOrdering, Names}
 import magnolia1.{CaseClass, Derivation, SealedTrait}
 import org.apache.avro.Schema
 import org.apache.avro.generic.{GenericData, GenericEnumSymbol}
+import org.apache.avro.io.{Encoder => AvroEncoder}
 import org.apache.avro.specific.SpecificData
 
 import scala.annotation.implicitNotFound
@@ -86,6 +87,15 @@ final class EnumCodec[T](mapping: EnumMapping, deriveCases: () => EnumCodec.Case
 
   private def isSame(a: Any, b: Any): Boolean = a.asInstanceOf[AnyRef] eq b.asInstanceOf[AnyRef]
 
+  // Writes the ordinal of the symbol that `encode` gives, as Avro's generic writer does. In a union, the branch
+  // is the one with the name of the enum, as for that symbol.
+  override def directWriter(schema: Schema): DirectWriter[T] = new EnumCodecDirectWriter(this, schema)
+
+  // Reads the index and decodes the shared symbol of that index, as Avro's fast reader gives it.
+  override def directReader(schema: Schema): DirectReader[T] =
+    if (DirectReader.isPlain(schema, Schema.Type.ENUM)) new decoders.EnumDirectReader[T](schema, decode(schema))
+    else super.directReader(schema)
+
   override def decode(schema: Schema): Any => T = {
     // By name, all symbols, and not only those in this schema: a record of another version of it can have others.
     val caseOf: Map[String, T] = table(schema).flatMap((value, names) => names.map(_ -> value)).toMap
@@ -155,6 +165,17 @@ object EnumCodec {
     override def split[T](ctx: SealedTrait[Cases, T]): Cases[T] =
       new Cases(ctx.typeInfo.full, ctx.subtypes.toSeq.sortBy(_.index).sorted(EnumOrdering).flatMap(_.typeclass.cases))
   }
+}
+
+/** See [[EnumCodec.directWriter]]. */
+private final class EnumCodecDirectWriter[T](codec: EnumCodec[T], schema: Schema) extends NamedDirectWriter[T](schema.getFullName) {
+  // Prepared now, so that its errors come now. The symbols in it cannot be serialized, so a copy prepares it
+  // again. Built in a method, see GenericFallbackWriter.
+  @transient private lazy val encodeT: T => AnyRef = newEncode
+  private def newEncode: T => AnyRef = codec.encode(schema)
+  encodeT
+
+  override def write(value: T, out: AvroEncoder): Unit = out.writeEnum(schema.getEnumOrdinal(encodeT(value).toString))
 }
 
 /**

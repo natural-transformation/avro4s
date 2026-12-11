@@ -5,11 +5,12 @@ import magnolia1.SealedTrait
 object EnumOrdering extends Ordering[SealedTrait.Subtype[_, _, _]] {
   override def compare(a: SealedTrait.Subtype[_, _, _], b: SealedTrait.Subtype[_, _, _]): Int = {
 
-    val annosA = new Annotations(a.annotations)
-    val annosB = new Annotations(b.annotations)
+    val annosA = Annotations(a.annotations)
+    val annosB = Annotations(b.annotations)
 
-    val priorityA = annosA.sortPriority.getOrElse(0F)
-    val priorityB = annosB.sortPriority.getOrElse(0F)
+    // No getOrElse: its by-name default allocates a closure on every comparison.
+    val priorityA = annosA.sortPriority match { case Some(p) => p; case None => 0F }
+    val priorityB = annosB.sortPriority match { case Some(p) => p; case None => 0F }
 
     if (priorityA == priorityB) 0 else priorityB.compare(priorityA)
   }
