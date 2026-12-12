@@ -68,6 +68,12 @@
           default = javaShell "21";
           java21 = javaShell "21";
           java25 = javaShell "25";
+          # Run the Java 21 benchmark artifacts with the same JVM vendor on 25.
+          # The regular build and CI toolchains stay pinned independently.
+          benchmark25 = newPkgs.mkShell {
+            nativeBuildInputs = [ newPkgs.temurin-bin-25 newPkgs.python3 ];
+            JAVA_HOME = "${newPkgs.temurin-bin-25}";
+          };
         };
       };
      

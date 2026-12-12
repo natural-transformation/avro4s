@@ -1,0 +1,1 @@
+{"type":"record","name":"DecimalMessage","namespace":"com.sksamuel.avro4s.kafka","fields":[{"name":"id","type":"int"},{"name":"amount","type":["null",{"type":"bytes","logicalType":"decimal","precision":8,"scale":2}],"default":"1.28"}]}

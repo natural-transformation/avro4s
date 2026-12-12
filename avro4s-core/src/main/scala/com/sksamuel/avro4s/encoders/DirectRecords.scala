@@ -36,9 +36,9 @@ private[avro4s] object TupleDirectWriters {
 
   /**
     * Prepares the direct writer of a TupleN. The generic path puts the elements into a
-    * GenericData.Record by the names `_1`, `_2`, ..., and prepares element i with the
-    * schema of field i. Both agree only when the schema's fields are exactly `_1` to `_n`
-    * in order. Any other schema keeps the generic path, which also raises encode's
+    * GenericData.Record by the names `_1`, `_2`, ..., and prepares elements in tuple
+    * order using those names. Direct writing keeps that call order only when the schema
+    * lists exactly `_1` to `_n` in order. Other schemas keep the generic path and encode's
     * preparation errors (for example for a schema that is not a record). So does a user's
     * subclass of `builtIn`, see [[DirectWriter.onlyFor]].
     *

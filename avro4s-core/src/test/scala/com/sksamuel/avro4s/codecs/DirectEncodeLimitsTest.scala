@@ -35,7 +35,12 @@ class DirectEncodeLimitsTest extends AnyFunSuite with StreamParity {
   /** The bytes this thread allocates per call of `body`. */
   private def allocatedPerCall(body: => Unit): Long = {
     val calls = 1000
-    body
+    // Let the JVM resolve and compile this call site before measuring it.
+    var warmup = 0
+    while (warmup < calls) {
+      body
+      warmup += 1
+    }
     val before = threads.getCurrentThreadAllocatedBytes
     var i = 0
     while (i < calls) {
@@ -104,6 +109,33 @@ class DirectEncodeLimitsTest extends AnyFunSuite with StreamParity {
         outcome(directBufferedBytes(encoder, string, uuid)) shouldBe outcome(genericBytes(encoder, string, uuid))
       }
     }
+  }
+
+  test("UUIDs fill just the reserved bytes after a buffer grows") {
+    val random = new java.util.Random(42)
+    val writer = Encoder[UUID].directWriter(string)
+    val out = new ScratchEncoder(1)
+    for (length <- List(0, 1, 21, 127, 512, 2048)) {
+      out.reset()
+      val prefix = Array.fill[Byte](length)(13)
+      val uuid = new UUID(random.nextLong(), random.nextLong())
+      out.writeFixed(prefix)
+      writer.write(uuid, out)
+      out.writeBoolean(true)
+      out.toByteArray shouldBe (prefix ++ Array[Byte](72) ++ uuid.toString.getBytes("US-ASCII") ++ Array[Byte](1))
+    }
+  }
+
+  test("writing a UUID into a reused scratch buffer allocates nothing") {
+    assume(threads.isThreadAllocatedMemorySupported && threads.isThreadAllocatedMemoryEnabled)
+    val writer = Encoder[UUID].directWriter(string)
+    val uuid = UUID.fromString("123e4567-e89b-12d3-a456-426614174000")
+    val scratch = new ScratchEncoder(37)
+    allocatedPerCall {
+      scratch.reset()
+      writer.write(uuid, scratch)
+    } shouldBe 0L
+    scratch.size shouldBe 37
   }
 
   test("longer strings around a lowered limit") {

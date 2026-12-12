@@ -1,7 +1,7 @@
 package com.sksamuel.avro4s
 
+import com.sksamuel.avro4s.decoders.FieldSchemas
 import org.apache.avro.Schema
-import org.apache.avro.generic.GenericDatumReader
 import org.apache.avro.io.{BinaryDecoder, DecoderFactory}
 
 import java.io.InputStream
@@ -33,15 +33,19 @@ class AvroBinaryInputStream[T] private[avro4s](in: InputStream,
   def this(in: InputStream, writerSchema: Schema, readerSchema: Schema)(using decoder: Decoder[T]) =
     this(in, writerSchema, readerSchema, DecoderFactory.get().binaryDecoder(in, null))
 
-  // Reads T straight from the bytes when the schemas are equal. Null means the generic path.
+  // Reads equal schemas and proven record projections directly. Null means generic resolution.
   // It takes the place of the decode function: the decoder is prepared once per stream,
   // and a failure fails this constructor.
   private val directReader: DirectReader[T] =
-    if (DirectStreamReading.applies(writerSchema, readerSchema)) decoder.directReader(readerSchema) else null
+    DirectStreamReading.prepare(decoder, writerSchema, readerSchema)
 
   // The generic reader and decode function, built only for the generic path.
   private val datumReader =
-    if (directReader != null) null else new GenericDatumReader[Any](writerSchema, readerSchema, ReleasingData)
+    if (directReader != null) null
+    else {
+      FieldSchemas.requireCompatibleUnits(writerSchema, readerSchema)
+      ReleasingData.createDatumReader(writerSchema, readerSchema).asInstanceOf[org.apache.avro.io.DatumReader[Any]]
+    }
   private val decodeT = if (directReader != null) null else decoder.decode(readerSchema)
 
   private def hasNextValue: Boolean = !avroDecoder.isEnd

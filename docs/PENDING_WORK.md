@@ -3,6 +3,11 @@
 Java 21 and Java 25 are both supported targets. Keep published bytecode and API
 usage compatible with Java 21. Supporting 25 does not replace support for 21.
 
+The [5.4.0 follow-up checklist](FOLLOW_UPS.md) maps the issues below to
+reviewable changes, compatibility decisions and tests. The issue descriptions
+record the baseline after #25 and #26. Check the linked PR before starting
+another implementation of the same item.
+
 ## Performance work
 
 1. **Compare Java 21 and Java 25.** Run the same compiled benchmark artifacts on
@@ -46,10 +51,9 @@ separate from codec changes when attributing performance results.
 
 ## Maintenance
 
-- Verify production signing credentials and Central upload after merge. The [master run after PR #16](https://github.com/natural-transformation/avro4s/actions/runs/42457082302)
-  stopped at `Import GPG key`. This update upgrades the action and validates
-  local signed publication with a disposable key; production GPG import and
-  Central's authenticated upload/release remain a separate release check.
+- The [master run after PR #25](https://github.com/natural-transformation/avro4s/actions/runs/48893269472)
+  passed signing and snapshot publication. Verify final Central publication
+  separately as part of the release procedure.
 - Retire the custom sbt bootstrap once an upstream sbt release includes the
   patched Log4j, JLine and shaded Coursier dependencies. Prove the replacement
   with the actual-classpath audit before removing the Nix wrapper.

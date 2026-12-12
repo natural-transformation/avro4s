@@ -1,6 +1,6 @@
 package com.sksamuel.avro4s.decoders
 
-import com.sksamuel.avro4s.UnfitEnumException
+import com.sksamuel.avro4s.{StrictDecoding, UnfitEnumException}
 
 import com.sksamuel.avro4s.encoders.FieldEncoder
 import com.sksamuel.avro4s.typeutils.Annotations
@@ -31,6 +31,9 @@ class RecordDecoder[T](ctx: magnolia1.CaseClass[Decoder, T]) extends Decoder[T] 
     val reader = if (getClass eq classOf[RecordDecoder[?]]) DirectRecords.reader(ctx, mirror, schema) else null
     if (reader != null) reader else super.directReader(schema)
   }
+
+  private[avro4s] def projectedReader(writer: Schema, reader: Schema): DirectReader[T] =
+    if (getClass eq classOf[RecordDecoder[?]]) DirectRecords.projection(ctx, mirror, writer, reader) else null
 
   override def decode(schema: Schema): Any => T = {
     val params = ctx.params
@@ -71,8 +74,11 @@ class RecordDecoder[T](ctx: magnolia1.CaseClass[Decoder, T]) extends Decoder[T] 
       }
       // The array overload avoids the Seq wrapper and ProductCaseClass's Seq.toArray copy.
       ctx.rawConstruct(values)
+    case enumSymbol: GenericData.EnumSymbol if ctx.params.isEmpty =>
+      ctx.rawConstruct(Array.empty[Any])
     case enumSymbol: GenericData.EnumSymbol =>
-      ctx.rawConstruct(ctx.params)
+      throw new Avro4sDecodingException(
+        s"Cannot decode enum symbol $enumSymbol as ${ctx.typeInfo.full}: the class has constructor parameters", enumSymbol)
     case _ =>
       throw new Avro4sDecodingException(
         s"This decoder can only handle IndexedRecords or its subtypes such as GenericRecord [was ${value.getClass}]",
@@ -95,9 +101,11 @@ trait FieldDecoder[+T] extends Serializable {
   * Fields marked with @AvroTransient are decoded as None by default.
   */
 class TransientFieldDecoder[T](param: magnolia1.CaseClass.Param[Decoder, T], useDefault: Boolean) extends FieldDecoder[Nothing] {
+  private lazy val default: () => Option[Any] = ScalaDefault.evaluator(param)
+
   override def decode(record: IndexedRecord): Any =
     if (useDefault)
-      param.default.getOrElse {
+      default().getOrElse {
         throw new Avro4sDecodingException(
           s"""@AvroTransient(useDefault = true) requires field "${param.label}" to define a default value""",
           param.label)
@@ -114,6 +122,9 @@ class TransientFieldDecoder[T](param: magnolia1.CaseClass.Param[Decoder, T], use
   */
 class SchemaFieldDecoder[T](param: magnolia1.CaseClass.Param[Decoder, T], schema: Schema) extends FieldDecoder[T] :
   require(schema.getType == Schema.Type.RECORD)
+
+  // A lazy collection can invoke this prepared decoder after the outer call returns.
+  private val strict = StrictDecoding.enabled
 
   private val fieldName = SchemaFieldDecoder.fieldName(param)
   private val field: Schema.Field = SchemaFieldDecoder.findField(schema, fieldName, param.annotations)
@@ -187,7 +198,9 @@ class SchemaFieldDecoder[T](param: magnolia1.CaseClass.Param[Decoder, T], schema
       val found = SchemaFieldDecoder.find(known, other)
       if (found != null) found
       else {
-        val decode = prepareOther(other)
+        // A lazy element can be forced after its strict scope ends, or a compatible
+        // decoder can first see this writer under a strict caller. Cache our own policy.
+        val decode = StrictDecoding.withPolicy(strict)(prepareOther(other))
         otherDecoders = ((other, decode) :: known).take(SchemaFieldDecoder.MaxOtherDecoders)
         decode
       }
@@ -222,7 +235,9 @@ class SchemaFieldDecoder[T](param: magnolia1.CaseClass.Param[Decoder, T], schema
       decode.apply(value)
     } catch {
       case ex: (MissingFieldException | UnfitEnumException) => throw ex
-      case NonFatal(ex) => scalaDefault().getOrElse(throw ex)
+      case NonFatal(ex) =>
+        if (strict || StrictDecoding.enabled) throw ex
+        else scalaDefault().getOrElse(throw ex)
     }
 
 object SchemaFieldDecoder:
