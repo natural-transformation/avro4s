@@ -66,7 +66,7 @@ class AvroDataInputStream[T](in: InputStream,
   // A lazy val keeps no failed result: a failed preparation fails again on the next record.
   // With the direct path in place, this is used only when it does not apply
   // (Avro's fast reader switched off).
-  private lazy val decodeWithWriterSchema: Any => T = decoder.decode(dataFileReader.getSchema)
+  private lazy val decodeWithWriterSchema: Any => T = directReader.prepareWriterDecoder()
 
   // A match instead of getOrElse: getOrElse would allocate a closure per record.
   // A direct reader already returned T, or a conversion failure to throw here.
