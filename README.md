@@ -158,6 +158,11 @@ AvroInputStream.binary[PersonV2].from(bytes).build(writerSchema, AvroSchema[Pers
 AvroInputStream.json[PersonV2].from(bytes).build(writerSchema, AvroSchema[PersonV2])
 ```
 
+**Avro 1.12.2 warning.** Adding a defaulted field to records inside a list can cause
+an `EOFException` on valid binary input or near the end of a data-file block. Numeric
+promotions and other changes to arrays or maps can trigger the same check. See the
+[writer-schema workarounds](docs/array-promotion.md), including the steps for avro4s 5.3.0.
+
 If a class was renamed or moved to another namespace, annotate it with
 `@AvroAlias("old.namespace.OldName")`. Without that, Avro ignores the aliases of its fields, and they
 take their defaults.
