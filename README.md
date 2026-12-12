@@ -159,6 +159,9 @@ With a reader schema, an added `Option` field needs `= None`, because Avro knows
 the schema. Avro's resolver also ignores logical types. So both schemas must have the same unit for a
 timestamp or a time, and the same scale for a decimal. JSON streams fail if they do not.
 
+Check [decimal defaults](docs/decimal-defaults.md) before upgrading a reader schema.
+A default that exceeds its precision after rounding now fails during schema derivation.
+
 `AvroInputStream.data[T].from(bytes).build` without a schema, and decoding a `GenericRecord`
 directly, match fields by name and then by `@AvroAlias`. A field missing from the data takes its
 Scala default, or `None` for an `Option`; otherwise decoding fails with an error naming the field.
