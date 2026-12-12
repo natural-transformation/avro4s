@@ -13,6 +13,8 @@ import scala.util.Try
 object SharedDecodeProperties extends Properties("Shared codec derivations") {
   import DirectDecodeCoverageTest.{Animal, Cat, Colour, Dog, Inner, Vectors}
   import DirectDecodeDifferentialTest.{Inner as Child, Outer2, Pair}
+  import DirectDecodeCoverageTest.Shared.given
+  import DirectDecodeDifferentialTest.Shared.given
   import DirectDecodeSupport.{generic, normalize, rawBytes, write}
 
   // Keep the derived instances and one prepared reader across trials. Compare

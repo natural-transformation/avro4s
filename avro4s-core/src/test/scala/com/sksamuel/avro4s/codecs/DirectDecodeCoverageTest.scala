@@ -33,6 +33,22 @@ object DirectDecodeCoverageTest {
   case class Cat(lives: Int) extends Animal
   case class Zoo(main: Animal, all: List[Animal])
   case class Mapped(doubled: Int)
+
+  // Share derivations with the property tests. Each check still prepares its own functions.
+  private[codecs] object Shared {
+    given SchemaFor[Inner] = SchemaFor.derived[Inner]
+    given Encoder[Inner] = Encoder.derived[Inner]
+    given Decoder[Inner] = Decoder.derived[Inner]
+    given SchemaFor[Colour] = SchemaFor.derived[Colour]
+    given Encoder[Colour] = Encoder.derived[Colour]
+    given Decoder[Colour] = Decoder.derived[Colour]
+    given SchemaFor[Animal] = SchemaFor.derived[Animal]
+    given Encoder[Animal] = Encoder.derived[Animal]
+    given Decoder[Animal] = Decoder.derived[Animal]
+    given SchemaFor[Vectors] = SchemaFor.derived[Vectors]
+    given Encoder[Vectors] = Encoder.derived[Vectors]
+    given Decoder[Vectors] = Decoder.derived[Vectors]
+  }
 }
 
 /**
@@ -43,19 +59,7 @@ class DirectDecodeCoverageTest extends AnyFunSuite with Matchers {
   import DirectDecodeCoverageTest.*
   import DirectDecodeSupport.*
 
-  // Derive recurring nested types once; each check still prepares fresh codec functions.
-  private given SchemaFor[Inner] = SchemaFor.derived[Inner]
-  private given Encoder[Inner] = Encoder.derived[Inner]
-  private given Decoder[Inner] = Decoder.derived[Inner]
-  private given SchemaFor[Colour] = SchemaFor.derived[Colour]
-  private given Encoder[Colour] = Encoder.derived[Colour]
-  private given Decoder[Colour] = Decoder.derived[Colour]
-  private given SchemaFor[Animal] = SchemaFor.derived[Animal]
-  private given Encoder[Animal] = Encoder.derived[Animal]
-  private given Decoder[Animal] = Decoder.derived[Animal]
-  private given SchemaFor[Vectors] = SchemaFor.derived[Vectors]
-  private given Encoder[Vectors] = Encoder.derived[Vectors]
-  private given Decoder[Vectors] = Decoder.derived[Vectors]
+  import DirectDecodeCoverageTest.Shared.given
 
   private def check[T](values: T*)(using schemaFor: SchemaFor[T], encoder: Encoder[T], decoder: Decoder[T]): Unit = {
     val schema = schemaFor.schema

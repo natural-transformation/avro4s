@@ -8,7 +8,8 @@ No test data, coverage or collection sizes were reduced.
 
 ## Local evidence (2026-12-12)
 
-Compared baseline `0c6c0443` with this change on the same host, Nix-managed Eclipse
+Compared baseline `0c6c0443` with the original derivation change at
+`f875bf2f` on the same host, Nix-managed Eclipse
 Adoptium Java 21.0.13, Scala 3.3.9 and sbt 1.13.1. Both runs started with
 `avro4s-core/clean`, compiled production separately, then compiled all 233 Scala
 and 6 Java test sources. The test compile reported 72 seconds before and 53 seconds
@@ -33,10 +34,17 @@ The unchanged CollectionsAllocationTest first test took 28.291 seconds. A trial
 caching its reference hash took 28.857 seconds, so that change was not retained.
 The large-size runtime cost remains follow-up work; all sizes and assertions stay.
 
-## Reproduction and safeguards
+## Property tests and safeguards
+
+The measurements above predate ScalaCheck. The property suite imports the
+same derived codecs as the example suites to avoid expanding their macros
+again. It checks prepared readers across successive records, collection
+blocks, changed field order and truncated input. Use the original revisions
+for the class-file comparison and the current branch for the test commands.
 
 ```sh
 nix develop --command sbt 'avro4s-core/clean' 'avro4s-core/compile' 'avro4s-core/Test/compile'
+nix develop --command sbt 'avro4s-core/testOnly *SharedDecodeProperties'
 nix develop --command sbt 'avro4s-core/testOnly *DirectDecodeCoverageTest *DirectDecodeDifferentialTest *CollectionsAllocationTest -- -oD'
 ```
 

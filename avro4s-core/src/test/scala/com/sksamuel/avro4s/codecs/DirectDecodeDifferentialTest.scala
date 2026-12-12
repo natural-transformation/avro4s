@@ -41,22 +41,26 @@ object DirectDecodeDifferentialTest {
   case class Custom(value: String)
   case class WithCustom(custom: Custom, list: List[Custom])
   case class Pair(first: Int, second: String)
+
+  // Share derivations with the property tests. Each check still prepares its own functions.
+  private[codecs] object Shared {
+    given SchemaFor[Inner] = SchemaFor.derived[Inner]
+    given Encoder[Inner] = Encoder.derived[Inner]
+    given Decoder[Inner] = Decoder.derived[Inner]
+    given SchemaFor[Outer2] = SchemaFor.derived[Outer2]
+    given Encoder[Outer2] = Encoder.derived[Outer2]
+    given Decoder[Outer2] = Decoder.derived[Outer2]
+    given SchemaFor[Pair] = SchemaFor.derived[Pair]
+    given Encoder[Pair] = Encoder.derived[Pair]
+    given Decoder[Pair] = Decoder.derived[Pair]
+  }
 }
 
 class DirectDecodeDifferentialTest extends AnyFunSuite with Matchers {
   import DirectDecodeDifferentialTest.*
   import DirectDecodeSupport.*
 
-  // Derive recurring nested types once; each check still prepares fresh codec functions.
-  private given SchemaFor[Inner] = SchemaFor.derived[Inner]
-  private given Encoder[Inner] = Encoder.derived[Inner]
-  private given Decoder[Inner] = Decoder.derived[Inner]
-  private given SchemaFor[Outer2] = SchemaFor.derived[Outer2]
-  private given Encoder[Outer2] = Encoder.derived[Outer2]
-  private given Decoder[Outer2] = Decoder.derived[Outer2]
-  private given SchemaFor[Pair] = SchemaFor.derived[Pair]
-  private given Encoder[Pair] = Encoder.derived[Pair]
-  private given Decoder[Pair] = Decoder.derived[Pair]
+  import DirectDecodeDifferentialTest.Shared.given
 
   private def check[T](values: T*)(using schemaFor: SchemaFor[T], encoder: Encoder[T], decoder: Decoder[T]): Unit = {
     val schema = schemaFor.schema
