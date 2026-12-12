@@ -13,6 +13,7 @@ import java.nio.ByteBuffer
 import java.time.LocalDate
 import java.util.UUID
 import scala.jdk.CollectionConverters.*
+import scala.util.Using
 
 class TupleSchemaOrderTest extends AnyFunSuite with Matchers {
   private def checkOrders[T: SchemaFor: Encoder: Decoder](value: T): Unit = {
@@ -47,6 +48,24 @@ class TupleSchemaOrderTest extends AnyFunSuite with Matchers {
     checkOrders(("text", date, true))
     checkOrders(("text", date, true, bytes))
     checkOrders(("text", date, true, bytes, uuid))
+  }
+
+  test("5.3.0 decimal tuples keep ordered bytes and previously lost precision cannot be recovered") {
+    type Pair = (BigDecimal, BigDecimal)
+    def fixture(name: String) = getClass.getResourceAsStream(s"/tuple-decimals/5.3.0/$name")
+    val original = (BigDecimal("1.23"), BigDecimal("4.5678"))
+    val corrupted = (BigDecimal("123.00"), BigDecimal("0.0457"))
+    val encoder = Encoder[Pair]
+    val decoder = Decoder[Pair]
+    for (layout <- List("ordered", "reordered")) {
+      val schema = Using.resource(fixture(s"$layout.avsc"))(in => new Schema.Parser().parse(in))
+      val old = Using.resource(fixture(s"$layout.bin"))(_.readAllBytes())
+      val expected = if (layout == "ordered") original else corrupted
+      DirectDecodeSupport.direct(decoder, schema, old) shouldBe expected
+      val current = DirectEncodeFixtures.directBytes(encoder, schema, original)
+      if (layout == "ordered") current shouldBe old
+      DirectDecodeSupport.direct(decoder, schema, current) shouldBe original
+    }
   }
 
   test("an unused optional tuple retains preparation behavior when named fields are missing") {

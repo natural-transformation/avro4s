@@ -8,6 +8,13 @@ schema lists those fields in tuple order. Generic records and binary, JSON and
 container output therefore agree when fields are reordered, even when elements
 have different or schema-sensitive representations.
 
+**Upgrade warning.** With a custom reordered schema, 5.3.0 could silently
+write a decimal using the other element's scale. For example, with `_2`
+(scale 4) before `_1` (scale 2), writing `(1.23, 4.5678)` produced bytes
+that decode as `(123.00, 0.0457)`. The fix corrects new writes. Reading
+the old bytes cannot restore lost precision. Check affected records against
+the original source before rewriting them.
+
 Element codecs still prepare and run in tuple order. Reordered schemas use the
 generic writer, which emits fields in schema order after encoding the elements.
 The existing direct path for ordinary tuple schemas is unchanged. If a named
@@ -21,16 +28,24 @@ The existing two-branch contract remains positional: branch zero prepares Left
 and branch one prepares Right. Existing public two-branch schema helpers keep
 that validation. The normal guard precedence remains Left before Right.
 
-For more than two branches, a built-in derived sealed-record union codec on the
-right can consume the remaining record branches as a union. Branch zero remains
-Left. The right branch order may change, since its alternatives are matched by
-full Avro name. This extension also survives `Encoder.contramap` and `Decoder.map`
-wrappers around that derived codec.
+For more than two branches, branch zero must be a single non-null Left.
+A derived sealed-record union on the right consumes the remaining record
+branches. Their order may change because alternatives are matched by full Avro
+name. The derived codec retains this behavior through `Encoder.contramap`,
+`Decoder.map` and `Decoder.strict`.
+
+For example, if `Shape` is a sealed trait of case classes, both
+`Either[String, Shape]` and `Option[Either[String, Shape]]` work.
+With `Either[Option[Rejected], Shape]`, flattening an optional record
+puts `null` and `Rejected` before the shape records. The union does not
+identify where Left ends, so encoders and decoders reject this layout
+at preparation with `Avro4sConfigurationException`.
 
 Extra primitive branches, an ordinary scalar/record right codec, and ambiguous
 left-union layouts remain unsupported. No type is guessed from available branch
 values, and existing custom codecs do not acquire a new SchemaFor requirement.
-This adds no wrapper record and changes no derived schema or existing wire bytes.
+The new Either support adds no wrapper record and preserves the existing
+two-branch encoding.
 
 ## Java enums in Either data
 

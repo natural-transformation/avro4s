@@ -63,6 +63,22 @@ class EitherRecordUnionTest extends AnyFunSuite with Matchers {
     roundTrip[Either[String, Shape]](AvroSchema[Either[String, Shape]])(Right(Circle(7)), Left("no"))
   }
 
+  test("a strict right decoder keeps the derived record union layout") {
+    given Decoder[Shape] = Decoder.derived[Shape].strict
+    roundTrip[Either[String, Shape]](AvroSchema[Either[String, Shape]])(Right(Circle(7)), Left("no"))
+  }
+
+  test("a strict left decoder still rejects two flattened record unions") {
+    given Decoder[Shape] = Decoder.derived[Shape].strict
+    val both = AvroSchema[Either[Shape, Decision]]
+    intercept[Avro4sConfigurationException](Decoder[Either[Shape, Decision]].decode(both))
+  }
+
+  test("an option around the entire Either keeps its own null branch") {
+    type Optional = Option[Either[String, Shape]]
+    roundTrip[Optional](AvroSchema[Optional])(None, Some(Left("no")), Some(Right(Square(2))))
+  }
+
   test("extra primitive branches and ordinary right codecs retain two-branch validation") {
     val primitive = Schema.createUnion(Schema.create(Schema.Type.INT), Schema.create(Schema.Type.LONG), Schema.create(Schema.Type.STRING))
     intercept[Avro4sConfigurationException](Encoder[Either[Int, Long]].encode(primitive))
@@ -87,6 +103,21 @@ class EitherRecordUnionTest extends AnyFunSuite with Matchers {
     intercept[Avro4sConfigurationException](Encoder[Either[Shape, Decision]].encode(both))
     intercept[Avro4sConfigurationException](Encoder[Either[Shape, Decision]].directWriter(both))
     intercept[Avro4sConfigurationException](Decoder[Either[Shape, Decision]].decode(both))
+  }
+
+  private type OptionalLeft = Either[Option[Rejected], Shape]
+  private val optionalLeft = AvroSchema[OptionalLeft]
+
+  test("an optional left record is rejected before either writer prepares its children") {
+    val encoder = Encoder[OptionalLeft]
+    intercept[Avro4sConfigurationException](encoder.encode(optionalLeft)).getMessage should include("Either")
+    intercept[Avro4sConfigurationException](encoder.directWriter(optionalLeft)).getMessage should include("Either")
+  }
+
+  test("an optional left record is rejected before a decoder can accept only Right values") {
+    val decoder = Decoder[OptionalLeft]
+    intercept[Avro4sConfigurationException](decoder.decode(optionalLeft)).getMessage should include("Either")
+    intercept[Avro4sConfigurationException](decoder.directReader(optionalLeft)).getMessage should include("Either")
   }
 
   test("an unrelated named record is rejected by both branch guards") {

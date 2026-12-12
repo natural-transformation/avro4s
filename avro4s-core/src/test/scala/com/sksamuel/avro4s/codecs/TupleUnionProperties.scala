@@ -2,7 +2,7 @@ package com.sksamuel.avro4s.codecs
 
 import com.sksamuel.avro4s.*
 import com.sksamuel.avro4s.enums.{EitherJavaEnumTest, OldPace, Pace}
-import org.apache.avro.Schema
+import org.apache.avro.{LogicalTypes, Schema}
 import org.apache.avro.generic.{GenericData, GenericRecord}
 import org.apache.avro.util.Utf8
 import org.scalacheck.{Gen, Properties}
@@ -17,7 +17,7 @@ import scala.util.Try
 object TupleUnionProperties extends Properties("Tuple and Either codecs") {
   import DirectDecodeSupport.{direct, rawBytes}
   import DirectEncodeFixtures.{directBytes, genericBytes}
-  import EitherRecordUnionTest.{Shape, Circle, Square}
+  import EitherRecordUnionTest.{Shape, Circle, Rejected, Square}
 
   private val text = Gen.listOf(Gen.oneOf("a", "Z", "0", "é", "日", "😀", "\u0000")).map(_.mkString)
 
@@ -52,6 +52,38 @@ object TupleUnionProperties extends Properties("Tuple and Either codecs") {
   checkTuple(3, xs => (xs(0), xs(1), xs(2)))
   checkTuple(4, xs => (xs(0), xs(1), xs(2), xs(3)))
   checkTuple(5, xs => (xs(0), xs(1), xs(2), xs(3), xs(4)))
+
+  property("reordered decimals use each named scale and write the unscaled integers in schema order") = {
+    def decimal(scale: Int) = LogicalTypes.decimal(8, scale).addToSchema(Schema.create(Schema.Type.BYTES))
+    val schema = Schema.createRecord("Tuple2", null, "scala", false, java.util.List.of(
+      new Schema.Field("_2", decimal(4)), new Schema.Field("_1", decimal(2))))
+    val write = Encoder[(BigDecimal, BigDecimal)]
+    val read = Decoder[(BigDecimal, BigDecimal)]
+    val unscaled = Gen.choose(-99999999, 99999999)
+    forAll(unscaled, unscaled) { (a, b) =>
+      val value = (BigDecimal(a, 2), BigDecimal(b, 4))
+      val expected = rawBytes { out =>
+        out.writeBytes(BigInt(b).toByteArray)
+        out.writeBytes(BigInt(a).toByteArray)
+      }
+      genericBytes(write, schema, value).sameElements(expected) &&
+        directBytes(write, schema, value).sameElements(expected) && direct(read, schema, expected) == value
+    }
+  }
+
+  property("no branch order can give a flattened optional Left a single non-null branch") = {
+    type OptionalLeft = Either[Option[Rejected], Shape]
+    val branches = AvroSchema[OptionalLeft].getTypes.asScala.toList
+    val layouts = branches.permutations.map(order => Schema.createUnion(order.asJava)).toVector
+    val write = Encoder[OptionalLeft]
+    val read = Decoder[OptionalLeft]
+    def rejected(prepare: => Any): Boolean =
+      Try(prepare).failed.toOption.exists(_.isInstanceOf[Avro4sConfigurationException])
+    forAll(Gen.oneOf(layouts)) { schema =>
+      rejected(write.encode(schema)) && rejected(write.directWriter(schema)) &&
+        rejected(read.decode(schema)) && rejected(read.directReader(schema))
+    }
+  }
 
   private type Choice = Either[String, Shape]
   private val choices = AvroSchema[Choice]
