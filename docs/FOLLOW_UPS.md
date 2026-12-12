@@ -26,7 +26,7 @@ tree after changes to common schema and stream code.
 | [#36](https://github.com/natural-transformation/avro4s/pull/36) | Direct projections | Specialize verified ordered projections of built-in scalar fields only. Other layouts keep Avro resolution. |
 | [#37](https://github.com/natural-transformation/avro4s/pull/37) | Test compilation | Share repeated test derivations, preserving all inputs and assertions. Retain the 3 GB heap allowance. |
 | [#38](https://github.com/natural-transformation/avro4s/pull/38) | UUIDs and benchmark fixtures | Write into the reserved byte array. Keep the unboxed writer macro experimental. Measure repeated references and restore legacy JMH fixtures. |
-| [#39](https://github.com/natural-transformation/avro4s/pull/39) | Numeric array promotion | Use a tested writer-schema migration path until Avro handles promoted numeric array lengths. Preserve malformed-input bounds checks. |
+| [#39](https://github.com/natural-transformation/avro4s/pull/39) | Array and map schema evolution | Until Avro fixes [AVRO-4361](https://issues.apache.org/jira/browse/AVRO-4361), use the writer schema for affected records, nullable elements and floating-point promotions. Widen numbers explicitly. Keep bounds checks enabled. |
 | [#41](https://github.com/natural-transformation/avro4s/pull/41) | Post-merge measurements | Compare #25 with #26 already included. Keep Java 21 as the build baseline. The 11-case comparison does not justify switching JDKs for speed. |
 
 ## Property tests
@@ -95,6 +95,8 @@ do not include the subsequent code PRs.
   symbol order, or guess a generic record's schema-only default. Generic record
   resolution beyond the existing aliases and Scala defaults, recursive Scala
   derivation and value-class derivation need separate API and migration designs.
-- The fixed-string decoder cannot infer an original length, and the upstream
-  array-promotion issue still affects automatic resolution. Use the documented
-  opt-in and explicit migration paths instead of assuming these are automatic.
+- The fixed-string decoder cannot infer an original length. Removing padding
+  remains opt-in.
+- Avro 1.12.2 can reject valid arrays in both readers and maps in the classic
+  reader when the reader schema implies larger items. Recheck the #39 fixtures
+  on an Avro upgrade before retiring the writer-schema workarounds.
