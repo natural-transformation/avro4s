@@ -61,6 +61,23 @@ class TemporalOverflowTest extends AnyFunSuite with Matchers {
     direct(Encoder[Instant], micros, value) shouldBe -1L
   }
 
+  test("sentinel dates overflow the default nanoseconds but fit an explicit microsecond schema") {
+    val default = AvroSchema[LocalDateTime]
+    val wider = {
+      given SchemaFor[LocalDateTime] = SchemaFor[LocalDateTime](micros)
+      AvroSchema[LocalDateTime]
+    }
+    val codec = Encoder[LocalDateTime]
+    val decode = Decoder[LocalDateTime].decode(new Schema.Parser().parse(wider.toString))
+    for (date <- List("0001-01-01T00:00", "3000-01-01T00:00", "9999-12-31T00:00")) {
+      val value = LocalDateTime.parse(date)
+      intercept[ArithmeticException](codec.encode(default)(value))
+      intercept[ArithmeticException](direct(codec, default, value))
+      decode(codec.encode(wider)(value)) shouldBe value
+      decode(direct(codec, wider, value)) shouldBe value
+    }
+  }
+
   test("time decoding rejects arithmetic overflow before constructing LocalTime") {
     val schema = LogicalTypes.timeMicros().addToSchema(Schema.create(Schema.Type.LONG))
     val decode = Decoder[LocalTime].decode(schema)
