@@ -13,8 +13,8 @@ Custom codecs can opt in with `Encoder.directWriter`, `Decoder.directReader`,
 [performance notes](../benchmarks/PERFORMANCE.md) for fallbacks, benchmarks
 and known cases that allocate more.
 
-The benchmark results in [open PR #41](https://github.com/natural-transformation/avro4s/pull/41)
-compare the direct codecs from #25 with a baseline that already includes
+The [post-merge benchmarks](../benchmarks/results/merged-2026-12/README.md)
+measure the direct codecs from #25 against a baseline that already includes
 the reader-cache fix from #26. For one example `Order`, Kafka serialization
 allocated 94% less memory per operation and deserialization allocated 92%
 less. These measurements predate the later fixes in this candidate.

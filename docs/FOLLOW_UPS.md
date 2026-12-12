@@ -10,8 +10,7 @@ merged functionality from proposed changes.
 At `master` commit `3a7ffa02`, #27–#30, #32–#35, #37 and #39 have merged.
 The schema-resolution changes in #30 landed before #35, satisfying that
 dependency. The remaining library proposals are composite defaults (#31),
-direct projections (#36) and UUID writes (#38). The benchmark evidence
-in #41 is under separate review.
+direct projections (#36) and UUID writes (#38).
 
 Check each PR's CI and approvals before merging. Recheck the combined tree
 after changes to common schema and stream code.
@@ -64,15 +63,15 @@ nix develop .#java25 --command sbt -batch test 'benchmarks/Jmh/compile' \
 
 ## Performance evidence
 
-The results in [open PR #41](https://github.com/natural-transformation/avro4s/pull/41)
+The [post-merge benchmarks](../benchmarks/results/merged-2026-12/README.md)
 compare `c2f7f576` (the #26 reader-cache fix) with `0c6c0443` (the #25
-direct codecs). The comparison covers 224 shared cases and nine additional
+direct codecs). The report covers 224 shared cases and nine additional
 direct API cases. Allocation fell by at least half in 96 of the
 206 cases with measurable allocations. Median time fell 24.7%. Both timings
 that rose by over 10% changed direction on the reverse-order repeat. The
 workstation remained shared, so the timing evidence does not establish a
 quiet-machine guarantee. Use a reserved host for finer-grained decisions.
-The [raw results and tables](https://github.com/natural-transformation/avro4s/tree/09cdbe81ff70950e60c7d9b8ebf337032e519f1a/benchmarks/results/merged-2026-12)
+The [raw results and tables](../benchmarks/results/merged-2026-12/)
 exclude changes from #27 onward.
 
 ## Release boundaries
