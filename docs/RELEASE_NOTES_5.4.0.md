@@ -52,10 +52,17 @@ record can use a Scala default, `None` or an old name supplied by `@AvroAlias`.
 These are proposed changes. Confirm the associated PRs in the checklist
 before moving items into the published notes.
 
-- Derived decimal defaults use scaled bytes. Review schema registry changes
-  and regenerate reader schemas with incorrect defaults. Existing encoded
-  decimal values do not need rewriting. Other defaults now cover narrow
-  integers, dates, nested collections, records and `Either`.
+- **Decimal defaults can break schema derivation on upgrade.** A default
+  that exceeds the precision after rounding now raises `AvroTypeException`
+  with the record and field names, even on a write-only path. At the default
+  scale and precision, `999999.995` rounds to `1000000.00` and fails.
+  Correct the default, review compatibility before increasing `ScalePrecision`,
+  or use `@AvroNoDefault` if old records never need this default.
+  Regenerate affected reader schemas and check optional decimal union order.
+  Keep the original writer schemas for existing data. Stored decimal values
+  need no rewrite. See the [decimal migration guide](https://github.com/natural-transformation/avro4s/pull/27).
+- Other defaults now cover narrow integers, dates, nested collections,
+  records and `Either`. Decimals inside record defaults need both #27 and #31.
 - Known incompatible logical units and temporal overflow now fail explicitly.
   Local times and date-times can be read from a file's own schema.
 - `Decoder[T].strict` opts into failure on invalid present values, including

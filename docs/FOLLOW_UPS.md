@@ -14,7 +14,7 @@ tree after changes to common schema and stream code.
 
 | PR | Area | Decision |
 | --- | --- | --- |
-| [#27](https://github.com/natural-transformation/avro4s/pull/27) | Decimal field defaults | Encode signed unscaled bytes using the field's rounding and precision. Compare generated schemas before registering them. |
+| [#27](https://github.com/natural-transformation/avro4s/pull/27) | Decimal field defaults | Reject excess precision during derivation. Silently omitting the default would break old readers and preserving it as text would produce incorrect amounts. Preserve union order for non-decimal fixed fields. |
 | [#28](https://github.com/natural-transformation/avro4s/pull/28) | Stream boundaries and ownership | Respect buffer views and caller positions. Use the actual scalar encoder and the Cats item schema, and close Kafka streams on failure. |
 | [#29](https://github.com/natural-transformation/avro4s/pull/29) | Strict decoding | Opt in at the root decoder. Keep 5.x missing-field and lenient behavior by default. Refresh transient defaults per record. |
 | [#30](https://github.com/natural-transformation/avro4s/pull/30) | Logical units and overflow | Reject ambiguous unit changes. Use the actual file header and check signed arithmetic at the limits. |
@@ -29,7 +29,22 @@ tree after changes to common schema and stream code.
 | [#39](https://github.com/natural-transformation/avro4s/pull/39) | Numeric array promotion | Use a tested writer-schema migration path until Avro handles promoted numeric array lengths. Preserve malformed-input bounds checks. |
 | [#41](https://github.com/natural-transformation/avro4s/pull/41) | Post-merge measurements | Compare #25 with #26 already included. Keep Java 21 as the build baseline. The 11-case comparison does not justify switching JDKs for speed. |
 
-## Integration evidence
+## Property tests
+
+ScalaCheck runs alongside the example tests in each module. Use the same
+seed that ScalaCheck prints for a failure to reproduce it. The benchmark
+project has its own test task outside the root aggregate.
+
+```sh
+nix develop .#java21 --command sbt -batch 'testOnly *Properties' 'benchmarks/test'
+```
+
+The shared codec properties compare the direct binary paths with Apache
+Avro and the generic codecs. Each change adds cases for its own behavior
+and compatibility. Release migration tests cover existing writer schemas,
+including aliases, defaults, old enum data and JSON record boundaries.
+
+## Integration evidence before the ScalaCheck additions
 
 All thirteen branches merged locally without conflict on the master tree at
 `0c6c0443`. On the combined tree the Java 25 Nix shell passed 1,280 core,
