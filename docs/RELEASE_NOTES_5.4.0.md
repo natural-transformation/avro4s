@@ -1,8 +1,8 @@
 # avro4s 5.4.0 release candidate
 
-These draft notes cover `master` through `8294c729` and the UUID writer in
-[#38](https://github.com/natural-transformation/avro4s/pull/38).
-The [review checklist](FOLLOW_UPS.md) tracks the remaining proposals.
+These draft notes cover `master` through `d5fab100` and composite defaults in
+[#31](https://github.com/natural-transformation/avro4s/pull/31).
+The [review checklist](FOLLOW_UPS.md) links to each change.
 Version 5.4.0 has not been tagged.
 
 ## Changes since 5.3.0
@@ -30,8 +30,19 @@ reads of recursive schemas now use a reader-owned resolver.
 Data files support `buildWithReaderSchema`. Fields absent from an older
 record can use a Scala default, `None` or an old name supplied by `@AvroAlias`.
 
+Binary and data-file readers can now read [ordered projections](direct-projection.md)
+of unchanged built-in scalar fields directly. Other projections continue
+to use Avro resolution.
+
 ### Compatibility and migration
 
+- **[Composite defaults](composite-defaults.md).** Schema derivation now
+  converts narrow integers, dates, nested collections, record fields and
+  `Either` defaults recursively. `Option[Either[A, B]]` preserves its
+  null, left and right branch order. Defaults that would silently change
+  branches, such as `Right(7L)` for `Either[Int, Long]`, now fail during
+  derivation. Choose a distinguishable default or use `@AvroNoDefault`
+  when the field is always present.
 - **Enums.** Derived 5.x codecs retain positional mapping. Use
   `EnumCodec(EnumMapping.ByName)` for name-based resolution. A reordered
   schema may already contain the wrong symbols. Check the original writer
@@ -131,13 +142,3 @@ classic reader has this issue with maps.
   the decoded values explicitly with `toFloat` or `toDouble`.
 
 See the [array and map migration examples](array-promotion.md).
-
-## Additional changes under review
-
-- [#31](https://github.com/natural-transformation/avro4s/pull/31) would extend
-  default conversion to narrow integers, dates, nested collections, records
-  and `Either`. Decimals inside record defaults still need this work in
-  addition to the merged decimal field fix in #27.
-- [#36](https://github.com/natural-transformation/avro4s/pull/36) would read
-  simple ordered projections of scalar fields directly. Other projections
-  would continue to use Avro resolution.
