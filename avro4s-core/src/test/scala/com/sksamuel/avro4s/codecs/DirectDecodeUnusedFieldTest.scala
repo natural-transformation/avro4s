@@ -117,7 +117,8 @@ class DirectDecodeUnusedFieldTest extends AnyFunSuite with Matchers {
     }
     writer.close()
     val read = AvroInputStream.data[Small](using decoder).from(out.toByteArray).build.tryIterator.take(20).toList
-    read.map(_.toOption) shouldBe List(Some(Small(1, 10)), Some(Small(2, 20)), None, Some(Small(4, 40)))
+    read.map(_.toOption) shouldBe List(Some(Small(1, 10)), Some(Small(2, 20)), None, None, Some(Small(4, 40)))
     read(2).failed.get shouldBe a[AvroTypeException]
+    read(3).failed.get.asInstanceOf[SkippedDataFileRecordsException].skippedRecords shouldBe 1L
   }
 }

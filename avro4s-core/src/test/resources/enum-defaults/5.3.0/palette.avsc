@@ -1,0 +1,1 @@
+{"type":"record","name":"Palette","namespace":"com.sksamuel.avro4s.enums.DerivedEnumSafetyTest","fields":[{"name":"id","type":"int"},{"name":"shade","type":{"type":"enum","name":"Shade","symbols":["DARK","Bright"]},"default":"Dark"},{"name":"previous","type":["Shade","null"],"default":"Dark"},{"name":"next","type":["null","Shade"],"default":null}]}

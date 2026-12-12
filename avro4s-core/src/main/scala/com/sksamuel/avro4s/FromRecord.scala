@@ -12,9 +12,9 @@ trait FromRecord[T] extends Serializable {
 
 object FromRecord {
   def apply[T](schema: Schema)(using decoder: Decoder[T]): FromRecord[T] = new FromRecord[T] {
-    // Re-prepare after deserialization instead of serializing the cached function's state.
-    @transient private lazy val decode = decoder.decode(schema)
+    // Keep strict and compatible first uses independent, including after deserialization.
+    private val prepared = new PreparedDecoder(decoder, schema)
 
-    override def from(record: IndexedRecord): T = decode(record)
+    override def from(record: IndexedRecord): T = prepared.decode(schema)(record)
   }
 }

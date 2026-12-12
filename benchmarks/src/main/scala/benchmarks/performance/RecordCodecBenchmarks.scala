@@ -26,7 +26,9 @@ class RecordCodecBenchmarks extends CodecBenchmarkParams {
   private val wideSchema = AvroSchema[Wide]
   private val nestedSchema = AvroSchema[Nested]
   private val flatEncode = Encoder[Flat].encode(flatSchema)
-  private val flatDecode = Decoder[Flat].decode(flatSchema)
+  private val flatDecoder = Decoder[Flat]
+  private val flatDecode = flatDecoder.decode(flatSchema)
+  private val strictFlatDecode = flatDecoder.strict.decode(flatSchema)
   private val wideEncode = Encoder[Wide].encode(wideSchema)
   private val wideDecode = Decoder[Wide].decode(wideSchema)
   private val nestedEncode = Encoder[Nested].encode(nestedSchema)
@@ -50,6 +52,7 @@ class RecordCodecBenchmarks extends CodecBenchmarkParams {
   @Setup(Level.Trial)
   def checkFixtures(): Unit = {
     require(flatDecode(flatRecord) == flat)
+    require(strictFlatDecode(flatRecord) == flat)
     require(wideDecode(wideRecord) == wide)
     require(nestedDecode(nestedRecord) == nested)
     require(encodeFlatDirectReference() == flatRecord)
@@ -58,6 +61,7 @@ class RecordCodecBenchmarks extends CodecBenchmarkParams {
 
   @Benchmark def encodeFlat(): AnyRef = flatEncode(flat)
   @Benchmark def decodeFlat(): Flat = flatDecode(flatRecord)
+  @Benchmark def decodeFlatStrict(): Flat = strictFlatDecode(flatRecord)
   @Benchmark def encodeWide(): AnyRef = wideEncode(wide)
   @Benchmark def decodeWide(): Wide = wideDecode(wideRecord)
   @Benchmark def encodeNested(): AnyRef = nestedEncode(nested)

@@ -9,6 +9,9 @@ trait OptionSchemas {
   given SchemaFor[None.type] = NoneSchemaFor
 
   given[T](using schemaFor: SchemaFor[T]): SchemaFor[Option[T]] = new SchemaFor[Option[T]] {
+    override private[avro4s] def enumDefault(value: Option[T]): Option[com.sksamuel.avro4s.CustomUnionWithEnumDefault] =
+      value.flatMap(schemaFor.enumDefault)
+
     override def schema: Schema = {
       val rhs: Schema = schemaFor.schema
       if (rhs.isUnion)
