@@ -27,6 +27,7 @@ tree after changes to common schema and stream code.
 | [#37](https://github.com/natural-transformation/avro4s/pull/37) | Test compilation | Share repeated test derivations, preserving all inputs and assertions. Retain the 3 GB heap allowance. |
 | [#38](https://github.com/natural-transformation/avro4s/pull/38) | UUIDs and benchmark fixtures | Write into the reserved byte array. Keep the unboxed writer macro experimental. Measure repeated references and restore legacy JMH fixtures. |
 | [#39](https://github.com/natural-transformation/avro4s/pull/39) | Numeric array promotion | Use a tested writer-schema migration path until Avro handles promoted numeric array lengths. Preserve malformed-input bounds checks. |
+| [#41](https://github.com/natural-transformation/avro4s/pull/41) | Post-merge measurements | Compare #25 with #26 already included. Keep Java 21 as the build baseline. The 11-case comparison does not justify switching JDKs for speed. |
 
 ## Integration evidence
 
@@ -39,6 +40,17 @@ cases also passed. The smoke cases test fixture execution, not speed.
 nix develop .#java25 --command sbt -batch test 'benchmarks/Jmh/compile' \
   'benchmarks/Jmh/run -wi 0 -i 1 -r 100ms -f 1 -foe true benchmarks.Encoding.* benchmarks.Decoding.*'
 ```
+
+## Performance evidence
+
+The full comparison on the merged versions covers 224 shared cases and nine
+additional direct API cases. Allocation fell by at least half in 96 of the
+206 cases with measurable allocations. Median time fell 24.7%. Both timings
+that rose by over 10% changed direction on the reverse-order repeat. The
+workstation remained shared, so the timing evidence does not establish a
+quiet-machine guarantee. Use a reserved host for finer-grained decisions.
+The [raw results and tables](https://github.com/natural-transformation/avro4s/tree/09cdbe81ff70950e60c7d9b8ebf337032e519f1a/benchmarks/results/merged-2026-12)
+do not include the subsequent code PRs.
 
 ## Release boundaries
 
@@ -58,3 +70,14 @@ nix develop .#java25 --command sbt -batch test 'benchmarks/Jmh/compile' \
 - Keep upstream-dependent build replacements and the compatibility work
   reserved for a future major version on the [maintenance list](PENDING_WORK.md).
   They are outside this release's codec changes.
+- Preserve the file header as the authority for the writer schema, even when
+  callers pass a historical writer argument. Keep string decimals textual and
+  retain lazy Scala collection semantics. The older experiments identified
+  these behaviors, but changing them globally would break existing users.
+- Do not infer missing Avro enum symbols, alter historical Scala-to-Java enum
+  symbol order, or guess a generic record's schema-only default. Generic record
+  resolution beyond the existing aliases and Scala defaults, recursive Scala
+  derivation and value-class derivation need separate API and migration designs.
+- The fixed-string decoder cannot infer an original length, and the upstream
+  array-promotion issue still affects automatic resolution. Use the documented
+  opt-in and explicit migration paths instead of assuming these are automatic.

@@ -13,6 +13,11 @@ Custom codecs can opt in with `Encoder.directWriter`, `Decoder.directReader`,
 [performance notes](../benchmarks/PERFORMANCE.md) for fallbacks, benchmarks
 and known cases that allocate more.
 
+The [post-merge comparison](https://github.com/natural-transformation/avro4s/pull/41)
+measured the direct codecs against the version with the reader-cache fix.
+For the example order, Kafka serialization allocated 94% less and
+deserialization allocated 92% less. Timings came from a shared workstation.
+
 Input streams release schemas previously retained by Avro's fast reader.
 This includes nested record defaults and custom decoder fallbacks.
 Data files support `buildWithReaderSchema`. Fields absent from an older
