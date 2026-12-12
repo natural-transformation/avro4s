@@ -81,10 +81,19 @@ before moving items into the published notes.
 - Other defaults now cover narrow integers, dates, nested collections,
   records and `Either`. Decimals inside record defaults need both #27 and #31.
 - `Decoder[T].strict` opts into failure on invalid present values, including
-  null bytes and booleans. Missing fields still get defaults. Transient
-  defaults are evaluated per record where Magnolia exposes the evaluator.
-- Buffer views respect position, limit and offset. Fixed-text unpadding is
-  opt-in because a genuine trailing NUL cannot be distinguished from padding.
+  null bytes and booleans. Lazy fields keep their decoding policy when
+  the writer schema changes. Shared record converters and Kafka decoders
+  prepare separate functions if used under both policies. Missing fields
+  still get defaults. Transient defaults are evaluated per record where
+  Magnolia exposes the evaluator.
+- **Call `flip()` after filling a `ByteBuffer` with `put`.** Binary, JSON and
+  data-file streams using `.from(buffer)` now read from the current position
+  up to the limit, including for heap buffers and slices. A full, unflipped
+  buffer gives an empty binary stream without an error. Direct and read-only
+  buffers keep their positions too. A buffer created with
+  `ByteBuffer.wrap(bytes, offset, length)` already selects the intended range.
+- Fixed-text unpadding is opt-in because a genuine trailing NUL cannot be
+  distinguished from padding.
 - Data files honor scalar encoders. A bad datum may be followed by one
   `SkippedDataFileRecordsException` reporting skipped records before the next
   block. Framing errors still terminate iteration. Partial-count detection
@@ -93,7 +102,8 @@ before moving items into the published notes.
   payload. Use a union of records for those values. Renamed Scala enum
   defaults use their derived symbols. Tuple encoders match named fields.
   `Either` supports a derived record union on the right and legacy Java enums.
-- Cats non-empty collections use the item schema. Kafka serde streams close
+- Cats non-empty collection encoders and decoders honor the supplied array's
+  item schema, including namespace overrides. Kafka serde streams close
   on failure. Recursive classic reads use a reader-owned resolver.
 - Simple ordered projections and UUID writes avoid additional allocations.
   Complex projections continue to use Avro resolution.
