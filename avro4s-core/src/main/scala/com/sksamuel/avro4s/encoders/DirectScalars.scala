@@ -153,10 +153,16 @@ private[avro4s] final class EncodedStringDirectWriter[T](encode: T => AnyRef) ex
   * writes them. The generic Utf8 around the bytes is skipped.
   */
 private[avro4s] object UuidDirectWriter extends NamedDirectWriter[java.util.UUID]("string") {
-  override def write(value: java.util.UUID, out: AvroEncoder): Unit = {
-    val bytes = UuidText.toAsciiBytes(value)
-    SystemLimitException.checkMaxStringLength(bytes.length)
-    out.writeBytes(bytes, 0, bytes.length)
+  override def write(value: java.util.UUID, out: AvroEncoder): Unit = out match {
+    case scratch: ScratchEncoder if value != null =>
+      SystemLimitException.checkMaxStringLength(UuidText.Length)
+      scratch.writeInt(UuidText.Length)
+      val offset = scratch.reserve(UuidText.Length)
+      UuidText.writeAscii(value, scratch.array, offset)
+    case _ =>
+      val bytes = UuidText.toAsciiBytes(value)
+      SystemLimitException.checkMaxStringLength(bytes.length)
+      out.writeBytes(bytes, 0, bytes.length)
   }
 }
 

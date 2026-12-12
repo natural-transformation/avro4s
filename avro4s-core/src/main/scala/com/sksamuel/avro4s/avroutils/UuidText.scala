@@ -24,30 +24,36 @@ private[avro4s] object UuidText {
 
   /** Returns the same characters as `uuid.toString`, as ASCII bytes. */
   def toAsciiBytes(uuid: UUID): Array[Byte] = {
-    val msb = uuid.getMostSignificantBits
-    val lsb = uuid.getLeastSignificantBits
     val out = new Array[Byte](Length)
-    writeHex(msb >>> 32, out, 0, 8)
-    out(8) = '-'
-    writeHex(msb >>> 16, out, 9, 4)
-    out(13) = '-'
-    writeHex(msb, out, 14, 4)
-    out(18) = '-'
-    writeHex(lsb >>> 48, out, 19, 4)
-    out(23) = '-'
-    writeHex(lsb, out, 24, 12)
+    writeAscii(uuid, out, 0)
     out
   }
 
-  /** Writes the lowest `digits` nibbles of `value` as hex, most significant first. */
-  private def writeHex(value: Long, out: Array[Byte], offset: Int, digits: Int): Unit = {
-    var remaining = value
-    var i = offset + digits - 1
-    while (i >= offset) {
-      out(i) = HexDigits((remaining & 0xf).toInt)
-      remaining = remaining >>> 4
-      i -= 1
-    }
+  /** Fill exactly 36 bytes in the region reserved by a binary stream. */
+  def writeAscii(uuid: UUID, out: Array[Byte], offset: Int): Unit = {
+    val msb = uuid.getMostSignificantBits
+    val lsb = uuid.getLeastSignificantBits
+    writeGroup(msb >>> 48, out, offset)
+    writeGroup(msb >>> 32, out, offset + 4)
+    out(offset + 8) = '-'
+    writeGroup(msb >>> 16, out, offset + 9)
+    out(offset + 13) = '-'
+    writeGroup(msb, out, offset + 14)
+    out(offset + 18) = '-'
+    writeGroup(lsb >>> 48, out, offset + 19)
+    out(offset + 23) = '-'
+    writeGroup(lsb >>> 32, out, offset + 24)
+    writeGroup(lsb >>> 16, out, offset + 28)
+    writeGroup(lsb, out, offset + 32)
+  }
+
+  /** One 16-bit group, most significant digit first. */
+  private inline def writeGroup(value: Long, out: Array[Byte], offset: Int): Unit = {
+    val bits = value.toInt
+    out(offset) = HexDigits((bits >>> 12) & 15)
+    out(offset + 1) = HexDigits((bits >>> 8) & 15)
+    out(offset + 2) = HexDigits((bits >>> 4) & 15)
+    out(offset + 3) = HexDigits(bits & 15)
   }
 
   /**

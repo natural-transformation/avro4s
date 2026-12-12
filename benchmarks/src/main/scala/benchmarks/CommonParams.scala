@@ -9,22 +9,10 @@ import org.openjdk.jmh.annotations._
 @State(Scope.Thread)
 @Warmup(iterations = 10, time = 1, timeUnit = TimeUnit.SECONDS)
 @Measurement(iterations = 10, time = 1, timeUnit = TimeUnit.SECONDS)
-@Fork(value = 1, jvmArgs = Array(
-  "-server",
-  "-Xms2g",
-  "-Xmx2g",
-  "-XX:NewSize=1g",
-  "-XX:MaxNewSize=1g",
-  "-XX:InitialCodeCacheSize=512m",
-  "-XX:ReservedCodeCacheSize=512m",
-  "-XX:+UseParallelGC",
-  "-XX:-UseAdaptiveSizePolicy",
-  "-XX:MaxInlineLevel=18",
-  "-XX:-UseBiasedLocking",
-  "-XX:+AlwaysPreTouch",
-  "-XX:+UseNUMA",
-  "-XX:-UseAdaptiveNUMAChunkSizing"
-))
+// Use the same heap as CodecBenchmarkParams and the supported JDK's defaults.
+// Only these benchmark forks deserialize the four checked-in generated classes.
+@Fork(value = 1, jvmArgs = Array("-Xms512m", "-Xmx512m",
+  "-Dorg.apache.avro.SERIALIZABLE_CLASSES=benchmarks.record.generated.RecordWithUnionAndTypeField,benchmarks.record.generated.AttributeValue.Empty,benchmarks.record.generated.AttributeValue.Invalid,benchmarks.record.generated.AttributeValue.ValidInt"))
 @BenchmarkMode(Array(Mode.Throughput))
 @OutputTimeUnit(TimeUnit.SECONDS)
 abstract class CommonParams {

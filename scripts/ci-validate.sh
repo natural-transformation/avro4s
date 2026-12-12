@@ -8,7 +8,7 @@ java -version
 # The audit verifies the actual classpath and pinned JAR contents afterwards.
 SBT_OPTS="${SBT_OPTS:-} -Dsbt.boot.directory=$SBT_BOOT/unmanaged" \
   sbt -batch -Dsbt.server.autostart=false \
-  clean test 'benchmarks/Jmh/compile' exportBootstrapClasspath \
+  clean test 'benchmarks/test' 'benchmarks/Jmh/compile' exportBootstrapClasspath \
   'benchmarks/Jmh/run -wi 0 -i 1 -r 100ms -f 1 -foe true benchmarks.performance.*'
 
 python3 scripts/verify-java-target.py
