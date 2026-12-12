@@ -45,17 +45,24 @@ class LogicalUnitsInputTest extends AnyFunSuite with Matchers {
     out.toByteArray
   }
 
-  private def rejects(writer: Schema, reader: Schema, value: Any): Unit = {
+  private def rejects(writer: Schema, reader: Schema, value: Any, path: Option[String] = None): Unit = {
+    def check(input: => AvroInputStream[Any]): Unit = {
+      val message = intercept[Avro4sConfigurationException](input).getMessage
+      message should include("would be read wrong")
+      path.foreach(name => message should include(s"writer field '$name'"))
+    }
     val binary = bytes(writer, value, false)
     for (builder <- Seq(
       AvroInputStream.binary[Any](using rawDecoder).from(binary),
       AvroInputStream.binary[Any](using rawDecoder).from(new ByteArrayInputStream(binary)))) {
-      intercept[Avro4sConfigurationException](builder.build(writer, reader)).getMessage should include("would be read wrong")
+      check(builder.build(writer, reader))
     }
+    // The error is raised before a JSON record is needed.
+    check(AvroInputStream.json[Any](using rawDecoder).from(Array.emptyByteArray).build(writer, reader))
     val file = bytes(writer, value, true)
-    intercept[Avro4sConfigurationException](AvroInputStream.data[Any](using rawDecoder).from(file).buildWithReaderSchema(reader))
+    check(AvroInputStream.data[Any](using rawDecoder).from(file).buildWithReaderSchema(reader))
     // The obsolete writer argument must not hide a mismatch with the file's actual header.
-    intercept[Avro4sConfigurationException](AvroInputStream.data[Any](using rawDecoder).from(file).build(reader, reader))
+    check(AvroInputStream.data[Any](using rawDecoder).from(file).build(reader, reader))
   }
 
   test("binary and data streams reject timestamp, time and decimal unit changes at construction") {
@@ -76,7 +83,7 @@ class LogicalUnitsInputTest extends AnyFunSuite with Matchers {
     val reader = SchemaBuilder.record("Schedule").fields().name("now").aliases("old").`type`(values(millis)).noDefault().endRecord()
     val record = new GenericData.Record(writer)
     record.put("old", java.util.List.of(java.util.Map.of("a", Long.box(1000000L))))
-    rejects(writer, reader, record)
+    rejects(writer, reader, record, Some("old"))
   }
 
   test("same units, an unannotated writer and skipped fields still resolve") {
@@ -99,10 +106,16 @@ class LogicalUnitsInputTest extends AnyFunSuite with Matchers {
     }
   }
 
+  private val values = List(
+    Clock(LocalDateTime.of(1969, 12, 31, 23, 59, 59, 999999999), LocalTime.of(0, 0, 0, 1)),
+    Clock(LocalDateTime.of(2026, 12, 12, 9, 30, 0, 123456789), LocalTime.MAX))
+
+  test("read LocalDateTime and LocalTime written by 5.3.0 using only the file header") {
+    val file = getClass.getResourceAsStream("/logical-types/5.3.0/clock.avro")
+    Using.resource(AvroInputStream.data[Clock].from(file).build)(_.iterator.toList) shouldBe values
+  }
+
   test("data files decode LocalDateTime and LocalTime from the parsed writer schema") {
-    val values = List(
-      Clock(LocalDateTime.of(1969, 12, 31, 23, 59, 59, 999999999), LocalTime.of(0, 0, 0, 1)),
-      Clock(LocalDateTime.of(2026, 12, 12, 9, 30, 0, 123456789), LocalTime.MAX))
     val out = new ByteArrayOutputStream()
     Using.resource(AvroOutputStream.data[Clock].to(out).build())(stream => values.foreach(stream.write))
     Using.resource(AvroInputStream.data[Clock].from(out.toByteArray).build)(_.iterator.toList) shouldBe values

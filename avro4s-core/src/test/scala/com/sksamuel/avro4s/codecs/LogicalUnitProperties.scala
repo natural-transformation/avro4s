@@ -97,13 +97,30 @@ object LogicalUnitProperties extends Properties("Logical units") {
     def decode(schema: Schema): Any => Int = row => row.asInstanceOf[GenericData.Record].get("id").asInstanceOf[Int]
   }
 
+  property("unannotated messages still resolve aliases, numeric promotion and reader defaults") =
+    forAll { (id: Int, active: Boolean) =>
+      val writer = SchemaBuilder.record("Account").fields().requiredInt("oldId").endRecord()
+      val reader = SchemaBuilder.record("Account").fields()
+        .name("id").aliases("oldId").`type`().longType().noDefault()
+        .name("active").`type`().booleanType().booleanDefault(active).endRecord()
+      val bytes = binaryOf(writer, recordOf(writer, "oldId" -> id))
+      val decoder = new Decoder[GenericData.Record] {
+        def decode(schema: Schema): Any => GenericData.Record = _.asInstanceOf[GenericData.Record]
+      }
+      Using.resource(AvroInputStream.binary[GenericData.Record](using decoder).from(bytes).build(writer, reader)) { in =>
+        val rows = in.iterator.toList
+        rows.size == 1 && rows.head.get("id").equals(Long.box(id.toLong)) && rows.head.get("active") == active
+      }
+    }
+
   private def checkResolution(actual: Schema, requested: Schema, value: AnyRef, id: Int, reject: Boolean): Boolean = {
+    val oldName = "old_" + Integer.toUnsignedString(id)
     val writer = SchemaBuilder.record("History").fields().requiredInt("id")
-      .name("old").`type`(nested(actual)).noDefault().endRecord()
+      .name(oldName).`type`(nested(actual)).noDefault().endRecord()
     val reader = SchemaBuilder.record("History").fields().requiredInt("id")
-      .name("now").aliases("old").`type`(nested(requested)).noDefault().endRecord()
+      .name("now").aliases(oldName).`type`(nested(requested)).noDefault().endRecord()
     val projection = SchemaBuilder.record("History").fields().requiredInt("id").endRecord()
-    val row = recordOf(writer, "id" -> id, "old" -> java.util.List.of(java.util.Map.of("a", value)))
+    val row = recordOf(writer, "id" -> id, oldName -> java.util.List.of(java.util.Map.of("a", value)))
     val datum = new GenericDatumWriter[GenericData.Record](writer)
     val file = new ByteArrayOutputStream()
     Using.resource(new DataFileWriter(datum).create(writer, file))(_.append(row))
@@ -113,7 +130,7 @@ object LogicalUnitProperties extends Properties("Logical units") {
     out.flush()
 
     def check(input: => AvroInputStream[Int], fail: Boolean): Boolean = Try(input) match {
-      case Failure(_: Avro4sConfigurationException) => fail
+      case Failure(e: Avro4sConfigurationException) => fail && e.getMessage.contains(s"writer field '$oldName'")
       case Success(stream) => Using.resource(stream)(in => !fail && in.iterator.toList == List(id))
       case _ => false
     }
