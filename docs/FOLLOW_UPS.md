@@ -14,7 +14,7 @@ tree after changes to common schema and stream code.
 
 | PR | Area | Decision |
 | --- | --- | --- |
-| [#27](https://github.com/natural-transformation/avro4s/pull/27) | Decimal field defaults | Reject excess precision during derivation. Silently omitting the default would break old readers and preserving it as text would produce incorrect amounts. Preserve union order for non-decimal fixed fields. |
+| [#27](https://github.com/natural-transformation/avro4s/pull/27) | Decimal field defaults | Reject excess precision during derivation. Dropping the default could break reads of older records. Storing text gives incorrect amounts. Preserve 5.3.0 union tags so binary and Kafka readers can distinguish a present amount from null. |
 | [#28](https://github.com/natural-transformation/avro4s/pull/28) | Stream boundaries and ownership | Respect buffer views and caller positions. Use the actual scalar encoder and the Cats item schema, and close Kafka streams on failure. |
 | [#29](https://github.com/natural-transformation/avro4s/pull/29) | Strict decoding | Opt in at the root decoder. Keep 5.x missing-field and lenient behavior by default. Refresh transient defaults per record. |
 | [#30](https://github.com/natural-transformation/avro4s/pull/30) | Logical units and overflow | Reject ambiguous unit changes. Use the actual file header and check signed arithmetic at the limits. |

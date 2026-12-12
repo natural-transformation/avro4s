@@ -58,9 +58,10 @@ before moving items into the published notes.
   scale and precision, `999999.995` rounds to `1000000.00` and fails.
   Correct the default, review compatibility before increasing `ScalePrecision`,
   or use `@AvroNoDefault` if old records never need this default.
-  Regenerate affected reader schemas and check optional decimal union order.
-  Keep the original writer schemas for existing data. Stored decimal values
-  need no rewrite. See the [decimal migration guide](https://github.com/natural-transformation/avro4s/pull/27).
+  Regenerate affected reader schemas and keep the original writer schemas
+  for existing data. Optional decimals retain the binary union tags used
+  in 5.3.0, including in the default Kafka serde. Stored decimal values
+  need no rewrite. See the [decimal migration guide](https://github.com/natural-transformation/avro4s/blob/1e7fdb835c6dda75a97a713332157d705406cc7b/docs/decimal-defaults.md).
 - Other defaults now cover narrow integers, dates, nested collections,
   records and `Either`. Decimals inside record defaults need both #27 and #31.
 - Known incompatible logical units and temporal overflow now fail explicitly.
