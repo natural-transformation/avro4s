@@ -17,6 +17,8 @@ object TypeUnions {
     * Builds an [[Decoder]] for a sealed trait enum.
     */
   def decoder[T](ctx: SealedTrait[Decoder, T]): Decoder[T] = new Decoder[T] {
+    override private[avro4s] def isUnionDecoder: Boolean = true
+
     override def decode(schema: Schema): Any => T = {
       require(schema.isUnion)
 
