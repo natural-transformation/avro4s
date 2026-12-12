@@ -55,6 +55,9 @@ private[avro4s] object ReleasingData extends GenericData {
       builder(shared(readerSchema)).createDatumReader(writerSchema, readerSchema)
   }
 
+  override def createDatumReader(writer: Schema, reader: Schema): DatumReader[?] =
+    new ReleasingDatumReader[Any](writer, reader, this)
+
   override def getFastReaderBuilder: FastReaderBuilder = fastReaders
 
   // Without this, Avro would read slowly, because it does so for each class that extends GenericData.

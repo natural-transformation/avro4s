@@ -1,5 +1,7 @@
 package com.sksamuel.avro4s.decoders
 
+import com.sksamuel.avro4s.{Avro4sConfigurationException, ReleasingData}
+import com.sksamuel.avro4s.schemas.{NanosOfTheDayLogicalType, TimestampNanosLogicalType}
 import org.apache.avro.{LogicalTypes, Resolver, Schema}
 import org.apache.avro.Resolver.{Action, Container, ReaderUnion, RecordAdjust, WriterUnion}
 
@@ -16,7 +18,7 @@ private[avro4s] object FieldSchemas {
   }
 
   /** True for a schema without a unit, and without other schemas in it, except for the fields of a record. */
-  def isPlain(schema: Schema): Boolean = schema.getLogicalType == null && (schema.getType match {
+  def isPlain(schema: Schema): Boolean = logicalTypeName(schema) == null && (schema.getType match {
     case Schema.Type.UNION | Schema.Type.ARRAY | Schema.Type.MAP => false
     case _ => true
   })
@@ -26,7 +28,7 @@ private[avro4s] object FieldSchemas {
     * in milliseconds and in microseconds, or decimals with different scales.
     */
   def unitsDiffer(a: Schema, b: Schema): Boolean = differ(a, b) { (x, y) =>
-    x.getLogicalType != null && y.getLogicalType != null &&
+    logicalTypeName(x) != null && logicalTypeName(y) != null &&
       (unit(x) != unit(y) || scale(x) != scale(y))
   }
 
@@ -45,6 +47,14 @@ private[avro4s] object FieldSchemas {
     case Schema.Type.MAP => Schema.createMap(withoutNulls(schema.getValueType))
     case _ => schema
   }
+
+  /** Rejects a resolved schema pair that would silently change the meaning of its values. */
+  def requireCompatibleUnits(writer: Schema, reader: Schema): Unit =
+    misread(writer, reader).foreach { (written, read) =>
+      throw new Avro4sConfigurationException(
+        s"Values written as $written would be read wrong as $read. Use the same logical type in the reader schema, " +
+          "or pass the writer schema as the reader schema too")
+    }
 
   /**
     * Finds a value that Avro's resolver would read wrong, and gives its writer and its reader
@@ -69,7 +79,8 @@ private[avro4s] object FieldSchemas {
     def findFirst(actions: Array[Action]): Option[(Schema, Schema)] = actions.iterator.flatMap(find).nextOption()
 
     if (writer == reader) None
-    else find(Resolver.resolve(Schema.applyAliases(writer, reader), reader))
+    // Resolving defaults can decode values too; keep them out of Avro's singleton reader cache.
+    else find(Resolver.resolve(Schema.applyAliases(writer, reader), reader, ReleasingData))
   }
 
   private def isMisread(written: Schema, read: Schema): Boolean = {
@@ -95,7 +106,14 @@ private[avro4s] object FieldSchemas {
     else List(schema)
 
   // A local timestamp has the unit of the other timestamp of its name.
-  private def unit(schema: Schema): String = schema.getLogicalType.getName.stripPrefix("local-")
+  private def unit(schema: Schema): String = logicalTypeName(schema).stripPrefix("local-")
+
+  // Avro preserves the property of our legacy time type, but does not register a LogicalType for it.
+  private def logicalTypeName(schema: Schema): String =
+    if (schema.getLogicalType != null) schema.getLogicalType.getName
+    else if (NanosOfTheDayLogicalType.matches(schema)) NanosOfTheDayLogicalType.getName
+    else if (TimestampNanosLogicalType.matches(schema)) TimestampNanosLogicalType.getName
+    else null
 
   // The scale of a decimal, which is 0 when its schema does not say. Other types have none.
   private def scale(schema: Schema): Option[Int] = schema.getLogicalType match {
