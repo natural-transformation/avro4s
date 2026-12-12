@@ -89,7 +89,7 @@ object CustomDefaults {
  private def isEnum(product: Product, schemaType: Schema.Type) =
    product.productArity == 0 && schemaType == Schema.Type.ENUM
 
- private def trimmedClassName(p: Product) = trimDollar(p.getClass.getSimpleName)
+ private[avro4s] def trimmedClassName(p: Product) = trimDollar(p.getClass.getSimpleName)
 
  private def trimDollar(s: String) = if(s.endsWith("$")) s.dropRight(1) else s
 }

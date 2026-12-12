@@ -4,11 +4,13 @@ import java.nio.ByteBuffer
 import java.time.{Instant, LocalDate}
 import java.util.UUID
 
-import com.sksamuel.avro4s.avroutils.ByteBufferHelper
+import com.sksamuel.avro4s.avroutils.{ByteBufferHelper, SchemaHelper}
+import com.sksamuel.avro4s.encoders.DirectPreparation
 import org.apache.avro.generic.{GenericEnumSymbol, GenericFixed}
 import org.apache.avro.LogicalTypes.Decimal
 import org.apache.avro.util.Utf8
-import org.apache.avro.{JsonProperties, Schema}
+import org.apache.avro.{AvroTypeException, JsonProperties, Schema}
+import org.apache.avro.Schema.Type
 import CustomDefaults._
 import scala.collection.JavaConverters._
 
@@ -33,9 +35,8 @@ object DefaultResolver {
 
   def apply(value: Any, schema: Schema): AnyRef = value match {
     case None | null => JsonProperties.NULL_VALUE
-    case Some(x) => apply(x, schema)
-    case Left(x) => apply(x, schema)
-    case Right(x) => apply(x, schema)
+    case Some(x) => apply(x, if (schema.isNullable) DirectPreparation.optionElementSchema(schema) else schema)
+    case choice: Either[?, ?] => either(choice, schema)(nested, nested)
     case x: Byte => Integer.valueOf(x.toInt)
     case x: Short => Integer.valueOf(x.toInt)
     case date: LocalDate => Integer.valueOf(Math.toIntExact(date.toEpochDay))
@@ -54,22 +55,67 @@ object DefaultResolver {
     case x: Map[_, _] =>
       val valueType = branch(schema, Schema.Type.MAP).getValueType
       val entries = new java.util.LinkedHashMap[Any, AnyRef]()
-      x.foreach { case (k, v) => entries.put(k, apply(v, valueType)) }
+      x.foreach { case (k, v) => entries.put(k, nested(v, valueType)) }
       entries
     case x: Iterable[_] if hasBranch(schema, Schema.Type.BYTES) && !hasBranch(schema, Schema.Type.ARRAY) =>
       x.iterator.map(_.asInstanceOf[Byte]).toArray
     case x: Iterable[_] =>
       val element = branch(schema, Schema.Type.ARRAY).getElementType
-      x.iterator.map(apply(_, element)).toList.asJava
+      x.iterator.map(nested(_, element)).toList.asJava
     case bytes: Array[Byte] => bytes
     case x: Array[_] =>
       val element = branch(schema, Schema.Type.ARRAY).getElementType
-      x.iterator.map(apply(_, element)).toList.asJava
-    case p: Product => 
-    customDefault(p, schema)
+      x.iterator.map(nested(_, element)).toList.asJava
+    case p: Product => customDefault(p, schema) match {
+      case CustomEnumDefault(symbol) => symbol
+      case other => other
+    }
     case v if isScalaEnumeration(v) => 
       customScalaEnumDefault(value)
     case _ => value.asInstanceOf[AnyRef]
+  }
+
+  // Avro 1.12.2 ResolvingGrammarGenerator.encode takes the first compatible
+  // JSON shape. Schema.isValidDefault is less strict about the branch chosen.
+  private def accepts(branch: Type, selected: Type): Boolean = branch match {
+    case Type.NULL | Type.BOOLEAN => branch == selected
+    case Type.INT | Type.LONG | Type.FLOAT | Type.DOUBLE =>
+      selected == Type.INT || selected == Type.LONG || selected == Type.FLOAT || selected == Type.DOUBLE
+    case Type.STRING | Type.BYTES | Type.FIXED =>
+      selected == Type.STRING || selected == Type.BYTES || selected == Type.FIXED || selected == Type.ENUM
+    // Avro tries complex branches unconditionally, including enums.
+    case _ => true
+  }
+
+  private def nested(value: Any, schema: Schema): AnyRef = checkedUnion(apply(value, schema), schema)
+
+  // A nested default shares its schema with every other element or record.
+  // The field's branch order is already fixed, so it cannot be changed here.
+  private[avro4s] def checkedUnion(encoded: AnyRef, target: Schema): AnyRef = {
+    if (target.isUnion) encoded match {
+      case JsonProperties.NULL_VALUE =>
+        val first = target.getTypes.asScala.find(s => accepts(s.getType, Type.NULL))
+        if (!first.exists(_.getType == Type.NULL))
+          throw new AvroTypeException("Avro cannot resolve the nested null default to the null branch")
+      case record: CustomUnionDefault =>
+        val first = target.getTypes.asScala.find(s => accepts(s.getType, Type.RECORD))
+        if (!first.exists(s => s.getFullName == record.className || s.getName == record.className))
+          throw new AvroTypeException(s"Avro cannot resolve the default to record ${record.className}")
+      case _ =>
+    }
+    encoded
+  }
+
+  private[avro4s] def either[A, B](value: Either[A, B], schema: Schema)
+                                 (left: (A, Schema) => AnyRef, right: (B, Schema) => AnyRef): AnyRef = {
+    val (a, b) = SchemaHelper.eitherSchemas(schema, leftIsUnion = false, rightIsUnion = true)
+    value match {
+      case Left(x) => left(x, a)
+      case Right(x) =>
+        if (accepts(a.getType, b.getType))
+          throw new AvroTypeException(s"Avro would try Left (${a.getFullName}) before the requested Right default")
+        right(x, b)
+    }
   }
 
   // Avro maps each character of a bytes or fixed default to one byte. Let
