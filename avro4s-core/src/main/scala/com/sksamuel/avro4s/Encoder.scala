@@ -43,6 +43,9 @@ trait Encoder[T] extends Serializable {
 
   def encode(schema: Schema): T => AnyRef
 
+  // Only derived sealed-record unions opt into the expanded right side of Either.
+  private[avro4s] def isUnionEncoder: Boolean = false
+
   /**
     * Returns a [[DirectWriter]] that writes values of T straight to an Avro binary
     * encoder, byte for byte as Avro's generic writer writes the result of
@@ -65,6 +68,8 @@ trait Encoder[T] extends Serializable {
     * to an T, before encoding as an T using this encoder.
     */
   final def contramap[U](f: U => T): Encoder[U] = new Encoder[U] {
+    override private[avro4s] def isUnionEncoder: Boolean = self.isUnionEncoder
+
     override def encode(schema: Schema): U => AnyRef = {
       val encodeT = self.encode(schema)
       u => encodeT(f(u))

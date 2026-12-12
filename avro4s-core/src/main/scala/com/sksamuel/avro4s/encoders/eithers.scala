@@ -9,8 +9,7 @@ trait EitherEncoders:
     override def encode(schema: Schema): Either[A, B] => AnyRef = {
       require(schema.isUnion)
 
-      val leftSchema = SchemaHelper.extractEitherLeftSchema(schema)
-      val rightSchema = SchemaHelper.extractEitherRightSchema(schema)
+      val (leftSchema, rightSchema) = SchemaHelper.eitherSchemas(schema, a.isUnionEncoder, b.isUnionEncoder)
 
       val encodeA = a.encode(leftSchema)
       val encodeB = b.encode(rightSchema)
@@ -26,8 +25,7 @@ trait EitherEncoders:
     // The same checks and preparation order as encode.
     override def directWriter(schema: Schema): DirectWriter[Either[A, B]] = {
       require(schema.isUnion)
-      val leftSchema = SchemaHelper.extractEitherLeftSchema(schema)
-      val rightSchema = SchemaHelper.extractEitherRightSchema(schema)
+      val (leftSchema, rightSchema) = SchemaHelper.eitherSchemas(schema, a.isUnionEncoder, b.isUnionEncoder)
       val left = a.directWriter(leftSchema)
       val right = b.directWriter(rightSchema)
       new EitherDirectWriter(this, schema, left, right)

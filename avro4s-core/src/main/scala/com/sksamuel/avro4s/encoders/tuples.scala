@@ -19,8 +19,8 @@ class Tuple2Encoder[A, B](a: Encoder[A], b: Encoder[B]) extends Encoder[Tuple2[A
     }
 
   override def encode(schema: Schema): ((A, B)) => AnyRef = {
-    val fieldA: Schema.Field = schema.getFields.get(0)
-    val fieldB: Schema.Field = schema.getFields.get(1)
+    val fieldA: Schema.Field = TupleFields.field(schema, 0)
+    val fieldB: Schema.Field = TupleFields.field(schema, 1)
     val encoderA = a.encode(fieldA.schema())
     val encoderB = b.encode(fieldB.schema())
     { tuple =>
@@ -39,9 +39,9 @@ class Tuple3Encoder[A, B, C](a: Encoder[A], b: Encoder[B], c: Encoder[C]) extend
     }
 
   override def encode(schema: Schema): ((A, B, C)) => AnyRef = {
-    val fieldA: Schema.Field = schema.getFields.get(0)
-    val fieldB: Schema.Field = schema.getFields.get(1)
-    val fieldC: Schema.Field = schema.getFields.get(2)
+    val fieldA: Schema.Field = TupleFields.field(schema, 0)
+    val fieldB: Schema.Field = TupleFields.field(schema, 1)
+    val fieldC: Schema.Field = TupleFields.field(schema, 2)
     val encodeA = a.encode(fieldA.schema())
     val encodeB = b.encode(fieldB.schema())
     val encodeC = c.encode(fieldC.schema())
@@ -62,10 +62,10 @@ class Tuple4Encoder[A, B, C, D](a: Encoder[A], b: Encoder[B], c: Encoder[C], d: 
     }
 
   override def encode(schema: Schema): ((A, B, C, D)) => AnyRef = {
-    val fieldA: Schema.Field = schema.getFields.get(0)
-    val fieldB: Schema.Field = schema.getFields.get(1)
-    val fieldC: Schema.Field = schema.getFields.get(2)
-    val fieldD: Schema.Field = schema.getFields.get(3)
+    val fieldA: Schema.Field = TupleFields.field(schema, 0)
+    val fieldB: Schema.Field = TupleFields.field(schema, 1)
+    val fieldC: Schema.Field = TupleFields.field(schema, 2)
+    val fieldD: Schema.Field = TupleFields.field(schema, 3)
     val encodeA = a.encode(fieldA.schema())
     val encodeB = b.encode(fieldB.schema())
     val encodeC = c.encode(fieldC.schema())
@@ -88,11 +88,11 @@ class Tuple5Encoder[A, B, C, D, E](a: Encoder[A], b: Encoder[B], c: Encoder[C], 
     }
 
   override def encode(schema: Schema): ((A, B, C, D, E)) => AnyRef = {
-    val fieldA: Schema.Field = schema.getFields.get(0)
-    val fieldB: Schema.Field = schema.getFields.get(1)
-    val fieldC: Schema.Field = schema.getFields.get(2)
-    val fieldD: Schema.Field = schema.getFields.get(3)
-    val fieldE: Schema.Field = schema.getFields.get(4)
+    val fieldA: Schema.Field = TupleFields.field(schema, 0)
+    val fieldB: Schema.Field = TupleFields.field(schema, 1)
+    val fieldC: Schema.Field = TupleFields.field(schema, 2)
+    val fieldD: Schema.Field = TupleFields.field(schema, 3)
+    val fieldE: Schema.Field = TupleFields.field(schema, 4)
     val encodeA = a.encode(fieldA.schema())
     val encodeB = b.encode(fieldB.schema())
     val encodeC = c.encode(fieldC.schema())
@@ -107,5 +107,14 @@ class Tuple5Encoder[A, B, C, D, E](a: Encoder[A], b: Encoder[B], c: Encoder[C], 
       record.put("_5", encodeE.apply(tuple._5))
       record
     }
+  }
+}
+
+private[encoders] object TupleFields {
+  def field(schema: Schema, index: Int): Schema.Field = {
+    val field = schema.getField(s"_${index + 1}")
+    // Preserve preparation of an unused optional tuple whose field is absent.
+    // Such a tuple still fails at record.put when a value is actually encoded.
+    if (field == null) schema.getFields.get(index) else field
   }
 }

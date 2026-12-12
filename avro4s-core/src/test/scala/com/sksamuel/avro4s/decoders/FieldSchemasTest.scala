@@ -1,5 +1,6 @@
 package com.sksamuel.avro4s.decoders
 
+import com.sksamuel.avro4s.Avro4sConfigurationException
 import org.apache.avro.{LogicalType, LogicalTypes, Schema}
 import org.scalatest.funsuite.AnyFunSuite
 import org.scalatest.matchers.should.Matchers
@@ -68,6 +69,19 @@ class FieldSchemasTest extends AnyFunSuite with Matchers {
     misread(record("R", field("time", millis)), record("R", field("time", text))) shouldBe None
     // A long is never read as a date, so only the int is, and that is fine.
     misread(Schema.createUnion(micros, int), LogicalTypes.date().addToSchema(int)) shouldBe None
+  }
+
+  test("the path follows original writer names through skips, aliases, unions and containers") {
+    val line = record("Line", field("createdAt", millis), field("shippedAt", millis))
+    val changed = record("Line", field("sent", micros, "shippedAt"), field("createdAt", millis))
+    def lines(item: Schema) =
+      Schema.createArray(Schema.createMap(Schema.createUnion(Schema.create(Schema.Type.NULL), item)))
+    val writer = record("Envelope", field("unused", int), field("order", record("Order", field("lines", lines(line)))))
+    val reader = record("Envelope", field("purchase", record("Order", field("items", lines(changed), "lines")), "order"))
+    val error = intercept[Avro4sConfigurationException](FieldSchemas.requireCompatibleUnits(writer, reader))
+    error.getMessage should include("writer field 'order.lines.shippedAt'")
+    error.getMessage should include("time-millis")
+    error.getMessage should include("time-micros")
   }
 
   test("a record that holds itself") {
