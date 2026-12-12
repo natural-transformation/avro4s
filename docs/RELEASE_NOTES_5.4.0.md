@@ -1,6 +1,7 @@
 # avro4s 5.4.0 release candidate
 
-These draft notes cover changes merged into `master` through `3a7ffa02`.
+These draft notes cover `master` through `8294c729` and the UUID writer in
+[#38](https://github.com/natural-transformation/avro4s/pull/38).
 The [review checklist](FOLLOW_UPS.md) tracks the remaining proposals.
 Version 5.4.0 has not been tagged.
 
@@ -12,6 +13,10 @@ Custom codecs can opt in with `Encoder.directWriter`, `Decoder.directReader`,
 `DirectWriter`, `DirectReader` and `DirectDecodingFailure`. See the
 [performance notes](../benchmarks/PERFORMANCE.md) for fallbacks, benchmarks
 and known cases that allocate more.
+
+Direct binary streams now format UUIDs in the stream buffer, avoiding a
+temporary byte array per UUID. The canonical 36-character representation
+and Avro string limits are unchanged. See the [UUID measurements](codec-experiments.md#write-uuids-into-the-stream-buffer).
 
 The [post-merge benchmarks](../benchmarks/results/merged-2026-12/README.md)
 measure the direct codecs from #25 against a baseline that already includes
@@ -136,5 +141,3 @@ See the [array and map migration examples](array-promotion.md).
 - [#36](https://github.com/natural-transformation/avro4s/pull/36) would read
   simple ordered projections of scalar fields directly. Other projections
   would continue to use Avro resolution.
-- [#38](https://github.com/natural-transformation/avro4s/pull/38) would write
-  UUIDs directly into the stream buffer to avoid an intermediate byte array.
