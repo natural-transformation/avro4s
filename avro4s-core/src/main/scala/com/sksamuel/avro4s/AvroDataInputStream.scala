@@ -1,10 +1,9 @@
 package com.sksamuel.avro4s
 
-import java.io.InputStream
+import java.io.{IOException, InputStream}
 
 import org.apache.avro.{AvroRuntimeException, Schema}
-import org.apache.avro.file.DataFileStream
-import org.apache.avro.io.DatumReader
+import org.apache.avro.io.{BinaryDecoder, DatumReader, DecoderFactory}
 
 import scala.util.{Failure, Success, Try}
 import scala.util.control.NonFatal
@@ -46,7 +45,7 @@ class AvroDataInputStream[T](in: InputStream,
   // Reads T straight from each block when the file's schema equals the reader schema.
   // It wraps the generic reader and uses it for everything else. See DirectDataFileReader.
   private val directReader = new DirectDataFileReader[T](datumReader, readerSchema, decoder)
-  private val dataFileReader = new DataFileStream[Any](in, directReader)
+  private val dataFileReader = new CheckedDataFileStream[Any](in, directReader)
 
   // With a reader schema, prepare once, right after the header is read.
   // The direct reader replaces the decode function when it applies, so the decoder
@@ -71,19 +70,14 @@ class AvroDataInputStream[T](in: InputStream,
       case None => decodeWithWriterSchema(record)
     }
 
-  // When the input ends, Avro says that there are no more records, even inside a block. But then the
-  // records of that block are still to come, so it says yes when it is asked again.
-  private def hasRecord: Boolean = dataFileReader.hasNext || {
-    if (dataFileReader.hasNext) throw new AvroRuntimeException("The file is likely corrupted or truncated")
-    false
-  }
-
-  // All iterators of this stream share this one. It ends when the position in the file is lost: after
-  // a block that cannot be read, or a record that cannot be read when its block cannot be skipped.
-  // It is written by hand, because Iterator.unfold allocates a state, an Option and Trys per record.
-  // Like that one, hasNext reads and decodes the next value, and next only gives it.
+  // Avro validates and decompresses whole blocks. We own the datum position inside
+  // each block, so a failed read never prevents advancing to the next physical block.
+  // All iterator views share this state and the prefetched value in Values.
   private final class Values extends Iterator[Try[T]] {
     private var ended = false
+    private var block: BinaryDecoder = null
+    private var remaining = 0L
+    private var skipped = 0L
     // True when hasNext has found something that next has not given yet: a value, or the failure of one.
     private var ready = false
     private var value: T = null.asInstanceOf[T]
@@ -118,14 +112,32 @@ class AvroDataInputStream[T](in: InputStream,
     }
 
     private def find(): Unit = {
-      val found =
-        try hasRecord
-        catch { case NonFatal(error) =>
+      if (skipped > 0) {
+        fail(new SkippedDataFileRecordsException(skipped))
+        skipped = 0
+      } else if (remaining > 0) read()
+      else if (block != null && !block.isEnd) {
+        // Keep the last successful record, then report surplus bytes before moving on.
+        block = null
+        fail(new AvroRuntimeException(new IOException("Block read partially, the data may be corrupt")))
+      } else {
+        block = null
+        val found = try {
+          if (!dataFileReader.hasNext) false
+          else {
+            val bytes = dataFileReader.nextBlock()
+            remaining = dataFileReader.getBlockCount
+            block = DecoderFactory.get().binaryDecoder(
+              bytes.array(), bytes.arrayOffset() + bytes.position(), bytes.remaining(), null)
+            true
+          }
+        } catch { case NonFatal(error) =>
           fail(error)
           ended = true
           false
         }
-      if (found) read() else ended = true
+        if (found) read() else ended = true
+      }
     }
 
     private def read(): Unit =
@@ -140,12 +152,22 @@ class AvroDataInputStream[T](in: InputStream,
     }
 
     private def nextRecord(): Any =
-      try dataFileReader.next
-      catch { case NonFatal(error) =>
-        // in case of exception, skip to next block. Avro can do that only at the first record of a block.
-        ended = Try(dataFileReader.nextBlock()).isFailure
-        throw error
+      try {
+        val record = directReader.read(null, block)
+        remaining -= 1
+        record
+      } catch { case NonFatal(error) =>
+        // The datum boundary is unknown, but nextBlock already consumed and checked
+        // this block's payload and sync marker. Report the records we cannot decode.
+        skipped = remaining - 1
+        remaining = 0
+        block = null
+        throw (error match {
+          case io: IOException => new AvroRuntimeException(io)
+          case other => other
+        })
       }
+
   }
 
   private val values = new Values

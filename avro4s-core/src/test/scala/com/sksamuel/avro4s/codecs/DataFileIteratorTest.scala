@@ -147,6 +147,7 @@ class DataFileIteratorTest extends AnyFunSuite with Matchers {
     val corrupt = 1.toByte +: own("x", 1)
     val values = all(AvroInputStream.data[Own](using ownDecoder).from(blocks(schema)(Seq(corrupt, own("y", 2)), Seq(own("z", 3)))).build.iterator)
     values.head.toString should include("Length is negative")
-    values.tail shouldBe List(Own("z", 3))
+    values(1).asInstanceOf[SkippedDataFileRecordsException].skippedRecords shouldBe 1L
+    values.drop(2) shouldBe List(Own("z", 3))
   }
 }

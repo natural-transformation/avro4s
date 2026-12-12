@@ -1,0 +1,151 @@
+package com.sksamuel.avro4s.streams.input
+
+import com.sksamuel.avro4s.*
+import com.sksamuel.avro4s.codecs.DirectDecodeSupport.*
+import org.apache.avro.Schema
+import org.apache.avro.file.{CodecFactory, DataFileWriter}
+import org.apache.avro.generic.{GenericDatumReader, GenericDatumWriter, GenericRecord}
+import org.scalatest.funsuite.AnyFunSuite
+import org.scalatest.matchers.should.Matchers
+
+import java.io.{ByteArrayInputStream, ByteArrayOutputStream, FilterInputStream}
+import java.nio.ByteBuffer
+import scala.util.{Success, Using}
+
+object DataFileRecoveryTest {
+  case class Row(text: String)
+  val schema: Schema = AvroSchema[Row]
+  val decoder: Decoder[Row] = Decoder[Row]
+}
+
+class DataFileRecoveryTest extends AnyFunSuite with Matchers {
+  import DataFileRecoveryTest.*
+
+  private def row(text: String): Array[Byte] = binaryOf(schema, recordOf(schema, "text" -> text))
+  private def file(codec: CodecFactory, blocks: Seq[Array[Byte]]*): Array[Byte] = {
+    val out = new ByteArrayOutputStream()
+    val writer = new DataFileWriter[GenericRecord](new GenericDatumWriter[GenericRecord](schema))
+    writer.setCodec(codec).create(schema, out)
+    blocks.foreach { block =>
+      block.foreach(bytes => writer.appendEncoded(ByteBuffer.wrap(bytes)))
+      writer.sync()
+    }
+    writer.close()
+    out.toByteArray
+  }
+
+  private def read(bytes: Array[Byte], resolving: Boolean = false): AvroInputStream[Row] = {
+    val source = AvroInputStream.data[Row](using decoder).from(bytes)
+    if (!resolving) source.build
+    else {
+      val readerSchema = new Schema.Parser().parse(schema.toString)
+      readerSchema.addProp("force-resolution", "true")
+      source.buildWithReaderSchema(readerSchema)
+    }
+  }
+
+  test("a damaged first, middle or last record recovers at the next block with a skipped-count notice") {
+    for (codec <- List(CodecFactory.nullCodec(), CodecFactory.deflateCodec(6));
+         resolving <- List(false, true); failed <- 0 to 2) {
+      val first = Seq(row("a"), row("b"), row("c")).updated(failed, Array[Byte](1)) // negative string length
+      Using.resource(read(file(codec, first, Seq(row("next"))), resolving)) { stream =>
+        val results = stream.tryIterator.take(10).toList
+        results.take(failed) shouldBe Seq("a", "b", "c").take(failed).map(s => Success(Row(s)))
+        results(failed).isFailure shouldBe true
+        val skipped = 2 - failed
+        if (skipped > 0)
+          results(failed + 1).failed.get.asInstanceOf[SkippedDataFileRecordsException].skippedRecords shouldBe skipped.toLong
+        results.last shouldBe Success(Row("next"))
+        results.size shouldBe failed + 2 + (if (skipped > 0) 1 else 0)
+        stream.iterator.hasNext shouldBe false
+      }
+    }
+  }
+
+  test("iterator views share a single pending skipped-record notice") {
+    Using.resource(read(file(CodecFactory.nullCodec(), Seq(row("a"), Array[Byte](1), row("c")), Seq(row("next"))))) { stream =>
+      stream.iterator.next() shouldBe Row("a")
+      stream.tryIterator.next().isFailure shouldBe true
+      List.fill(3)(stream.iterator.hasNext) shouldBe List(true, true, true)
+      intercept[SkippedDataFileRecordsException](stream.iterator.next()).skippedRecords shouldBe 1L
+      stream.tryIterator.next() shouldBe Success(Row("next"))
+      stream.tryIterator.hasNext shouldBe false
+    }
+  }
+
+  test("a count cut off after a continuation byte is a failure, while complete boundaries are EOF") {
+    val bytes = file(CodecFactory.nullCodec(), Seq(row("first")), Seq.fill(70)(row("x")))
+    val marker = bytes.takeRight(16)
+    val boundaries = (16 to bytes.length).filter(end => bytes.slice(end - 16, end).sameElements(marker))
+    boundaries should have size 3
+    val secondBlock = boundaries(1)
+    (bytes(secondBlock) & 0x80) shouldBe 0x80
+    for (length <- Seq(boundaries.head, secondBlock, secondBlock + 1, bytes.length);
+         buffered <- List(false, true)) {
+      val cut = bytes.take(length)
+      // A wrapper hides ByteArrayInputStream's known remaining length.
+      val source = if (buffered) new FilterInputStream(new ByteArrayInputStream(cut)) {} else new ByteArrayInputStream(cut)
+      Using.resource(AvroInputStream.data[Row](using decoder).from(source).build) { stream =>
+        val results = stream.tryIterator.take(100).toList
+        if (length == secondBlock + 1) {
+          results.head shouldBe Success(Row("first"))
+          results.last.failed.get.getMessage should include("corrupted or truncated")
+          results should have size 2
+        } else results.map(_.get).size shouldBe (if (length == boundaries.head) 0 else if (length == secondBlock) 1 else 71)
+        stream.tryIterator.hasNext shouldBe false
+      }
+    }
+  }
+
+  test("framing inspection is available on pinned Avro and its fallback keeps ordinary files readable") {
+    val bytes = file(CodecFactory.nullCodec(), Seq(row("a")), Seq(row("next")))
+    for (enabled <- List(false, true)) {
+      Using.resource(new CheckedDataFileStream[Any](new ByteArrayInputStream(bytes),
+        new GenericDatumReader[Any](), inspectFraming = enabled)) { reader =>
+        reader.checksFraming shouldBe enabled
+        var count = 0L
+        while (reader.hasNext) {
+          reader.nextBlock()
+          count += reader.getBlockCount
+        }
+        count shouldBe 2L
+      }
+    }
+  }
+
+  test("an empty block is skipped but cannot hide a following truncated count") {
+    val bytes = file(CodecFactory.nullCodec(), Seq(row("next")))
+    val marker = bytes.takeRight(16)
+    val headerEnd = bytes.indexOfSlice(marker) + 16
+    val emptyBlock = Array[Byte](0, 0) ++ marker
+    val prefix = bytes.take(headerEnd) ++ emptyBlock
+    Using.resource(read(prefix ++ bytes.drop(headerEnd)))(_.iterator.toList shouldBe List(Row("next")))
+    Using.resource(read(prefix ++ Array[Byte](0x80.toByte))) { stream =>
+      val results = stream.tryIterator.take(10).toList
+      results should have size 1
+      results.head.failed.get.getMessage should include("corrupted or truncated")
+    }
+  }
+
+  test("the public-API fallback cannot identify an incomplete count and does not invent an EOF error") {
+    val bytes = file(CodecFactory.nullCodec()) ++ Array[Byte](0x80.toByte)
+    Using.resource(new CheckedDataFileStream[Any](new ByteArrayInputStream(bytes),
+      new GenericDatumReader[Any](), inspectFraming = false)) { reader =>
+      reader.hasNext shouldBe false
+    }
+    Using.resource(read(bytes)) { stream =>
+      stream.tryIterator.next().failed.get.getMessage should include("corrupted or truncated")
+    }
+  }
+
+  test("surplus bytes report an error after the last declared record and preserve the next block") {
+    val bytes = file(CodecFactory.nullCodec(), Seq(row("a") ++ row("extra")), Seq(row("next")))
+    Using.resource(read(bytes)) { stream =>
+      val results = stream.tryIterator.take(10).toList
+      results.head shouldBe Success(Row("a"))
+      results(1).failed.get.getMessage should include("Block read partially")
+      results.last shouldBe Success(Row("next"))
+      results should have size 3
+    }
+  }
+}
