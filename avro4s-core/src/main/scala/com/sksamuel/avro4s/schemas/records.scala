@@ -5,7 +5,7 @@ import com.sksamuel.avro4s.typeutils.{Annotations, Names}
 import com.sksamuel.avro4s.{DefaultResolver, FieldMapper, SchemaFor}
 import com.sksamuel.avro4s.{DefaultResolver, FieldMapper, SchemaFor}
 import magnolia1.CaseClass
-import org.apache.avro.{Schema, SchemaBuilder}
+import org.apache.avro.{AvroTypeException, Schema, SchemaBuilder}
 import scala.jdk.CollectionConverters._
 import org.apache.avro.JsonProperties
 import com.sksamuel.avro4s.{CustomUnionDefault, CustomEnumDefault, CustomUnionWithEnumDefault}
@@ -41,7 +41,7 @@ object Records:
       if (!fieldAnnos.transient) {
         val doc = fieldAnnos.doc //.orElse(valueTypeDoc).orNull
         //        val doc = valueTypeDoc(ctx, param)
-        fields.add(buildSchemaField(param, fieldAnnos, record.getNamespace, doc))
+        fields.add(buildSchemaField(param, fieldAnnos, record, doc))
       }
       i += 1
     }
@@ -64,10 +64,15 @@ object Records:
   private def getOr[A](option: Option[A], fallback: A): A =
     if (option.isDefined) option.get else fallback
 
+  private def isDecimalDefault(value: Any): Boolean = value match {
+    case _: BigDecimal | Some(_: BigDecimal) => true
+    case _ => false
+  }
+
   private def buildSchemaField[T](param: CaseClass.Param[SchemaFor, T],
                                   //                                                        baseSchema: Schema,
                                   fieldAnnos: Annotations,
-                                  containingNamespace: String,
+                                  containingRecord: Schema,
                                   //                                                        fieldMapper: FieldMapper,
                                   valueTypeDoc: Option[String]): Schema.Field = {
 
@@ -85,7 +90,7 @@ object Records:
     val schema = fieldAnnos.fixed match {
       case Some(size) =>
         // the field may have its own namespace from an avro annotation
-        val fieldNamespace = getOr(fieldAnnos.namespace, containingNamespace)
+        val fieldNamespace = getOr(fieldAnnos.namespace, containingRecord.getNamespace)
         SchemaBuilder.fixed(name).doc(doc).namespace(fieldNamespace).size(size)
       case None => baseSchema
     }
@@ -109,15 +114,21 @@ object Records:
 
     // the default value may be none, in which case it was not defined, or Some(null), in which case it was defined
     // and set to null, or something else, in which case it's a non null value
-    val encodedDefault = default match {
+    val encodedDefault = try default match {
       case None => null
       case Some(None) => JsonProperties.NULL_VALUE
       case Some(null) => JsonProperties.NULL_VALUE
       case Some(UserConvertedValue(jsonNode)) => UserConvertedValue(jsonNode)
       case Some(other) => DefaultResolver(other, baseSchema)
     }
+    catch {
+      case e: AvroTypeException =>
+        throw new AvroTypeException(
+          s"Invalid default for field '${containingRecord.getFullName}.$name'. ${e.getMessage}. " +
+            "Check the default and schema precision, or use @AvroNoDefault to omit the schema default.", e)
+    }
 
-    // for a union the type that has a default must be first (including null as an explicit default)
+    // Put the matching branch first for readers that require first-branch defaults.
     // if there is no default then we'll move null to head (if present)
     // otherwise left as is
     // (The type is tested first instead of matching on a (type, default) tuple,
@@ -129,6 +140,10 @@ object Records:
           SchemaHelper.moveNullToHead(schemaWithPossibleNull)
         case JsonProperties.NULL_VALUE =>
           SchemaHelper.moveNullToHead(schemaWithPossibleNull)
+        // 5.3.0's textual decimal defaults left bytes and fixed in their declared
+        // positions. Keep those wire indices. Avro 1.12 accepts a later matching branch.
+        case _: Array[Byte] if default.exists(isDecimalDefault) =>
+          schemaWithPossibleNull
         case defaultValue =>
           SchemaHelper.moveDefaultToHead(schemaWithPossibleNull, defaultValue)
       }

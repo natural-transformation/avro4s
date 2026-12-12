@@ -2,6 +2,8 @@ package com.sksamuel.avro4s
 
 import java.io.InputStream
 
+import com.sksamuel.avro4s.decoders.FieldSchemas
+
 import org.apache.avro.{AvroRuntimeException, Schema}
 import org.apache.avro.file.DataFileStream
 import org.apache.avro.io.DatumReader
@@ -41,7 +43,7 @@ class AvroDataInputStream[T](in: InputStream,
 
   // A null writer schema is replaced by the schema in the file; a null reader schema means "same as writer".
   private val datumReader: DatumReader[Any] =
-    ReleasingData.createDatumReader(writerSchema.orNull, readerSchema.orNull).asInstanceOf[DatumReader[Any]]
+    ReleasingData.createDatumReader(null, readerSchema.orNull).asInstanceOf[DatumReader[Any]]
 
   // Reads T straight from each block when the file's schema equals the reader schema.
   // It wraps the generic reader and uses it for everything else. See DirectDataFileReader.
@@ -52,7 +54,13 @@ class AvroDataInputStream[T](in: InputStream,
   // The direct reader replaces the decode function when it applies, so the decoder
   // is still prepared exactly once, and a preparation failure fails this constructor.
   private val decodeT: Option[Any => T] =
-    readerSchema.flatMap(schema => if (directReader.prepareGiven()) None else Some(decoder.decode(schema)))
+    readerSchema.flatMap { schema =>
+      if (directReader.prepareGiven()) None
+      else {
+        FieldSchemas.requireCompatibleUnits(dataFileReader.getSchema, schema)
+        Some(decoder.decode(schema))
+      }
+    }
 
   // Without a reader schema, decode with the file's writer schema, prepared once for the stream.
   // A lazy val keeps no failed result: a failed preparation fails again on the next record.

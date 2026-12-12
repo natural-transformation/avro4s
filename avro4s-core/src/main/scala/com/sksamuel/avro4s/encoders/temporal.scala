@@ -41,7 +41,7 @@ object LocalTimeEncoder extends Encoder[LocalTime] :
     val toNanosFactor = schema.getLogicalType match {
       case _: TimeMicros => 1000L
       case _: TimeMillis => 1000000L
-      case NanosOfTheDayLogicalType => 1L
+      case _ if NanosOfTheDayLogicalType.matches(schema) => 1L
       case _ => throw new Avro4sConfigurationException(s"Unsupported logical type for LocalTime: ${schema}")
     }
     { value => java.lang.Long.valueOf(value.toNanoOfDay / toNanosFactor) }
@@ -79,11 +79,21 @@ private abstract class TemporalWithLogicalTypeEncoder[T] extends Encoder[T] :
   def epochSeconds(temporal: T): Long
   def nanos(temporal: T): Long
 
+  // Borrow a second for negative instants with a fraction: the intermediate product can
+  // underflow even when the final value fits (for example Long.MinValue nanoseconds).
+  private def scaledEpoch(value: T, unitsPerSecond: Long, nanosPerUnit: Long): Long = {
+    val seconds = epochSeconds(value)
+    val fraction = nanos(value) / nanosPerUnit
+    if (seconds < 0 && fraction > 0)
+      Math.addExact(Math.multiplyExact(seconds + 1, unitsPerSecond), fraction - unitsPerSecond)
+    else Math.addExact(Math.multiplyExact(seconds, unitsPerSecond), fraction)
+  }
+
   override def encode(schema: Schema): T => AnyRef = {
     val toLong: T => Long = schema.getLogicalType match {
       case _: TimestampMillis => epochMillis
-      case _: TimestampMicros => t => epochSeconds(t) * 1000000L + nanos(t) / 1000L
-      case TimestampNanosLogicalType => t => epochSeconds(t) * 1000000000L + nanos(t)
+      case _: TimestampMicros => t => scaledEpoch(t, 1000000L, 1000L)
+      case _ if TimestampNanosLogicalType.matches(schema) => t => scaledEpoch(t, 1000000000L, 1L)
       case _ => throw new Avro4sConfigurationException(s"Unsupported logical type for temporal: ${schema}")
     }
     { value => java.lang.Long.valueOf(toLong(value)) }
@@ -99,10 +109,10 @@ private abstract class TemporalWithLogicalTypeEncoder[T] extends Encoder[T] :
         def toLong(value: T): Long = epochMillis(value)
       }
       case _: TimestampMicros => new LongValueDirectWriter[T](schema.getType) {
-        def toLong(value: T): Long = epochSeconds(value) * 1000000L + nanos(value) / 1000L
+        def toLong(value: T): Long = scaledEpoch(value, 1000000L, 1000L)
       }
       case _ => new LongValueDirectWriter[T](schema.getType) {
-        def toLong(value: T): Long = epochSeconds(value) * 1000000000L + nanos(value)
+        def toLong(value: T): Long = scaledEpoch(value, 1000000000L, 1L)
       }
     }
   }

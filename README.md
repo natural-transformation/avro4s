@@ -156,16 +156,26 @@ If a class was renamed or moved to another namespace, annotate it with
 take their defaults.
 
 With a reader schema, an added `Option` field needs `= None`, because Avro knows only the defaults in
-the schema. Avro's resolver also ignores logical types. So both schemas must have the same unit for a
-timestamp or a time, and the same scale for a decimal. JSON streams fail if they do not.
+the schema. Binary, JSON and data-file streams now fail at construction when the reader would
+change a known time unit, timestamp unit or decimal scale, or confuse decimal bytes with text.
+
+**Upgrade warning.** The default `LocalDateTime` encoding uses signed nanoseconds. Writes outside
+the range from 1677-09-21 to 2262-04-11 now throw `ArithmeticException`. Both boundary dates
+are partial days. Check sentinel dates such as year 9999 before upgrading. A custom
+[`timestamp-micros` schema](docs/logical-types.md) extends the range. Coordinate the switch
+on both sides of raw binary and Kafka streams. Previously wrapped dates cannot be recovered
+from the stored value alone.
+
+Check [decimal defaults](docs/decimal-defaults.md) before upgrading a reader schema.
+A default that exceeds its precision after rounding now fails during schema derivation.
 
 `AvroInputStream.data[T].from(bytes).build` without a schema, and decoding a `GenericRecord`
 directly, match fields by name and then by `@AvroAlias`. A field missing from the data takes its
 Scala default, or `None` for an `Option`; otherwise decoding fails with an error naming the field.
-Timestamps and decimals are read in the unit and type they were written in. But a `LocalDateTime` or
-`LocalTime` in a data file needs a reader schema. So does an enum whose symbols have changed, unless
-it is [matched by name](#enums). These paths do not apply the other Avro resolution rules, such as
-enum defaults.
+Timestamps and decimals are read in the unit and type they were written in. A data file's header
+is enough to read `LocalDateTime` and `LocalTime`. An enum whose symbols have changed still needs
+a reader schema unless it is [matched by name](#enums). These paths do not apply the other Avro
+resolution rules, such as enum defaults.
 
 ### Enums
 
