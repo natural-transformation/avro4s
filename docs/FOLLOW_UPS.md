@@ -7,10 +7,11 @@ merged functionality from proposed changes.
 
 ## Review status
 
-At `master` commit `3a7ffa02`, #27–#30, #32–#35, #37 and #39 have merged.
+At `master` commit `8294c729`, #27–#30, #32–#35, #37 and #39–#41 have merged.
 The schema-resolution changes in #30 landed before #35, satisfying that
-dependency. The remaining library proposals are composite defaults (#31),
-direct projections (#36) and UUID writes (#38).
+dependency. This tree also includes the [UUID writer and benchmark
+fixtures](codec-experiments.md) from #38. The remaining library proposals
+are composite defaults (#31) and direct projections (#36).
 
 Check each PR's CI and approvals before merging. Recheck the combined tree
 after changes to common schema and stream code.

@@ -126,6 +126,18 @@ class DirectEncodeLimitsTest extends AnyFunSuite with StreamParity {
     }
   }
 
+  test("writing a UUID into a reused scratch buffer allocates nothing") {
+    assume(threads.isThreadAllocatedMemorySupported && threads.isThreadAllocatedMemoryEnabled)
+    val writer = Encoder[UUID].directWriter(string)
+    val uuid = UUID.fromString("123e4567-e89b-12d3-a456-426614174000")
+    val scratch = new ScratchEncoder(37)
+    allocatedPerCall {
+      scratch.reset()
+      writer.write(uuid, scratch)
+    } shouldBe 0L
+    scratch.size shouldBe 37
+  }
+
   test("longer strings around a lowered limit") {
     val texts = for (n <- 90 to 110; char <- Seq("a", "é", "日")) yield char * n
     withStringLimit(200) {

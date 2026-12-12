@@ -19,9 +19,12 @@ Avro encoders still receive an independent byte array.
 | In-place, pair lookup | 25.96 | <0.01 |
 | In-place, groups of four digits | 18.97 | <0.01 |
 
-Keep the last variant. The first two saved memory but increased CPU time.
-The offset tests include growth, leading bytes and a following field. The
-limit tests cover the 36-byte boundary and failure behavior.
+The writer uses groups of four digits. The digit loop and pair lookup
+were slower in these runs and were discarded. `DirectEncodeLimitsTest`
+checks allocation after warmup with a reusable 37-byte buffer, including
+the one-byte length prefix. The ScalaCheck properties compare arbitrary
+UUID bit patterns with the JDK and Avro, including buffer growth and
+recovery after a null UUID.
 
 ## Specialization experiment
 
@@ -44,7 +47,7 @@ here. No public codec or derivation behavior depends on this experiment.
 `ReferenceGraphBenchmarks` compares a record with two references to one child
 against the same data in two distinct instances. Both encoded to the same
 bytes and allocated 416 B/op in a short one-fork check. This measures repeated
-references, not cyclic graphs. Avro serializes each occurrence.
+references in an acyclic graph. Avro serializes each occurrence.
 
 The legacy Encoding and Decoding fixtures now use JDK defaults with the same
 512 MiB heap as the other benchmarks. Only these forks allow Avro to load the
@@ -55,7 +58,12 @@ from the old JVM configuration cannot be compared directly.
 ## Reproduce
 
 The UUID and primitive writer comparisons used two forks, three warmups and
-four measurements of 300 ms with JMH's GC profiler.
+four measurements of 300 ms with JMH's GC profiler. For the UUID baseline,
+copy [ReferenceGraphBenchmarks.scala](../benchmarks/src/main/scala/benchmarks/performance/ReferenceGraphBenchmarks.scala)
+into the same directory in a checkout of `0c6c0443` and run the first
+command there with only the `benchmarks.performance.UuidStreamBenchmarks.*`
+filter. Run the full commands below on the candidate. The two discarded
+implementations are historical measurements.
 
 ```sh
 nix develop .#java21 --command sbt 'benchmarks/Jmh/run -wi 3 -w 300ms -i 4 -r 300ms -f 2 -prof gc -foe true benchmarks.performance.UuidStreamBenchmarks.* benchmarks.performance.PrimitiveWriterBenchmarks.*'

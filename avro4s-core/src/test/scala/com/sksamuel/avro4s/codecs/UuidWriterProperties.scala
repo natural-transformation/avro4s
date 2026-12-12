@@ -58,6 +58,17 @@ object UuidWriterProperties extends Properties("UUID encoding and decoding") {
         genericBytes(encoder, schema, b).sameElements(single)
     }
 
+  property("a null UUID fails before writing a length or disturbing adjacent fields") =
+    forAll(Gen.listOf(arbitrary[Byte]), uuid) { (before, next) =>
+      val out = new ScratchEncoder(1)
+      val prefix = before.toArray
+      out.writeFixed(prefix)
+      val failed = Try(writer.write(null, out)).failed.toOption
+      writer.write(next, out)
+      failed.exists(_.isInstanceOf[NullPointerException]) &&
+        out.toByteArray.sameElements(prefix ++ rawBytes(_.writeString(next.toString)))
+    }
+
   property("successive binary stream writes match Avro string framing and can be read back") =
     forAll(Gen.resize(20, Gen.listOf(uuid))) { values =>
       val bytes = new ByteArrayOutputStream()
