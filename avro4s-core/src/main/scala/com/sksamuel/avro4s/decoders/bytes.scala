@@ -28,7 +28,7 @@ object ArrayByteDecoder extends Decoder[Array[Byte]] :
   }
 
   // A FIXED datum is a GenericData.Fixed on the generic path, and its byte array is returned.
-  // A BYTES datum is a ByteBuffer whose whole backing array is returned. Both arrays are fresh.
+  // A BYTES datum is a fresh ByteBuffer whose remaining bytes are returned.
   override def directReader(schema: Schema): DirectReader[Array[Byte]] =
     if (DirectReader.isPlain(schema, Schema.Type.FIXED)) DirectBytes.fixed(schema)
     else if (DirectReader.isPlain(schema, Schema.Type.BYTES)) DirectReader.of(GenericValueReader.readByteArray)

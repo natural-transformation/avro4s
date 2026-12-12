@@ -22,6 +22,21 @@ private[avro4s] object SubtypeDispatch {
   def subtypes[F[_], T](ctx: SealedTrait[F, T]): Array[Subtype[F, T]] =
     Array.from[Subtype[F, T]](ctx.subtypes)
 
+  // A Scala enum can mix singleton cases and cases with constructor fields.
+  // Only the former can be represented by an Avro symbol.
+  def checkEnumValue[F[_], T](ctx: SealedTrait[F, T], value: T): Unit =
+    value match {
+      case p: scala.reflect.Enum if p.productArity != 0 =>
+        throw new com.sksamuel.avro4s.Avro4sEncodingException(
+          s"Cannot write ${p.productPrefix} as an enum symbol of ${ctx.typeInfo.full} without losing its fields")
+      case _ => ()
+    }
+
+  def enumIndexOf[F[_], T](ctx: SealedTrait[F, T], subtypes: Array[Subtype[F, T]], value: T): Int = {
+    checkEnumValue(ctx, value)
+    indexOf(ctx, subtypes, value)
+  }
+
   /**
     * Returns the index of the first subtype that accepts the value.
     * Throws the same exception, with the same message, as `ctx.choose`.
