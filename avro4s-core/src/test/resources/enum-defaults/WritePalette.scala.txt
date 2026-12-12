@@ -1,0 +1,29 @@
+// Copy to WritePalette.scala in an empty sbt project with Scala 3.3.9,
+// -Yretain-trees and "com.natural-transformation" %% "avro4s-core" % "5.3.0".
+// Pass the destination directory as the sole argument.
+package com.sksamuel.avro4s.enums
+
+import com.sksamuel.avro4s.*
+import java.nio.file.{Files, Paths}
+import scala.util.Using
+
+object DerivedEnumSafetyTest {
+  enum Shade {
+    @AvroName("DARK") case Dark
+    case Bright
+  }
+  case class Palette(id: Int, shade: Shade = Shade.Dark, previous: Option[Shade] = Some(Shade.Dark),
+                     next: Option[Shade] = None)
+}
+
+object WritePalette {
+  import DerivedEnumSafetyTest.*
+
+  def main(args: Array[String]): Unit = {
+    val directory = Paths.get(args(0))
+    val schema = AvroSchema[Palette]
+    Files.writeString(directory.resolve("palette.avsc"), schema.toString + "\n")
+    val rows = List(Palette(1), Palette(2, Shade.Bright, None, Some(Shade.Bright)))
+    Using.resource(AvroOutputStream.binary[Palette].to(directory.resolve("palette.bin")).build())(_.write(rows))
+  }
+}

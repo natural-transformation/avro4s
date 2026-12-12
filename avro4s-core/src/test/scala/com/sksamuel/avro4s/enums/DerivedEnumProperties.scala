@@ -9,7 +9,7 @@ import org.scalacheck.Prop.forAll
 import scala.util.{Try, Using}
 
 object DerivedEnumProperties extends Properties("Derived enum safety") {
-  import DerivedEnumSafetyTest.{Message, Shape, State}
+  import DerivedEnumSafetyTest.{Message, OnlyData, Palette, Shape, State}
 
   private val shapes = AvroSchema[Shape]
   private val genericShape = Encoder[Shape].encode(shapes)
@@ -19,6 +19,30 @@ object DerivedEnumProperties extends Properties("Derived enum safety") {
 
   private def rejects(value: => Any): Boolean =
     Try(value).failed.toOption.exists(_.isInstanceOf[Avro4sEncodingException])
+
+  property("an all-parameterized enum derives a schema but rejects every write before emitting bytes") = {
+    val schema = AvroSchema[OnlyData]
+    val encoder = Encoder[OnlyData]
+    val encode = encoder.encode(schema)
+    val writer = encoder.directWriter(schema)
+    forAll { (n: Int) =>
+      val cases = List[OnlyData](OnlyData.Circle(n), OnlyData.Square(n))
+      schema.getType == Schema.Type.ENUM && cases.forall(value => rejects(encode(value))) &&
+        rawBytes(out => cases.foreach(value => require(rejects(writer.write(value, out))))).isEmpty
+    }
+  }
+
+  property("renamed defaults work for missing fields without an enum-level fallback") = {
+    val palette = new Schema.Parser().parse(AvroSchema[Palette].toString)
+    val older = SchemaBuilder.record(palette.getFullName).fields().requiredInt("id").endRecord()
+    val decoder = Decoder[Palette]
+    forAll { (id: Int) =>
+      val bytes = rawBytes(_.writeInt(id))
+      Using.resource(AvroInputStream.binary[Palette](using decoder).from(bytes).build(older, palette)) { in =>
+        in.iterator.toList == List(Palette(id))
+      }
+    }
+  }
 
   property("no radius, including zero, can be erased by an enum value or default") =
     forAll { (radius: Int) =>

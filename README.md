@@ -190,8 +190,13 @@ resolution rules, such as enum defaults.
 
 ### Enums
 
-A sealed trait of case objects, or a Scala 3 enum whose cases have no parameters, is an Avro enum.
-The codecs that avro4s 5.x derives match its symbols **by position**: the first symbol of the schema
+A sealed trait of case objects and a Scala 3 enum both derive an Avro enum schema.
+
+**Upgrade warning.** Writing a case with per-value fields now throws `Avro4sEncodingException`.
+Version 5.3.0 wrote only the symbol and silently discarded those fields. Use a sealed trait of
+case classes to preserve them. See [enum payloads and renamed defaults](docs/enum-safety.md).
+
+The codecs that avro4s 5.x derives match symbols **by position**. The first symbol of the schema
 stands for the first case, whatever its name. With a schema that has the symbols in another order than
 the derived schema, or new symbols among them, values are read and written as other values, without an
 error.
