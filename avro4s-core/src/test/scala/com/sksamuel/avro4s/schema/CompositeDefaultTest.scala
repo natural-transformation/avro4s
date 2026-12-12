@@ -16,10 +16,15 @@ object CompositeDefaultTest {
                     nested: List[List[Short]] = List(List(2, 1), Nil))
   case class Choice(id: Int, text: Either[String, Int] = Left("ok"), count: Either[String, Int] = Right(3))
   case class Bytes(id: Int, data: List[Byte] = List(-1, 0, 3))
+
+  // Keep the derivations next to the default expressions. This also lets
+  // incremental compilation reuse them without expanding macros from TASTy.
+  given SchemaFor[Basket] = SchemaFor.derived[Basket]
+  given Decoder[Basket] = Decoder.derived[Basket]
 }
 
 class CompositeDefaultTest extends AnyFunSuite with Matchers {
-  import CompositeDefaultTest.*
+  import CompositeDefaultTest.{given, *}
 
   private def check[T: SchemaFor: Decoder](expected: T): Unit = {
     val reader = new Schema.Parser().parse(AvroSchema[T].toString)

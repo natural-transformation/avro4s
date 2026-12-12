@@ -12,7 +12,7 @@ import java.time.LocalDate
 import scala.util.Try
 
 object CompositeDefaultProperties extends Properties("Composite defaults") {
-  import CompositeDefaultTest.{Basket, Choice, Item}
+  import CompositeDefaultTest.{Basket, Choice, Item, given}
 
   private val writer = SchemaBuilder.record("Old").fields().requiredInt("id").endRecord()
 
@@ -45,8 +45,6 @@ object CompositeDefaultProperties extends Properties("Composite defaults") {
   } yield Item(name, number, date)
   private val items = Gen.choose(0, 5).flatMap(n => Gen.listOfN(n, entry))
   private val basketSchema = AvroSchema[Basket]
-  private given Decoder[Item] = Decoder.derived[Item]
-  private given Decoder[Basket] = Decoder.derived[Basket]
 
   property("signed narrow values and dates are valid Avro int defaults") =
     forAll(Arbitrary.arbitrary[Byte], Arbitrary.arbitrary[Short], day) { (b, s, date) =>
