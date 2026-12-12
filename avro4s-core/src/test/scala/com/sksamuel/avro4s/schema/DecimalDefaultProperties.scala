@@ -63,7 +63,8 @@ object DecimalDefaultProperties extends Properties("Decimal defaults") {
           val optional = DefaultResolver(Some(value), union).asInstanceOf[Array[Byte]]
           val minimum = rounded.unscaledValue.toByteArray
           bytes.length == (if (fixed) 16 else minimum.length) &&
-            new java.math.BigInteger(bytes) == rounded.unscaledValue && bytes.sameElements(optional)
+            new java.math.BigInteger(bytes) == rounded.unscaledValue &&
+            bytes.sameElements(resolve(union, optional))
         }
     }
 
@@ -88,7 +89,7 @@ object DecimalDefaultProperties extends Properties("Decimal defaults") {
       resolve(target, DefaultResolver(ByteBuffer.wrap(raw), target)).sameElements(raw)
     }
 
-  property("only a single fixed decimal without a bytes alternative moves before null") =
+  property("encoded byte arrays alone never reorder fixed unions") =
     forAll(Gen.choose(1, 16), Gen.alphaNumStr) { (size, suffix) =>
       val nullable = Schema.create(Schema.Type.NULL)
       val plain = Schema.createFixed("Plain" + suffix, null, "example", size)
@@ -98,6 +99,6 @@ object DecimalDefaultProperties extends Properties("Decimal defaults") {
       val optional = Schema.createUnion(nullable, amount)
       SchemaHelper.moveDefaultToHead(original, new Array[Byte](size)) == original &&
         SchemaHelper.moveDefaultToHead(ambiguous, new Array[Byte](16)) == ambiguous &&
-        SchemaHelper.moveDefaultToHead(optional, new Array[Byte](16)) == Schema.createUnion(amount, nullable)
+        SchemaHelper.moveDefaultToHead(optional, new Array[Byte](16)) == optional
     }
 }

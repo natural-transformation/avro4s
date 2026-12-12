@@ -29,7 +29,9 @@ class SchemaDefaultResolutionTest extends AnyFunSuite with Matchers {
   test("decimal defaults use the scale and signed unscaled bytes of the reader schema") {
     val schema = AvroSchema[Invoice]
     read[Invoice](schema) shouldBe Invoice(1, credit = BigDecimal("-12.35"))
-    schema.getField("extra").schema().getTypes.get(0).getType shouldBe Schema.Type.BYTES
+    val branches = schema.getField("extra").schema().getTypes
+    branches.get(0).getType shouldBe Schema.Type.NULL
+    branches.get(1).getType shouldBe Schema.Type.BYTES
   }
 
   test("fixed decimals use signed bytes padded to the declared size") {
@@ -37,7 +39,9 @@ class SchemaDefaultResolutionTest extends AnyFunSuite with Matchers {
     given SchemaFor[BigDecimal] = SchemaFor[BigDecimal](fixed)
     read[Price](AvroSchema[Price]) shouldBe Price(1)
     val optional = AvroSchema[OptionalPrice]
-    optional.getField("amount").schema().getTypes.get(0).getType shouldBe Schema.Type.FIXED
+    val branches = optional.getField("amount").schema().getTypes
+    branches.get(0).getType shouldBe Schema.Type.NULL
+    branches.get(1).getType shouldBe Schema.Type.FIXED
     read[OptionalPrice](optional) shouldBe OptionalPrice(1)
   }
 
@@ -46,6 +50,24 @@ class SchemaDefaultResolutionTest extends AnyFunSuite with Matchers {
     val schema = AvroSchema[Price]
     schema.getField("amount").defaultVal() shouldBe "-2.5"
     read[Price](schema) shouldBe Price(1)
+    val optional = AvroSchema[OptionalPrice]
+    optional.getField("amount").schema().getTypes.get(0).getType shouldBe Schema.Type.STRING
+    read[OptionalPrice](optional) shouldBe OptionalPrice(1)
+  }
+
+  test("a custom decimal-first option schema keeps the declared order") {
+    val decimal = LogicalTypes.decimal(8, 2).addToSchema(Schema.create(Schema.Type.BYTES))
+    val union = Schema.createUnion(decimal, Schema.create(Schema.Type.NULL))
+    given SchemaFor[Option[BigDecimal]] = SchemaFor[Option[BigDecimal]](union)
+    val schema = AvroSchema[OptionalPrice]
+    schema.getField("amount").schema() shouldBe union
+    read[OptionalPrice](schema) shouldBe OptionalPrice(1)
+  }
+
+  test("an ordinary optional byte array with a nonempty default still puts bytes first") {
+    val schema = AvroSchema[OptionalFixed]
+    schema.getField("data").schema().getTypes.get(0).getType shouldBe Schema.Type.BYTES
+    read[OptionalFixed](schema).data.get shouldBe Array[Byte](1, 2, 3, 4)
   }
 
   test("out-of-precision decimal defaults fail during schema derivation") {

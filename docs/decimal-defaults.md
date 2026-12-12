@@ -18,10 +18,20 @@ the field. For example, `ScalePrecision(2, 8)` supports up to `999999.99`.
 Change the default or choose a compatible precision and check existing schemas.
 Use `@AvroNoDefault` only if readers can require the field to be present.
 
-This changes generated JSON defaults. An optional decimal with a nonempty
-default puts the decimal branch first, which can change binary union indices.
-Non-decimal fixed fields retain their existing branch order. Compare the
-new schema with any registered reader schema before deploying it. Existing
-schema files retain their original meaning. Use the original writer schema
-for stored data and a corrected reader schema for missing fields. A decimal
-already written as a field value needs no migration.
+## Binary compatibility with 5.3.0
+
+The corrected JSON default preserves the existing union order. For an
+optional decimal with a `Some` default, derived bytes and fixed schemas
+keep `null` first. String-backed decimals keep `string` first. Custom
+nullable binary decimal schemas keep their declared branch order.
+Avro 1.12 can resolve a default that matches a later union branch.
+
+This matters for raw binary streams and the default Kafka `GenericSerde`.
+Both versions can use their locally derived schemas for these fields.
+Reordering the branches would change the binary tags and could silently
+decode an amount as `None`.
+
+Compare the generated defaults with registered reader schemas before deploying.
+Existing schemas retain their original defaults. Use the original writer schema
+and a corrected reader schema when reading older records that lack the field.
+Previously stored decimal values need no rewrite.

@@ -64,6 +64,11 @@ object Records:
   private def getOr[A](option: Option[A], fallback: A): A =
     if (option.isDefined) option.get else fallback
 
+  private def isDecimalDefault(value: Any): Boolean = value match {
+    case _: BigDecimal | Some(_: BigDecimal) => true
+    case _ => false
+  }
+
   private def buildSchemaField[T](param: CaseClass.Param[SchemaFor, T],
                                   //                                                        baseSchema: Schema,
                                   fieldAnnos: Annotations,
@@ -135,6 +140,10 @@ object Records:
           SchemaHelper.moveNullToHead(schemaWithPossibleNull)
         case JsonProperties.NULL_VALUE =>
           SchemaHelper.moveNullToHead(schemaWithPossibleNull)
+        // 5.3.0's textual decimal defaults left bytes and fixed in their declared
+        // positions. Keep those wire indices. Avro 1.12 accepts a later matching branch.
+        case _: Array[Byte] if default.exists(isDecimalDefault) =>
+          schemaWithPossibleNull
         case defaultValue =>
           SchemaHelper.moveDefaultToHead(schemaWithPossibleNull, defaultValue)
       }
