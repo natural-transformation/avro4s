@@ -62,10 +62,24 @@ before moving items into the published notes.
   for existing data. Optional decimals retain the binary union tags used
   in 5.3.0, including in the default Kafka serde. Stored decimal values
   need no rewrite. See the [decimal migration guide](https://github.com/natural-transformation/avro4s/blob/1e7fdb835c6dda75a97a713332157d705406cc7b/docs/decimal-defaults.md).
+- **Check timestamp ranges and reader schemas before upgrading.** The default
+  `LocalDateTime` range runs from `1677-09-21T00:12:43.145224192` through
+  `2262-04-11T23:47:16.854775807`. Writes outside it now throw
+  `ArithmeticException`. Check sentinel dates such as year 9999. Previous
+  versions silently wrapped them, and the original date cannot be recovered
+  from the stored value alone.
+  A custom `SchemaFor[LocalDateTime]` with `timestamp-micros` covers roughly
+  292,000 years either side of the epoch and drops sub-microsecond precision.
+  This changes the meaning of the encoded numbers. Data files carry their
+  writer schema. Coordinate raw binary and Kafka producers and consumers
+  before switching units, and keep old messages identifiable.
+  Binary and data-file readers now join JSON in rejecting incompatible
+  timestamp and time units, decimal scales and decimal text/bytes conversions
+  when a stream is built. Errors identify the original writer field.
+  Data files can supply the schema for `LocalDateTime` and `LocalTime` directly
+  from the header. See the [logical types migration guide](https://github.com/natural-transformation/avro4s/blob/709b4f15d4f8b55106c46af66fc1ec69cfb5c0cb/docs/logical-types.md).
 - Other defaults now cover narrow integers, dates, nested collections,
   records and `Either`. Decimals inside record defaults need both #27 and #31.
-- Known incompatible logical units and temporal overflow now fail explicitly.
-  Local times and date-times can be read from a file's own schema.
 - `Decoder[T].strict` opts into failure on invalid present values, including
   null bytes and booleans. Missing fields still get defaults. Transient
   defaults are evaluated per record where Magnolia exposes the evaluator.
