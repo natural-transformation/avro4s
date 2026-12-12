@@ -18,6 +18,9 @@ trait Decoder[T] extends Serializable {
 
   def decode(schema: Schema): Any => T
 
+  // Only derived sealed-record unions opt into the expanded right side of Either.
+  private[avro4s] def isUnionDecoder: Boolean = false
+
   /**
     * Reject present record fields that cannot be decoded instead of replacing them with
     * Scala defaults. Missing fields still use defaults. Applies to nested records for
@@ -49,6 +52,8 @@ trait Decoder[T] extends Serializable {
   def directReader(schema: Schema): DirectReader[T] = DirectReader.fallback(this, schema)
 
   final def map[U](f: T => U): Decoder[U] = new Decoder[U] {
+    override private[avro4s] def isUnionDecoder: Boolean = self.isUnionDecoder
+
     override def decode(schema: Schema): Any => U = {
       val decodeT = self.decode(schema)
       input => f(decodeT(input))

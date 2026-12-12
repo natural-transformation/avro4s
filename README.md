@@ -180,6 +180,9 @@ See [decoder compatibility](docs/decoder-compatibility.md) for opt-in removal of
 NULs from FIXED strings with `ZeroPaddedStringDecoder` and the new
 `Avro4sDecodingException` errors for unsupported text inputs.
 
+See [tuple and Either compatibility](docs/tuples-and-either.md) for reordered tuple fields,
+the 5.3.0 decimal warning, and how to use a union of records on the right of `Either`.
+
 `AvroInputStream.data[T].from(bytes).build` without a schema, and decoding a `GenericRecord`
 directly, match fields by name and then by `@AvroAlias`. A field missing from the data takes its
 Scala default, or `None` for an `Option`; otherwise decoding fails with an error naming the field.

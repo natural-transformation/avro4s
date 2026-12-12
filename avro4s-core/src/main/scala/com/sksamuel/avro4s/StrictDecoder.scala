@@ -21,6 +21,8 @@ private[avro4s] object StrictDecoding {
 }
 
 private final class StrictDecoder[T](underlying: Decoder[T]) extends Decoder[T] {
+  override private[avro4s] def isUnionDecoder: Boolean = underlying.isUnionDecoder
+
   override def decode(schema: Schema): Any => T = {
     val decode = StrictDecoding(underlying.decode(schema))
     value => StrictDecoding(decode(value))
