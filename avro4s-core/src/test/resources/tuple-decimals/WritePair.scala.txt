@@ -1,0 +1,35 @@
+// Run as WritePair.scala in an empty sbt project with Scala 3.3.9, -Yretain-trees
+// and "com.natural-transformation" %% "avro4s-core" % "5.3.0".
+// Pass the destination directory as the sole argument. The reordered file
+// intentionally reproduces the wrong decimal scales written by 5.3.0.
+package probe33
+
+import com.sksamuel.avro4s.*
+import org.apache.avro.{LogicalTypes, Schema}
+import java.io.ByteArrayOutputStream
+import java.nio.file.{Files, Paths}
+import scala.util.Using
+
+object WritePair {
+  def main(args: Array[String]): Unit = {
+    type Pair = (BigDecimal, BigDecimal)
+    def field(name: String, scale: Int) =
+      new Schema.Field(name, LogicalTypes.decimal(8, scale).addToSchema(Schema.create(Schema.Type.BYTES)))
+    val pair = (BigDecimal("1.23"), BigDecimal("4.5678"))
+    for (reverse <- List(false, true)) {
+      val first = field("_1", 2)
+      val second = field("_2", 4)
+      val fields = if (reverse) java.util.List.of(second, first) else java.util.List.of(first, second)
+      val schema = Schema.createRecord("Tuple2", null, "scala", false, fields)
+      val bytes = new ByteArrayOutputStream()
+      Using.resource(AvroOutputStream.binary(schema, Encoder[Pair]).to(bytes).build())(_.write(pair))
+      val raw = bytes.toByteArray
+      val result = Using.resource(AvroInputStream.binary[Pair].from(raw).build(schema, schema))(_.iterator.toList)
+      val name = if (reverse) "reordered" else "ordered"
+      println(name + " " + schema + " " + raw.iterator.map(b => f"${b & 255}%02x").mkString(" ") + " -> " + result)
+      val directory = Paths.get(args(0))
+      Files.writeString(directory.resolve(name + ".avsc"), schema.toString + "\n")
+      Files.write(directory.resolve(name + ".bin"), raw)
+    }
+  }
+}

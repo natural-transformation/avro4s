@@ -1,6 +1,6 @@
 package com.sksamuel.avro4s.decoders
 
-import com.sksamuel.avro4s.UnfitEnumException
+import com.sksamuel.avro4s.{StrictDecoding, UnfitEnumException}
 
 import com.sksamuel.avro4s.{AvroTransient, Decoder, DirectDecodingFailure, DirectReader, GenericValueReader}
 import magnolia1.CaseClass
@@ -151,6 +151,8 @@ private[decoders] object DirectRecords {
 
 /** What the record reader does after the value of a field failed to convert. */
 private[decoders] final class RecordFailures[T](ctx: CaseClass[Decoder, T], schema: Schema) extends Serializable {
+  private val strict = StrictDecoding.enabled
+
   /**
     * The default that replaces the failed value of parameter `i`. Without a default, the
     * failure is thrown. A default that cannot be computed is a conversion failure of its own.
@@ -162,6 +164,7 @@ private[decoders] final class RecordFailures[T](ctx: CaseClass[Decoder, T], sche
       // A default must not hide these, see SchemaFieldDecoder.tryDecode.
       case _: (MissingFieldException | UnfitEnumException) => throw failure
       case error if !NonFatal(error) => throw failure
+      case _ if strict || StrictDecoding.enabled => throw failure
       case _ => DirectReader.guard(defaults(i).evaluate()).getOrElse(throw failure)
     }
 

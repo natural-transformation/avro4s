@@ -1,6 +1,7 @@
 package com.sksamuel.avro4s
 
-import org.apache.avro.Schema
+import org.apache.avro.{AvroRuntimeException, Schema}
+import org.apache.avro.specific.SpecificData
 
 import java.nio.ByteBuffer
 import org.apache.avro.generic.{GenericContainer, GenericFixed}
@@ -92,6 +93,22 @@ object TypeGuardedDecoding {
 
   given[T]: TypeGuardedDecoding[T] = new TypeGuardedDecoding[T] :
     override def guard(schema: Schema): PartialFunction[Any, Boolean] = {
-      case v: GenericContainer if v.getSchema.getFullName == schema.getFullName => true
+      case v: GenericContainer if matchesName(schema, v.getSchema.getFullName) => true
+      // Older Avro-generated Java enums expose SCHEMA$ without GenericContainer.
+      // Match the declared enum schema, never an overlapping symbol or ordinal.
+      case v: java.lang.Enum[?] if !v.isInstanceOf[GenericContainer] && matchesJavaEnum(schema, v) => true
+    }
+
+  private def matchesName(schema: Schema, fullName: String): Boolean =
+    if (schema.isUnion) schema.getIndexNamed(fullName) != null
+    else schema.getFullName == fullName
+
+  private def matchesJavaEnum(schema: Schema, value: java.lang.Enum[?]): Boolean =
+    try {
+      val actual = SpecificData.get().getSchema(value.getDeclaringClass)
+      actual.getType == Schema.Type.ENUM && matchesName(schema, actual.getFullName)
+    } catch {
+      // A plain Java enum has no declared Avro schema to identify its branch.
+      case _: AvroRuntimeException => false
     }
 }
