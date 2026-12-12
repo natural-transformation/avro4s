@@ -9,27 +9,55 @@ import org.scalatest.funsuite.AnyFunSuite
 import org.scalatest.matchers.should.Matchers
 import org.scalatest.time.{Millis, Seconds, Span}
 import java.lang.ref.WeakReference
+import scala.jdk.CollectionConverters.*
+
+/** Avro 1.12.2 keys the classic resolver cache by writer, then reader, on the reading thread. */
+private[codecs] object ClassicResolverCache {
+  private val local = {
+    val field = classOf[GenericDatumReader[?]].getDeclaredField("RESOLVER_CACHE")
+    field.setAccessible(true)
+    field.get(null).asInstanceOf[ThreadLocal[java.util.Map[Schema, java.util.Map[Schema, ResolvingDecoder]]]]
+  }
+
+  def cache = local.get()
+
+  // A file reparses its writer schema and the JSON reader wraps each schema in an array.
+  def containsReader(reader: Schema): Boolean = cache.values().asScala.exists { readers =>
+    readers.containsKey(reader) || readers.keySet().asScala.exists { schema =>
+      schema != null && schema.getType == Schema.Type.ARRAY && (schema.getElementType eq reader)
+    }
+  }
+}
 
 class ClassicSchemaRetentionTest extends AnyFunSuite with Matchers with Eventually {
+  import ClassicResolverCache.*
   override implicit val patienceConfig: PatienceConfig = PatienceConfig(Span(10, Seconds), Span(50, Millis))
   private def schema(): Schema = new Schema.Parser().parse(
     """{"type":"record","name":"Node","fields":[{"name":"value","type":"int"},{"name":"next","type":["null","Node"],"default":null}]}""")
   private val bytes = Array[Byte](2, 0)
   private def input = DecoderFactory.get().binaryDecoder(bytes, null)
-  private def cache = {
-    val field = classOf[GenericDatumReader[?]].getDeclaredField("RESOLVER_CACHE")
-    field.setAccessible(true)
-    field.get(null).asInstanceOf[ThreadLocal[java.util.Map[Schema, java.util.Map[Schema, ResolvingDecoder]]]].get()
-  }
 
   test("vanilla classic Avro retains recursive schemas through the cached field order") {
     val s = schema()
     new GenericDatumReader[Any](s, s, new GenericData().setFastReaderEnabled(false)).read(null, input)
     try {
+      containsReader(s) shouldBe true
       val resolver = cache.get(s).get(s)
       resolver.configure(input)
       resolver.readFieldOrder()(1).schema().getTypes.get(1) should be theSameInstanceAs s
     } finally cache.remove(s)
+  }
+
+  test("the cache check detects the JSON reader's array wrapper with a distinct writer") {
+    val reader = schema()
+    val writerArray = Schema.createArray(schema())
+    val readerArray = Schema.createArray(reader)
+    val classic = new GenericDatumReader[Any](writerArray, readerArray, new GenericData().setFastReaderEnabled(false))
+    try {
+      classic.read(null, DecoderFactory.get().binaryDecoder(Array[Byte](0), null))
+      containsReader(reader) shouldBe true
+      containsReader(schema()) shouldBe false
+    } finally cache.remove(writerArray)
   }
 
   test("ReleasingData classic reads and DefaultAwareDatumReader release recursive schemas") {

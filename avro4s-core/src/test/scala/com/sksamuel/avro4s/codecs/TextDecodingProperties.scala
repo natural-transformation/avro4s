@@ -1,7 +1,7 @@
 package com.sksamuel.avro4s.codecs
 
 import com.sksamuel.avro4s.*
-import com.sksamuel.avro4s.decoders.{CharSequenceDecoder, UTF8Decoder, ZeroPaddedStringDecoder}
+import com.sksamuel.avro4s.decoders.{CharSequenceDecoder, StringDecoder, UTF8Decoder, ZeroPaddedStringDecoder}
 import org.apache.avro.Schema
 import org.apache.avro.generic.GenericData
 import org.apache.avro.util.Utf8
@@ -61,7 +61,8 @@ object TextDecodingProperties extends Properties("Text decoder compatibility") {
   property("unsupported values report their type, decoder and offending value") =
     forAll { (n: Long, values: List[Boolean]) =>
       val inputs = List[Any](null, n, values, n.toDouble, values.toArray)
-      List("UTF8Decoder" -> UTF8Decoder, "CharSequenceDecoder" -> CharSequenceDecoder).forall { (name, decoder) =>
+      List("UTF8Decoder" -> UTF8Decoder, "CharSequenceDecoder" -> CharSequenceDecoder,
+        "StringDecoder" -> StringDecoder).forall { (name, decoder) =>
         inputs.forall { input =>
           val kind = if (input == null) "null" else input.getClass.getName
           Try(decoder.decode(string)(input)).failed.toOption.exists {

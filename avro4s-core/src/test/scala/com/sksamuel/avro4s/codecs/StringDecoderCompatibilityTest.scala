@@ -1,7 +1,7 @@
 package com.sksamuel.avro4s.codecs
 
 import com.sksamuel.avro4s.*
-import com.sksamuel.avro4s.decoders.{CharSequenceDecoder, UTF8Decoder, ZeroPaddedStringDecoder}
+import com.sksamuel.avro4s.decoders.{CharSequenceDecoder, MapDecoder, StringDecoder, UTF8Decoder, UUIDDecoder, ZeroPaddedStringDecoder}
 import org.apache.avro.{Schema, SchemaBuilder}
 import org.apache.avro.generic.GenericData
 import org.scalatest.funsuite.AnyFunSuite
@@ -11,6 +11,25 @@ class StringDecoderCompatibilityTest extends AnyFunSuite with Matchers {
   import DirectDecodeSupport.*
 
   private val fixed = SchemaBuilder.fixed("Text").size(8)
+
+  test("opting into fixed unpadding keeps the direct STRING reader") {
+    val string = Schema.create(Schema.Type.STRING)
+    ZeroPaddedStringDecoder.directReader(string) should be theSameInstanceAs StringDecoder.directReader(string)
+  }
+
+  test("opting into fixed unpadding keeps the direct map path for STRING values only") {
+    val schema = Schema.createMap(Schema.create(Schema.Type.STRING))
+    val decoder = new MapDecoder(ZeroPaddedStringDecoder)
+    val ordinary = new MapDecoder(StringDecoder).directReader(schema)
+    decoder.directReader(schema).getClass shouldBe ordinary.getClass
+    val values = Map("text" -> "a\u0000")
+    val bytes = write(Encoder[Map[String, String]], schema, values)
+    direct(decoder, schema, bytes) shouldBe values
+
+    val padded = Schema.createMap(fixed)
+    val fixedBytes = write(Encoder[Map[String, String]], padded, values)
+    direct(decoder, padded, fixedBytes) shouldBe Map("text" -> "a")
+  }
 
   test("fixed strings retain padding by default and remove it only with the opt-in decoder") {
     for (text <- List("", "abc", "é", "日本", "12345678", "a\u0000b", "a\u0000")) {
@@ -58,6 +77,20 @@ class StringDecoderCompatibilityTest extends AnyFunSuite with Matchers {
     for (decoder <- List(UTF8Decoder, CharSequenceDecoder)) {
       val expected = intercept[Avro4sDecodingException](generic(decoder, schema, bytes))
       intercept[Avro4sDecodingException](direct(decoder, schema, bytes)).getMessage shouldBe expected.getMessage
+    }
+  }
+
+  for ((name, decoder) <- List("String" -> StringDecoder, "UUID" -> UUIDDecoder, "zero-padded" -> ZeroPaddedStringDecoder)) {
+    test(s"$name reports an explicit null as a decoding error on generic and direct reads") {
+      val schema = Schema.createUnion(Schema.create(Schema.Type.NULL), Schema.create(Schema.Type.STRING))
+      val bytes = binaryOf(schema, null)
+      val error = intercept[Avro4sDecodingException](generic(decoder, schema, bytes))
+      assert(error.value == null)
+      error.getMessage should include("StringDecoder")
+      error.getMessage should include("null")
+      val directError = intercept[Avro4sDecodingException](direct(decoder, schema, bytes))
+      directError.getMessage shouldBe error.getMessage
+      assert(directError.value == null)
     }
   }
 }

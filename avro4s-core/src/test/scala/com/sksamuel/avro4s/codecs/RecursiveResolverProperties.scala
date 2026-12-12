@@ -20,7 +20,7 @@ object RecursiveResolverProperties extends Properties("Recursive schema resoluti
     private val ignored = """{"name":"ignored","type":"string"}"""
     private def schema(fields: String*): Schema = new Schema.Parser().parse(
       s"""{"type":"record","name":"Node","fields":[${fields.mkString(",")}]}""")
-    private def reader(default: Int) = schema(
+    def reader(default: Int) = schema(
       """{"name":"id","aliases":["value"],"type":"long"}""",
       s"""{"name":"extra","type":"int","default":$default}""", links)
 
@@ -85,27 +85,37 @@ object RecursiveResolverProperties extends Properties("Recursive schema resoluti
         layout.matches(aware.read(null, input(layout.original)), values, 1)
     }
 
-  property("binary, JSON and data files apply aliases, promotions and defaults at every recursive level") =
-    forAll { (head: Int, tail: List[Int], keyed: Boolean) =>
-      val layout = if (keyed) maps else arrays
-      val writer = layout.original
-      val values = head :: tail.take(8)
-      val encoder = Encoder.identity[GenericRecord]
-      given Decoder[GenericRecord] = new Decoder[GenericRecord] {
-        def decode(schema: Schema): Any => GenericRecord = _.asInstanceOf[GenericRecord]
-      }
-      val formats = List(
-        (AvroOutputStream.binary(writer, encoder), AvroInputStream.binary[GenericRecord]),
-        (AvroOutputStream.json(writer, encoder), AvroInputStream.json[GenericRecord]),
-        (AvroOutputStream.data(writer, encoder), AvroInputStream.data[GenericRecord])
-      )
-      formats.forall { (out, in) =>
-        val sink = new ByteArrayOutputStream()
-        Using.resource(out.to(sink).build())(_.write(layout.record(writer, values)))
-        Using.resource(in.from(sink.toByteArray).build(writer, layout.first)) { stream =>
-          val it = stream.iterator
-          layout.matches(it.next(), values, 1) && !it.hasNext
-        }
-      }
+  private def checkStream(format: AvroFormat, layout: Layout, values: List[Int]): Boolean = {
+    val writer = layout.original
+    // A fresh identity isolates this trial from any other writer or reader in Avro's cache.
+    val reader = layout.reader(1)
+    val rows = List(values, ~values.head :: values.reverse)
+    val encoder = Encoder.identity[GenericRecord]
+    given Decoder[GenericRecord] = new Decoder[GenericRecord] {
+      def decode(schema: Schema): Any => GenericRecord = _.asInstanceOf[GenericRecord]
     }
+    val (out, in) = format match {
+      case AvroFormat.Binary => (AvroOutputStream.binary(writer, encoder), AvroInputStream.binary[GenericRecord])
+      case AvroFormat.Json => (AvroOutputStream.json(writer, encoder), AvroInputStream.json[GenericRecord])
+      case AvroFormat.Data => (AvroOutputStream.data(writer, encoder), AvroInputStream.data[GenericRecord])
+    }
+    val sink = new ByteArrayOutputStream()
+    Using.resource(out.to(sink).build())(_.write(rows.map(layout.record(writer, _))))
+    Using.resource(in.from(sink.toByteArray).build(writer, reader)) { stream =>
+      val it = stream.iterator
+      rows.forall { expected =>
+        layout.matches(it.next(), expected, 1) && !ClassicResolverCache.containsReader(reader)
+      } && !it.hasNext
+    }
+  }
+
+  for (format <- AvroFormat.values; fast <- List(false, true)) {
+    property(s"$format resolves aliases, promotion and defaults without caching a recursive reader (fast=$fast)") =
+      forAll { (head: Int, tail: List[Int], keyed: Boolean) =>
+        val previous = GenericData.get.isFastReaderEnabled
+        GenericData.get.setFastReaderEnabled(fast)
+        try checkStream(format, if (keyed) maps else arrays, head :: tail.take(8))
+        finally GenericData.get.setFastReaderEnabled(previous)
+      }
+  }
 }

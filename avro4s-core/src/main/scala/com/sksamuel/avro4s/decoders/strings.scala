@@ -78,6 +78,7 @@ object StringDecoder extends Decoder[String] :
       case b: Array[Byte] => new Utf8(b).toString
       case bytes: ByteBuffer => new Utf8(ByteBufferHelper.asArray(bytes)).toString
       case fixed: GenericFixed => new Utf8(fixed.bytes()).toString
+      case null => throw new Avro4sDecodingException("Unsupported type null for StringDecoder", null)
       case _ => throw new Avro4sDecodingException(s"Unsupported type $string ${string.getClass} for StringDecoder", string)
     }
   }
@@ -181,6 +182,10 @@ object GenericFixedStringDecoder extends Decoder[String] :
   * from zero padding and are removed too. Other schema types retain StringDecoder behavior.
   */
 object ZeroPaddedStringDecoder extends Decoder[String] {
+  override def directReader(schema: Schema): DirectReader[String] =
+    if (schema.getType == Schema.Type.FIXED) super.directReader(schema)
+    else StringDecoder.directReader(schema)
+
   override def decode(schema: Schema): Any => String = {
     val decode = StringDecoder.decode(schema)
     if (schema.getType != Schema.Type.FIXED) decode

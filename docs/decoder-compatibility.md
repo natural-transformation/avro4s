@@ -1,7 +1,7 @@
 # Scalar decoder compatibility
 
 The default 5.x string decoder preserves zero padding in Avro FIXED values.
-Applications that treat trailing zeros as padding can opt in:
+Applications that treat trailing zeros as padding can opt in with a local decoder.
 
 ```scala
 import com.sksamuel.avro4s.Decoder
@@ -11,16 +11,24 @@ given Decoder[String] = ZeroPaddedStringDecoder
 ```
 
 This decoder removes trailing NUL characters only when the prepared schema is
-FIXED. STRING and BYTES keep their original behavior. It works with generic and
-binary reads, retains internal NULs, and does not mutate the input. Avro FIXED does
-not store the original text length, so genuine trailing NULs cannot be distinguished
-from padding: opting in discards both. Do not opt in if trailing NULs carry meaning.
-The ordinary `Decoder[String]` remains unchanged.
+FIXED. It works with generic and binary reads, retains internal NULs and leaves
+the input unchanged. Avro FIXED stores no original text length. Opting in
+discards genuine trailing NULs as well as padding. Keep the default decoder
+if trailing NULs carry meaning.
 
-Unsupported inputs to `UTF8Decoder` and `CharSequenceDecoder`, including null, now
-throw `Avro4sDecodingException` with the decoder name and runtime input type instead
-of `MatchError`. The exception's `value` retains the offending value. Their supported
-representations and successful results are unchanged.
+All other schema types use the ordinary string reader. Plain STRING values
+keep the direct binary path, including as map values.
+
+## Decoding errors
+
+Unsupported inputs to `UTF8Decoder` and `CharSequenceDecoder`, including null,
+now raise `Avro4sDecodingException` with the decoder name and input type.
+These cases previously raised `MatchError`. A null passed to `StringDecoder`
+now raises `Avro4sDecodingException` in place of `NullPointerException`.
+This also applies to `UUIDDecoder` and `ZeroPaddedStringDecoder`, which
+delegate null inputs to `StringDecoder`. The exception's `value` retains the
+offending input. Decoding a nullable value as an `Option` still yields `None`
+for null.
 
 ## Recursive-schema retention
 
@@ -42,9 +50,11 @@ call the existing protected virtual `read`, drain, and always end the allocation
 scope. Consequently subclass field/default hooks remain active. No reflective cache
 clearing or process-wide policy is used in production.
 
-Tests retain the vanilla failure evidence, verify that both fixed paths avoid the
-thread cache and release schemas after their readers are discarded, and cover
-aliases, defaults, numeric promotion, reuse, schema changes and overridden field
-hooks. Existing fast-reader release tests remain applicable.
+Tests exercise binary, JSON and data files with Avro's fast reader both enabled
+and disabled. Each stream reads two recursive records with aliases, defaults
+and numeric promotion. After each record the tests check that the thread cache
+contains neither the reader schema nor the JSON reader's array wrapper.
+Separate tests cover schema release, reader reuse, schema changes and overridden
+field hooks.
 
 Relevant upstream implementation: [GenericDatumReader in Avro 1.12.2](https://github.com/apache/avro/blob/release-1.12.2/lang/java/avro/src/main/java/org/apache/avro/generic/GenericDatumReader.java).
