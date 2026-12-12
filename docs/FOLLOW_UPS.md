@@ -43,6 +43,8 @@ The shared codec properties compare the direct binary paths with Apache
 Avro and the generic codecs. Each change adds cases for its own behavior
 and compatibility. Release migration tests cover existing writer schemas,
 including aliases, defaults, old enum data and JSON record boundaries.
+They also check record conversion after serialization, annotation metadata,
+field mapping and merging schemas.
 
 ## Integration evidence before the ScalaCheck additions
 
