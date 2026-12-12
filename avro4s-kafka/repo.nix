@@ -885,6 +885,14 @@
       url = "https://repo1.maven.org/maven2/org/scala-sbt/compiler-interface/1.12.0/compiler-interface-1.12.0.pom";
       sha256 = "B5CFD5574AD88819D64E3D4B50F909D399BB836BA56883D37EF13D9D13B6C214";
     };
+    "nix-public/org/scala-sbt/test-interface/1.0/test-interface-1.0-sources.jar" = {
+      url = "https://repo1.maven.org/maven2/org/scala-sbt/test-interface/1.0/test-interface-1.0-sources.jar";
+      sha256 = "C314491C9DF4F0BD9DD125EF1D51228D70BD466EE57848DF1CD1B96AEA18A5AD";
+    };
+    "nix-public/org/scala-sbt/test-interface/1.0/test-interface-1.0.jar" = {
+      url = "https://repo1.maven.org/maven2/org/scala-sbt/test-interface/1.0/test-interface-1.0.jar";
+      sha256 = "15F70B38BB95F3002FEC9AEA54030F19BB4ECFBAD64C67424B5E5FEA09CD749E";
+    };
     "nix-public/org/scala-sbt/test-interface/1.0/test-interface-1.0.pom" = {
       url = "https://repo1.maven.org/maven2/org/scala-sbt/test-interface/1.0/test-interface-1.0.pom";
       sha256 = "61BA06A9D0C226E10F048004FCEBFB300FDD9B077D05ED502E9875324C8B762E";
@@ -900,6 +908,18 @@
     "nix-public/org/scala-sbt/util-interface/1.11.5/util-interface-1.11.5.pom" = {
       url = "https://repo1.maven.org/maven2/org/scala-sbt/util-interface/1.11.5/util-interface-1.11.5.pom";
       sha256 = "0DFCEDD4814F3B87A2BC3F60E8103757B3F5424C5C72DDF910FB2BE6EE00E259";
+    };
+    "nix-public/org/scalacheck/scalacheck_3/1.19.0/scalacheck_3-1.19.0-sources.jar" = {
+      url = "https://repo1.maven.org/maven2/org/scalacheck/scalacheck_3/1.19.0/scalacheck_3-1.19.0-sources.jar";
+      sha256 = "1FB5248179D39FBD666FBF2B126E5E102B064ABF322D537F421E0A1A919A022B";
+    };
+    "nix-public/org/scalacheck/scalacheck_3/1.19.0/scalacheck_3-1.19.0.jar" = {
+      url = "https://repo1.maven.org/maven2/org/scalacheck/scalacheck_3/1.19.0/scalacheck_3-1.19.0.jar";
+      sha256 = "18A47BCADCB392D3BC4F56BA871887DA97066E9C6748745F2D08A32EFD44CCE1";
+    };
+    "nix-public/org/scalacheck/scalacheck_3/1.19.0/scalacheck_3-1.19.0.pom" = {
+      url = "https://repo1.maven.org/maven2/org/scalacheck/scalacheck_3/1.19.0/scalacheck_3-1.19.0.pom";
+      sha256 = "02A5EA96BC1186113AD3F04D594C2ECFB289127C13E2A118BABCC8CF77137727";
     };
     "nix-public/org/scalactic/scalactic_3/3.2.20/scalactic_3-3.2.20-sources.jar" = {
       url = "https://repo1.maven.org/maven2/org/scalactic/scalactic_3/3.2.20/scalactic_3-3.2.20-sources.jar";
