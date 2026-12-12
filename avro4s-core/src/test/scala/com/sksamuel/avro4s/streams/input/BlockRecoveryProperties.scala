@@ -1,15 +1,14 @@
 package com.sksamuel.avro4s.streams.input
 
 import com.sksamuel.avro4s.*
-import org.apache.avro.Schema
+import org.apache.avro.{AvroRuntimeException, Schema}
 import org.apache.avro.file.{CodecFactory, DataFileWriter}
-import org.apache.avro.generic.{GenericDatumReader, GenericDatumWriter}
+import org.apache.avro.generic.GenericDatumWriter
 import org.scalacheck.Properties
 import org.scalacheck.Prop.forAll
 
 import java.io.{ByteArrayInputStream, ByteArrayOutputStream, BufferedInputStream}
 import java.nio.ByteBuffer
-import scala.jdk.CollectionConverters.*
 import scala.util.{Failure, Success, Try, Using}
 
 object BlockRecoveryProperties extends Properties("Data file block recovery") {
@@ -85,25 +84,31 @@ object BlockRecoveryProperties extends Properties("Data file block recovery") {
       }
     }
 
-  property("EOF within a count, size, payload or sync marker reports one terminal error") =
-    forAll { (prefix: List[Int], seed: Int, compress: Boolean, buffered: Boolean) =>
-      val first = (0 :: prefix).map(_.toString)
+  property("cuts in block framing never duplicate data and detectable truncation reports one terminal error") =
+    forAll { (seed: Int, equalCounts: Boolean, compress: Boolean, buffered: Boolean) =>
       // Counts at least 64 need two bytes in Avro's zig-zag encoding.
       val second = List.tabulate(64 + Math.floorMod(seed, 100))(i => s"$seed-$i")
+      // Exercise stale-buffer replay deliberately, including multi-byte counts.
+      val first = List.tabulate(if (equalCounts) second.size else 1 + Math.floorMod(seed, 63))(_.toString)
       val (bytes, ends) = file(List(first, second).map(_.map(s => Some(s))), compress)
       val boundary = ends.head
       val cut = boundary + 1 + Math.floorMod(seed, bytes.length - boundary - 1)
-      List(boundary, boundary + 1, boundary + 2, cut, bytes.length - 1, bytes.length).distinct.forall { end =>
-        val raw = new ByteArrayInputStream(bytes.take(end))
-        val source = if (buffered) new BufferedInputStream(raw, 17) else raw
-        Using.resource(AvroInputStream.data[String].from(source).build) { in =>
-          val remaining = in.tryIterator
-          val rows = remaining.take(first.length).toList
-          val tail = remaining.take(second.length + 1).toList
-          rows == first.map(Success(_)) && !in.iterator.hasNext &&
-            (if (end == boundary) tail.isEmpty
-             else if (end == bytes.length) tail == second.map(Success(_))
-             else tail.size == 1 && tail.head.isFailure)
+      val cuts = List(boundary, boundary + 1, boundary + 2, boundary + 3, cut, bytes.length - 1, bytes.length).distinct
+      List(true, false).forall { inspect =>
+        cuts.forall { end =>
+          val raw = new ByteArrayInputStream(bytes.take(end))
+          val source = if (buffered) new BufferedInputStream(raw, 17) else raw
+          Using.resource(new AvroDataInputStream[String](source, None, None, inspect)) { in =>
+            val remaining = in.tryIterator
+            val rows = remaining.take(first.length).toList
+            val tail = remaining.take(second.length + 1).toList
+            // Only a count that never terminates is indistinguishable from EOF in the fallback.
+            val partialCount = end == boundary + 1
+            rows == first.map(Success(_)) && !in.iterator.hasNext &&
+              (if (end == boundary || (partialCount && !inspect)) tail.isEmpty
+               else if (end == bytes.length) tail == second.map(Success(_))
+               else tail.size == 1 && tail.head.failed.toOption.exists(_.isInstanceOf[AvroRuntimeException]))
+          }
         }
       }
     }
@@ -115,8 +120,8 @@ object BlockRecoveryProperties extends Properties("Data file block recovery") {
       val (bytes, _) = file(blocks, compress)
       List(false, true).forall { enabled =>
         val source = new ByteArrayInputStream(bytes)
-        Using.resource(new CheckedDataFileStream[Any](source, new GenericDatumReader[Any](), enabled)) { reader =>
-          reader.checksFraming == enabled && reader.iterator().asScala.map(_.toString).toList == strings
+        Using.resource(new AvroDataInputStream[String](source, None, None, enabled)) { in =>
+          in.iterator.toList == strings
         }
       }
     }

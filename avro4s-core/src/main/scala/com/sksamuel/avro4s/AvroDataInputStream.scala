@@ -5,7 +5,7 @@ import java.io.{IOException, InputStream}
 import com.sksamuel.avro4s.decoders.FieldSchemas
 
 import org.apache.avro.{AvroRuntimeException, Schema}
-import org.apache.avro.io.{BinaryDecoder, DatumReader, DecoderFactory}
+import org.apache.avro.io.{BinaryDecoder, DatumReader}
 
 import scala.util.{Failure, Success, Try}
 import scala.util.control.NonFatal
@@ -32,10 +32,14 @@ import scala.util.control.NonFatal
   * @param readerSchema the schema to resolve the data to, usually AvroSchema[T]. Optional.
   * @param decoder      a mapping from the base avro type to an instance of T
   */
-class AvroDataInputStream[T](in: InputStream,
-                             writerSchema: Option[Schema],
-                             readerSchema: Option[Schema])
-                            (using decoder: Decoder[T]) extends AvroInputStream[T] {
+class AvroDataInputStream[T] private[avro4s] (in: InputStream,
+                                             writerSchema: Option[Schema],
+                                             readerSchema: Option[Schema],
+                                             inspectFraming: Boolean)
+                                            (using decoder: Decoder[T]) extends AvroInputStream[T] {
+
+  def this(in: InputStream, writerSchema: Option[Schema], readerSchema: Option[Schema])(using decoder: Decoder[T]) =
+    this(in, writerSchema, readerSchema, inspectFraming = true)
 
   def this(in: InputStream, maybeWriterSchemaReaderSchema: Option[(Schema, Schema)])(using decoder: Decoder[T]) =
     this(in, maybeWriterSchemaReaderSchema.map(_._1), maybeWriterSchemaReaderSchema.map(_._2))
@@ -47,7 +51,7 @@ class AvroDataInputStream[T](in: InputStream,
   // Reads T straight from each block when the file's schema equals the reader schema.
   // It wraps the generic reader and uses it for everything else. See DirectDataFileReader.
   private val directReader = new DirectDataFileReader[T](datumReader, readerSchema, decoder)
-  private val dataFileReader = new CheckedDataFileStream[Any](in, directReader)
+  private val dataFileReader = new CheckedDataFileStream[Any](in, directReader, inspectFraming)
 
   // With a reader schema, prepare once, right after the header is read.
   // The direct reader replaces the decode function when it applies, so the decoder
@@ -81,6 +85,8 @@ class AvroDataInputStream[T](in: InputStream,
   // Avro validates and decompresses whole blocks. We own the datum position inside
   // each block, so a failed read never prevents advancing to the next physical block.
   // All iterator views share this state and the prefetched value in Values.
+  // The hand-written iterator avoids Iterator.unfold's state and Option per
+  // record. Only tryIterator needs a Try. hasNext decodes and next returns it.
   private final class Values extends Iterator[Try[T]] {
     private var ended = false
     private var block: BinaryDecoder = null
@@ -133,10 +139,8 @@ class AvroDataInputStream[T](in: InputStream,
         val found = try {
           if (!dataFileReader.hasNext) false
           else {
-            val bytes = dataFileReader.nextBlock()
+            block = dataFileReader.nextBlockDecoder()
             remaining = dataFileReader.getBlockCount
-            block = DecoderFactory.get().binaryDecoder(
-              bytes.array(), bytes.arrayOffset() + bytes.position(), bytes.remaining(), null)
             true
           }
         } catch { case NonFatal(error) =>

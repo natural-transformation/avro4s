@@ -2,9 +2,10 @@ package com.sksamuel.avro4s
 
 import java.io.{IOException, InputStream}
 import java.lang.reflect.Field
+import java.nio.ByteBuffer
 import org.apache.avro.AvroRuntimeException
 import org.apache.avro.file.DataFileStream
-import org.apache.avro.io.{BinaryDecoder, DatumReader}
+import org.apache.avro.io.{BinaryDecoder, DatumReader, DecoderFactory}
 import scala.util.control.NonFatal
 
 /** Checks Avro's buffered block boundary without replacing its parser or decompressor. */
@@ -14,8 +15,31 @@ private[avro4s] final class CheckedDataFileStream[T](in: InputStream, reader: Da
   private val access = if (inspectFraming) CheckedDataFileStream.access else None
   private[avro4s] def checksFraming: Boolean = access.isDefined
 
+  private var previousBuffer: ByteBuffer = null
+  private var blockDecoder: BinaryDecoder = null
+
+  private def truncatedHeader(cause: Throwable = null): AvroRuntimeException =
+    new AvroRuntimeException(new IOException("The file is likely corrupted or truncated inside a block header", cause))
+
+  /** Called only at a block boundary, after hasNext has reported a block. */
+  def nextBlockDecoder(): BinaryDecoder = {
+    // EOF inside the size leaves the new count but the previous block in Avro.
+    // Different counts make nextBlock reject the position. Equal counts can
+    // return the old buffer. A real block has a fresh view, even for equal data
+    // or a reused backing array, so compare the objects by identity.
+    val bytes = try nextBlock() catch {
+      case e: IllegalStateException => throw truncatedHeader(e)
+    }
+    if (bytes == null || (bytes eq previousBuffer)) throw truncatedHeader()
+    previousBuffer = bytes
+    blockDecoder = DecoderFactory.get().binaryDecoder(
+      bytes.array(), bytes.arrayOffset() + bytes.position(), bytes.remaining(), blockDecoder)
+    blockDecoder
+  }
+
   override def hasNext: Boolean = access match {
-    // Restricted runtimes or other Avro versions retain the previous public-API check.
+    // Without field access, ask again after EOF. Avro can return false for a
+    // truncated block, then true because records in that block are still due.
     case None => super.hasNext || {
       if (super.hasNext) throw new AvroRuntimeException("The file is likely corrupted or truncated")
       false
@@ -29,7 +53,7 @@ private[avro4s] final class CheckedDataFileStream[T](in: InputStream, reader: Da
           val datum = fields.datum(this)
           if (found) {
             if (remaining < 0) throw new IOException(s"Block count is negative: $remaining")
-            if (datum == null) throw new IOException("The file is likely corrupted or truncated inside a block header")
+            if (datum == null) throw truncatedHeader()
             return true
           }
           if (!startedBlock && remaining == 0) return false

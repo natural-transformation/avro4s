@@ -2,7 +2,7 @@ package com.sksamuel.avro4s.streams.input
 
 import com.sksamuel.avro4s.*
 import com.sksamuel.avro4s.codecs.DirectDecodeSupport.*
-import org.apache.avro.Schema
+import org.apache.avro.{AvroRuntimeException, Schema}
 import org.apache.avro.file.{CodecFactory, DataFileWriter}
 import org.apache.avro.generic.{GenericDatumReader, GenericDatumWriter, GenericRecord}
 import org.scalatest.funsuite.AnyFunSuite
@@ -73,7 +73,68 @@ class DataFileRecoveryTest extends AnyFunSuite with Matchers {
     }
   }
 
-  test("a count cut off after a continuation byte is a failure, while complete boundaries are EOF") {
+  test("a truncated block size never replays the previous block, even with the same record count") {
+    val expected = List("1", "2", "3", "4").map(value => Success(Row(value)))
+    for (codec <- List(CodecFactory.nullCodec(), CodecFactory.deflateCodec(6))) {
+      val prefix = file(codec, Seq(row("1"), row("2")), Seq(row("3"), row("4")))
+      // A third block with count 2 or 3, followed by no size or a size without its final byte.
+      for (inspect <- List(false, true); count <- List(2, 3); partial <- List(false, true)) {
+        val header = Array((2 * count).toByte) ++ (if (partial) Array(0x80.toByte) else Array.emptyByteArray)
+        val source = new ByteArrayInputStream(prefix ++ header)
+        withClue(s"inspect=$inspect, count=$count, partial=$partial: ") {
+          Using.resource(new AvroDataInputStream[Row](source, None, None, inspect)(using decoder)) { in =>
+            val results = in.tryIterator.take(8).toList
+            results.take(4) shouldBe expected
+            results.drop(4) should have size 1
+            val failure = results.last.failed.get
+            failure shouldBe an[AvroRuntimeException]
+            failure.getMessage should include("truncated inside a block header")
+            in.iterator.hasNext shouldBe false
+            in.tryIterator.hasNext shouldBe false
+          }
+        }
+      }
+    }
+  }
+
+  test("identical consecutive blocks remain distinct, including after a damaged block") {
+    val repeated = Seq(row("same"), row("same"))
+    for (codec <- List(CodecFactory.nullCodec(), CodecFactory.deflateCodec(6)); inspect <- List(false, true)) {
+      val large = "x" * 2048
+      val bytes = file(codec, Seq(row(large)), repeated, Seq(Array[Byte](1), row("lost")), repeated, repeated)
+      Using.resource(new AvroDataInputStream[Row](new ByteArrayInputStream(bytes), None, None, inspect)(using decoder)) { in =>
+        val results = in.tryIterator.take(12).toList
+        results.take(3) shouldBe List(large, "same", "same").map(s => Success(Row(s)))
+        results(3).isFailure shouldBe true
+        results(4).failed.get.asInstanceOf[SkippedDataFileRecordsException].skippedRecords shouldBe 1L
+        results.drop(5) shouldBe List.fill(4)(Success(Row("same")))
+        in.iterator.hasNext shouldBe false
+      }
+    }
+  }
+
+  test("a truncated size after a skipped-record notice throws once and ends both iterator views") {
+    val damaged = Seq(row("kept"), Array[Byte](1), row("lost"))
+    // Same count as the damaged block, followed by an unfinished size.
+    val bytes = file(CodecFactory.nullCodec(), damaged) ++ Array[Byte](6, 0x80.toByte)
+    val reader = new Schema.Parser().parse(schema.toString)
+    reader.addProp("force-resolution", "true")
+    for (inspect <- List(false, true)) {
+      val source = new FilterInputStream(new ByteArrayInputStream(bytes)) {}
+      Using.resource(new AvroDataInputStream[Row](source, None, Some(reader), inspect)(using decoder)) { in =>
+        in.iterator.next() shouldBe Row("kept")
+        in.tryIterator.next().isFailure shouldBe true
+        intercept[SkippedDataFileRecordsException](in.iterator.next()).skippedRecords shouldBe 1L
+        in.iterator.hasNext shouldBe true
+        in.tryIterator.hasNext shouldBe true
+        intercept[AvroRuntimeException](in.iterator.next()).getMessage should include("truncated inside a block header")
+        in.tryIterator.hasNext shouldBe false
+        in.iterator.hasNext shouldBe false
+      }
+    }
+  }
+
+  test("a partial count is detectable with framing inspection, while complete boundaries are EOF") {
     val bytes = file(CodecFactory.nullCodec(), Seq(row("first")), Seq.fill(70)(row("x")))
     val marker = bytes.takeRight(16)
     val boundaries = (16 to bytes.length).filter(end => bytes.slice(end - 16, end).sameElements(marker))
@@ -81,17 +142,17 @@ class DataFileRecoveryTest extends AnyFunSuite with Matchers {
     val secondBlock = boundaries(1)
     (bytes(secondBlock) & 0x80) shouldBe 0x80
     for (length <- Seq(boundaries.head, secondBlock, secondBlock + 1, bytes.length);
-         buffered <- List(false, true)) {
+         buffered <- List(false, true); inspect <- List(true, false)) {
       val cut = bytes.take(length)
       // A wrapper hides ByteArrayInputStream's known remaining length.
       val source = if (buffered) new FilterInputStream(new ByteArrayInputStream(cut)) {} else new ByteArrayInputStream(cut)
-      Using.resource(AvroInputStream.data[Row](using decoder).from(source).build) { stream =>
+      Using.resource(new AvroDataInputStream[Row](source, None, None, inspect)(using decoder)) { stream =>
         val results = stream.tryIterator.take(100).toList
-        if (length == secondBlock + 1) {
+        if (length == secondBlock + 1 && inspect) {
           results.head shouldBe Success(Row("first"))
           results.last.failed.get.getMessage should include("corrupted or truncated")
           results should have size 2
-        } else results.map(_.get).size shouldBe (if (length == boundaries.head) 0 else if (length == secondBlock) 1 else 71)
+        } else results.map(_.get).size shouldBe (if (length == boundaries.head) 0 else if (length <= secondBlock + 1) 1 else 71)
         stream.tryIterator.hasNext shouldBe false
       }
     }
@@ -129,9 +190,9 @@ class DataFileRecoveryTest extends AnyFunSuite with Matchers {
 
   test("the public-API fallback cannot identify an incomplete count and does not invent an EOF error") {
     val bytes = file(CodecFactory.nullCodec()) ++ Array[Byte](0x80.toByte)
-    Using.resource(new CheckedDataFileStream[Any](new ByteArrayInputStream(bytes),
-      new GenericDatumReader[Any](), inspectFraming = false)) { reader =>
-      reader.hasNext shouldBe false
+    Using.resource(new AvroDataInputStream[Row](new ByteArrayInputStream(bytes), None, None,
+      inspectFraming = false)(using decoder)) { stream =>
+      stream.tryIterator.hasNext shouldBe false
     }
     Using.resource(read(bytes)) { stream =>
       stream.tryIterator.next().failed.get.getMessage should include("corrupted or truncated")

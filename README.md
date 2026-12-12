@@ -176,6 +176,11 @@ from the stored value alone.
 Check [decimal defaults](docs/decimal-defaults.md) before upgrading a reader schema.
 A default that exceeds its precision after rounding now fails during schema derivation.
 
+**Damaged data files.** If a damaged record prevents locating the next one, `tryIterator`
+reports the failure and then one `SkippedDataFileRecordsException` if records remain in
+that block. Reading resumes at the next block. With `iterator`, catch each exception to continue.
+See [data-file recovery](docs/data-file-recovery.md) for terminal errors and truncation limits.
+
 See [decoder compatibility](docs/decoder-compatibility.md) for opt-in removal of trailing
 NULs from FIXED strings with `ZeroPaddedStringDecoder` and the new
 `Avro4sDecodingException` errors for unsupported text inputs.
