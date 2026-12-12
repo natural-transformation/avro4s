@@ -62,4 +62,10 @@ class SchemaDefaultResolutionTest extends AnyFunSuite with Matchers {
     schema.getField("data").schema().getTypes.get(0).getType shouldBe Schema.Type.NULL
     read[OptionalFixed](schema).data.get shouldBe Array[Byte](1, 2, 3, 4)
   }
+
+  test("an explicit converter takes precedence over decimal default validation") {
+    val decimal = LogicalTypes.decimal(8, 2).addToSchema(Schema.create(Schema.Type.BYTES))
+    given SchemaFor[BigDecimal] = SchemaFor[BigDecimal](decimal, _ => Array[Byte](42))
+    AvroSchema[TooLarge].getField("amount").defaultVal() shouldBe Array[Byte](42)
+  }
 }

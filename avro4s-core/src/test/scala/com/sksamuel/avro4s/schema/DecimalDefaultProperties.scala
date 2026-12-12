@@ -1,6 +1,7 @@
 package com.sksamuel.avro4s.schema
 
 import com.sksamuel.avro4s.*
+import com.sksamuel.avro4s.avroutils.SchemaHelper
 import org.apache.avro.{AvroTypeException, LogicalTypes, Schema, SchemaBuilder}
 import org.apache.avro.generic.{GenericDatumReader, GenericFixed, GenericRecord}
 import org.apache.avro.io.DecoderFactory
@@ -79,4 +80,24 @@ object DecimalDefaultProperties extends Properties("Decimal defaults") {
   property("string storage retains scale and text") = forAll(amounts) { case (_, _, value) =>
     DefaultResolver(value, BigDecimals.AsString.schema) == value.toString
   }
+
+  property("raw byte buffers remain binary defaults under a decimal logical type") =
+    forAll(Gen.choose(-99999999, 99999999)) { n =>
+      val target = decimal(8, 2, fixed = false)
+      val raw = BigInt(n).toByteArray
+      resolve(target, DefaultResolver(ByteBuffer.wrap(raw), target)).sameElements(raw)
+    }
+
+  property("only a single fixed decimal without a bytes alternative moves before null") =
+    forAll(Gen.choose(1, 16), Gen.alphaNumStr) { (size, suffix) =>
+      val nullable = Schema.create(Schema.Type.NULL)
+      val plain = Schema.createFixed("Plain" + suffix, null, "example", size)
+      val amount = decimal(8, 2, fixed = true)
+      val original = Schema.createUnion(nullable, plain)
+      val ambiguous = Schema.createUnion(nullable, amount, plain)
+      val optional = Schema.createUnion(nullable, amount)
+      SchemaHelper.moveDefaultToHead(original, new Array[Byte](size)) == original &&
+        SchemaHelper.moveDefaultToHead(ambiguous, new Array[Byte](16)) == ambiguous &&
+        SchemaHelper.moveDefaultToHead(optional, new Array[Byte](16)) == Schema.createUnion(amount, nullable)
+    }
 }
