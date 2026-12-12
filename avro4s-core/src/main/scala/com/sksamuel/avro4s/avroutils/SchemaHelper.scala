@@ -144,7 +144,7 @@ object SchemaHelper {
   /**
     * Requires a UNION schema and will attempt to find a subschema that
     * matches the default value type. If one matches it will move that
-    * schema to the head, as required by the spec.
+    * schema to the head for compatibility with older readers.
     */
   def moveDefaultToHead(schema: Schema, default: Any): Schema = {
     if (schema.getType != Schema.Type.UNION)
@@ -158,8 +158,11 @@ object SchemaHelper {
       case _: Boolean => Schema.Type.BOOLEAN
       case _: Float => Schema.Type.FLOAT
       case _: Double => Schema.Type.DOUBLE
+      // Preserve the wire indices of existing non-decimal fixed unions.
       case _: Array[Byte] if schema.getIndexNamed("bytes") == null &&
-          schema.getTypes.asScala.count(_.getType == Schema.Type.FIXED) == 1 => Schema.Type.FIXED
+          schema.getTypes.asScala.count(_.getType == Schema.Type.FIXED) == 1 &&
+          schema.getTypes.asScala.exists(_.getLogicalType.isInstanceOf[org.apache.avro.LogicalTypes.Decimal]) =>
+        Schema.Type.FIXED
       case _: Array[Byte] => Schema.Type.BYTES
       case _: GenericData.EnumSymbol => Schema.Type.ENUM
       case _: java.util.Collection[_] => Schema.Type.ARRAY

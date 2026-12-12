@@ -11,6 +11,8 @@ object SchemaDefaultResolutionTest {
   case class Price(id: Int, amount: BigDecimal = BigDecimal("-2.5"))
   case class OptionalPrice(id: Int, amount: Option[BigDecimal] = Some(BigDecimal("-2.5")))
   case class TooLarge(amount: BigDecimal = BigDecimal("1000000.00"))
+  case class OptionalFixed(id: Int, data: Option[Array[Byte]] = Some(Array[Byte](1, 2, 3, 4)))
+  case class Omitted(@AvroNoDefault amount: BigDecimal = BigDecimal("1000000.00"))
 }
 
 class SchemaDefaultResolutionTest extends AnyFunSuite with Matchers {
@@ -47,6 +49,17 @@ class SchemaDefaultResolutionTest extends AnyFunSuite with Matchers {
   }
 
   test("out-of-precision decimal defaults fail during schema derivation") {
-    intercept[AvroTypeException](AvroSchema[TooLarge])
+    val error = intercept[AvroTypeException](AvroSchema[TooLarge])
+    error.getMessage should include("TooLarge.amount")
+    error.getMessage should include("precision")
+    error.getCause shouldBe a[AvroTypeException]
+    AvroSchema[Omitted].getField("amount").hasDefaultValue shouldBe false
+  }
+
+  test("non-decimal fixed defaults retain their null-first union and read the original bytes") {
+    given SchemaFor[Array[Byte]] = SchemaFor[Array[Byte]](Schema.createFixed("Four", null, "p", 4))
+    val schema = AvroSchema[OptionalFixed]
+    schema.getField("data").schema().getTypes.get(0).getType shouldBe Schema.Type.NULL
+    read[OptionalFixed](schema).data.get shouldBe Array[Byte](1, 2, 3, 4)
   }
 }

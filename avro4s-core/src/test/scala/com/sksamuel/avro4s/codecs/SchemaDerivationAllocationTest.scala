@@ -90,6 +90,7 @@ object SchemaDerivationAllocationFixtures {
   *
   * Expectations predate the allocation work, except the repaired decimal
   * default (1.23 at scale 2 is the byte 123, represented by "{").
+  * The derived schema must stay byte-for-byte the same JSON.
   * Each derived summon sits in its own test body; the compiler expands the
   * whole derivation inline at every summon.
   */
