@@ -21,8 +21,8 @@ object SchemaMigrationProperties extends Properties("Schema migration") {
   private given Decoder[AliasedCustomer] = Decoder.derived[AliasedCustomer]
   private val records = ToRecord[PersonV1](old)(using encoder)
   private val migrated = FromRecord[PersonV3](current)
-  private val name = Gen.oneOf(Gen.alphaNumStr, Gen.oneOf("", "\n", "a\\b", "quote\"", "ありがとう", "🪁"))
-  private val people = Gen.choose(1, 8).flatMap(n => Gen.listOfN(n, name.map(PersonV1(_))))
+  private val names = Gen.oneOf(Gen.alphaNumStr, Gen.oneOf("", "\n", "a\\b", "quote\"", "ありがとう", "🪁"))
+  private val people = Gen.choose(1, 8).flatMap(n => Gen.listOfN(n, names.map(PersonV1(_))))
 
   private def write[T](builder: AvroOutputStreamBuilder[T], values: List[T]): Array[Byte] = {
     val bytes = new ByteArrayOutputStream()
