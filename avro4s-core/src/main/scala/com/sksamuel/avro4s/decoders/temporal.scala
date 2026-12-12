@@ -62,14 +62,14 @@ trait TemporalDecoders:
       val toNanosFactor = schema.getLogicalType match {
         case _: TimeMicros => 1000L
         case _: TimeMillis => 1000000L
-        case NanosOfTheDayLogicalType => 1L
+        case _ if NanosOfTheDayLogicalType.matches(schema) => 1L
         case _ => throw new Avro4sConfigurationException(s"Unsupported logical type for LocalTime: ${schema}")
       }
 
       { value =>
         value match {
-          case l: Long => LocalTime.ofNanoOfDay(l * toNanosFactor)
-          case i: Int => LocalTime.ofNanoOfDay(i.toLong * toNanosFactor)
+          case l: Long => LocalTime.ofNanoOfDay(Math.multiplyExact(l, toNanosFactor))
+          case i: Int => LocalTime.ofNanoOfDay(Math.multiplyExact(i.toLong, toNanosFactor))
         }
       }
     }
@@ -108,7 +108,7 @@ private abstract class TemporalWithLogicalTypeDecoder[T] extends Decoder[T] {
         case i: Int => ofEpochSeconds(i / 1000000, i % 1000000 * 1000)
       }
 
-      case TimestampNanosLogicalType => {
+      case _ if TimestampNanosLogicalType.matches(schema) => {
         case l: Long => ofEpochSeconds(l / 1000000000, l % 1000000000)
         case other =>
           throw new Avro4sConfigurationException(s"Unsupported type for timestamp nanos ${other.getClass.getName}")
@@ -135,7 +135,7 @@ private abstract class TemporalWithLogicalTypeDecoder[T] extends Decoder[T] {
         val l = in.readLong()
         DirectReader.guard(ofEpochSeconds(l / 1000000, l % 1000000 * 1000))
       }
-      case TimestampNanosLogicalType => DirectReader.of { in =>
+      case _ if TimestampNanosLogicalType.matches(schema) => DirectReader.of { in =>
         val l = in.readLong()
         DirectReader.guard(ofEpochSeconds(l / 1000000000, l % 1000000000))
       }
