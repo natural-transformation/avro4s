@@ -195,7 +195,9 @@ class SchemaFieldDecoder[T](param: magnolia1.CaseClass.Param[Decoder, T], schema
       val found = SchemaFieldDecoder.find(known, other)
       if (found != null) found
       else {
-        val decode = prepareOther(other)
+        // A lazy element can be forced after its strict scope ends, or a compatible
+        // decoder can first see this writer under a strict caller. Cache our own policy.
+        val decode = StrictDecoding.withPolicy(strict)(prepareOther(other))
         otherDecoders = ((other, decode) :: known).take(SchemaFieldDecoder.MaxOtherDecoders)
         decode
       }

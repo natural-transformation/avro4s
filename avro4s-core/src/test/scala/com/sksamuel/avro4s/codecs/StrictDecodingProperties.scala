@@ -3,7 +3,7 @@ package com.sksamuel.avro4s.codecs
 import com.sksamuel.avro4s.*
 import org.apache.avro.{Schema, SchemaBuilder}
 import org.apache.avro.generic.GenericData
-import org.scalacheck.{Gen, Properties}
+import org.scalacheck.{Arbitrary, Gen, Properties}
 import org.scalacheck.Prop.forAll
 
 import java.util.UUID
@@ -12,7 +12,7 @@ import scala.util.{Failure, Success, Try, Using}
 
 object StrictDecodingProperties extends Properties("Strict decoding") {
   import DirectDecodeSupport.*
-  import StrictDecodingTest.{Nested, Only, Text, Value, defaultId}
+  import StrictDecodingTest.{Deferred, Nested, NullableByte, NullableFlag, Only, Text, Value, defaultId}
 
   private val nested = AvroSchema[Nested]
   private val item = nested.getField("values").schema().getElementType
@@ -47,6 +47,27 @@ object StrictDecodingProperties extends Properties("Strict decoding") {
   private val sequence = Decoder[Seq[Value]]
   private val array = Schema.createArray(item)
 
+  private val deferred = Decoder[Deferred]
+
+  property("shared record converters keep lazy results independent of call order") =
+    forAll(ids, Arbitrary.arbitrary[Boolean]) { (prefix, strictFirst) =>
+      val from = FromRecord[Deferred](nested)(using deferred)
+      val checked = new Decoder[Deferred] {
+        def decode(s: Schema): Any => Deferred = row => from.from(row.asInstanceOf[GenericData.Record])
+      }.strict.decode(nested)
+      val values = LazyList.from(prefix.map(id => recordOf(item, "id" -> id.toString))) :+
+        recordOf(item, "id" -> "invalid")
+      val record = recordOf(nested, "values" -> values)
+      val modes = List(strictFirst, !strictFirst, strictFirst)
+      val results = modes.map(mode => if (mode) checked(record) else from.from(record))
+      // Force the values only after every call, including the first cache misses.
+      results.zip(modes).forall { (result, mode) =>
+        result.values.take(prefix.size).toList == prefix.map(Value(_)) &&
+          (if (mode) Try(result.values.last).failed.toOption.exists(_.isInstanceOf[IllegalArgumentException])
+           else result.values.last == Value(defaultId))
+      }
+    }
+
   property("lazy elements retain the policy after the decoder returns") = forAll(ids) { prefix =>
     val rows = LazyList.from(prefix.map(id => recordOf(item, "id" -> id.toString))) :+
       recordOf(item, "id" -> "bad")
@@ -76,6 +97,26 @@ object StrictDecodingProperties extends Properties("Strict decoding") {
     forAll { (flag: Option[Boolean], number: Option[Byte]) =>
       checkNulls(Schema.Type.BOOLEAN, Decoder[Boolean].map(identity), flag, false, flag) &&
         checkNulls(Schema.Type.INT, Decoder[Byte], number.map(_.toInt), 0.toByte, number)
+    }
+
+  // The declared element lacks this field. Its decoder is prepared only when
+  // a lazy record with a newer writer schema is forced outside the strict call.
+  private val empty = SchemaBuilder.record("Earlier").fields().endRecord()
+  private val flags = Decoder[Seq[NullableFlag]].strict.decode(Schema.createArray(empty))
+  private val octets = Decoder[Seq[NullableByte]].strict.decode(Schema.createArray(empty))
+
+  property("late writer schemas preserve strict null checks for Boolean and Byte") =
+    forAll { (flag: Boolean, n: Byte) =>
+      def rows(field: String, kind: Schema.Type, value: Any) = {
+        val union = Schema.createUnion(Schema.create(Schema.Type.NULL), Schema.create(kind))
+        val writer = SchemaBuilder.record("Later").fields().name(field).`type`(union).noDefault().endRecord()
+        LazyList(recordOf(writer, field -> value), recordOf(writer, field -> null))
+      }
+      val bools = flags(rows("flag", Schema.Type.BOOLEAN, flag))
+      val bytes = octets(rows("value", Schema.Type.INT, n.toInt))
+      bools.head == NullableFlag(flag) && bytes.head == NullableByte(n) &&
+        Try(bools.last).failed.toOption.exists(_.isInstanceOf[Avro4sDecodingException]) &&
+        Try(bytes.last).failed.toOption.exists(_.isInstanceOf[Avro4sDecodingException])
     }
 
   case class Evolved(@AvroAlias("old") id: Int, note: Option[String], revision: Int = 1,

@@ -33,8 +33,19 @@ record handlers also remember strictness, so lazy Scala collections retain it wh
 their elements are forced after the call returns. Apply the
 wrapper at the root: it does not propagate to asynchronous work started by a custom
 decoder, or change recovery performed outside the wrapped call. Existing record
-codecs check the policy at preparation and on failure; Boolean and Byte decoders
+codecs check the policy at preparation and on failure. Boolean and Byte decoders
 also check it for explicit null inputs.
+
+When a record introduces a new writer field schema, its cached field decoder
+is prepared under the owning record decoder's policy. A stream that relies on
+the data-file header also keeps the policy it had when opened. This prevents
+a strict first read from changing later compatible reads, and lets a strict
+lazy element prepare its fields after the original call has returned.
+
+`FromRecord` and the prepared decoders used by Kafka can be called from both
+policies. They prepare separate functions lazily for each policy in use.
+The thread-local marker restores its previous value, including after an
+exception. Only a Boolean or null can remain in the thread-local entry.
 
 Two record fixes apply in both modes. `@AvroTransient(useDefault = true)` now uses
 the same default evaluator as ordinary missing fields, so a supported Scala default

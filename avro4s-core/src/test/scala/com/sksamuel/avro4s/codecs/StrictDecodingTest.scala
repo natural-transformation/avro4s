@@ -13,6 +13,7 @@ object StrictDecodingTest {
   val defaultId: UUID = UUID.fromString("00000000-0000-0000-0000-000000000001")
   case class Value(id: UUID = defaultId)
   case class Nested(values: List[Value] = Nil)
+  case class Deferred(values: Seq[Value])
   case class Count(value: Int = 99)
   case class Text(value: String)
   case class NullableFlag(flag: Boolean = true)
@@ -108,6 +109,94 @@ class StrictDecodingTest extends AnyFunSuite with Matchers {
     values shouldBe a[LazyList[?]]
     intercept[IllegalArgumentException](values.head)
     compatible.decode(arraySchema)(LazyList(bad)).head shouldBe Value()
+  }
+
+  private val earlier = SchemaBuilder.record("Nested").fields().endRecord()
+  private val later = AvroSchema[Nested]
+  private def evolvedRow = recordOf(later, "values" -> java.util.List.of(bad))
+
+  test("a strict lazy element prepares a newly encountered writer field in strict mode") {
+    val read = Decoder[Seq[Nested]].strict.decode(Schema.createArray(earlier))
+    val rows = read(LazyList(evolvedRow))
+    intercept[IllegalArgumentException](rows.head)
+    compatible.decode(schema)(bad) shouldBe Value()
+  }
+
+  test("a strict caller cannot change the cached policy of a compatible field decoder") {
+    val read = Decoder[Nested].decode(earlier)
+    val shared = new Decoder[Nested] {
+      def decode(s: Schema): Any => Nested = read
+    }
+    val checked = shared.strict.decode(earlier)
+    intercept[IllegalArgumentException](checked(evolvedRow))
+    read(evolvedRow) shouldBe Nested(List(Value()))
+    intercept[IllegalArgumentException](checked(evolvedRow))
+  }
+
+  test("a failed late preparation restores the enclosing strict policy") {
+    val failure = new IllegalStateException("preparation failed")
+    given Decoder[Int] = new Decoder[Int] {
+      def decode(s: Schema): Any => Int = throw failure
+    }
+    val shared = Decoder[Count].decode(earlier)
+    val record = recordOf(AvroSchema[Count], "value" -> 1)
+    val decode = compatible.decode(schema)
+    StrictDecoding {
+      intercept[IllegalStateException](shared(record)) should be theSameInstanceAs failure
+      intercept[IllegalArgumentException](decode(bad))
+    }
+    decode(bad) shouldBe Value()
+  }
+
+  test("a FromRecord first used inside a strict decoder remains compatible outside it") {
+    val from = FromRecord[Value](schema)(using compatible)
+    val checked = new Decoder[Value] {
+      def decode(s: Schema): Any => Value = row => from.from(row.asInstanceOf[GenericData.Record])
+    }.strict.decode(schema)
+    intercept[IllegalArgumentException](checked(bad))
+    from.from(bad) shouldBe Value()
+  }
+
+  test("a cached compatible decoder still prepares strict lazy values when requested") {
+    val shared = new PreparedDecoder(Decoder[Deferred], later)
+    val row = recordOf(later, "values" -> LazyList(bad))
+    shared.decode(later)(row).values.head shouldBe Value()
+    val checked = shared.strict.decode(later)(row)
+    intercept[IllegalArgumentException](checked.values.head)
+    shared.decode(later)(row).values.head shouldBe Value()
+  }
+
+  test("a strict first read cannot change a cached generic decoder") {
+    val shared = new PreparedDecoder(compatible, schema)
+    val bytes = binaryOf(schema, bad)
+    intercept[IllegalArgumentException](generic(shared.strict, schema, bytes))
+    generic(shared, schema, bytes) shouldBe Value()
+  }
+
+  test("a strict first read cannot change a cached direct reader") {
+    val shared = new PreparedDecoder(compatible, schema)
+    val bytes = binaryOf(schema, bad)
+    intercept[IllegalArgumentException](direct(shared.strict, schema, bytes))
+    direct(shared, schema, bytes) shouldBe Value()
+  }
+
+  for (fast <- List(true, false)) {
+    test(s"a header-only data stream does not inherit strictness from the first read (fast=$fast)") {
+      val out = new java.io.ByteArrayOutputStream()
+      val data = AvroOutputStream.data(schema, Encoder.identity[GenericData.Record]).to(out).build()
+      try data.write(List(bad, bad)) finally data.close()
+      val previous = GenericData.get.isFastReaderEnabled
+      GenericData.get.setFastReaderEnabled(fast)
+      try {
+        val input = AvroInputStream.data[Value](using compatible).from(out.toByteArray).build
+        try {
+          val rows = input.iterator
+          intercept[IllegalArgumentException](StrictDecoding(rows.next()))
+          rows.next() shouldBe Value()
+          rows.hasNext shouldBe false
+        } finally input.close()
+      } finally GenericData.get.setFastReaderEnabled(previous)
+    }
   }
 
   test("strict binary streams consume a failed record before reading the next one") {
