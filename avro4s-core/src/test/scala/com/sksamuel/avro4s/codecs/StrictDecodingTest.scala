@@ -1,0 +1,181 @@
+package com.sksamuel.avro4s.codecs
+
+import com.sksamuel.avro4s.*
+import org.apache.avro.{Schema, SchemaBuilder}
+import org.apache.avro.generic.GenericData
+import org.scalatest.funsuite.AnyFunSuite
+import org.scalatest.matchers.should.Matchers
+
+import java.util.UUID
+import java.util.concurrent.{Callable, CyclicBarrier, Executors, TimeUnit}
+
+object StrictDecodingTest {
+  val defaultId: UUID = UUID.fromString("00000000-0000-0000-0000-000000000001")
+  case class Value(id: UUID = defaultId)
+  case class Nested(values: List[Value] = Nil)
+  case class Count(value: Int = 99)
+  case class Text(value: String)
+  case class NullableFlag(flag: Boolean = true)
+  case class NullableByte(value: Byte = 7)
+  case object Only
+  private var defaults = 0
+  def nextDefault(): Int = { defaults += 1; defaults }
+  case class Transient(id: Int, @AvroTransient(useDefault = true) local: Int = nextDefault())
+}
+
+class StrictDecodingTest extends AnyFunSuite with Matchers {
+  import StrictDecodingTest.*
+  import DirectDecodeSupport.*
+
+  private val schema = AvroSchema[Value]
+  private val compatible = Decoder[Value]
+  private val strict = compatible.strict
+  private def bad = recordOf(schema, "id" -> "not-a-uuid")
+
+  test("strict decoding rejects a present invalid field while compatibility keeps its default") {
+    val bytes = binaryOf(schema, bad)
+    generic(compatible, schema, bytes) shouldBe Value()
+    direct(compatible, schema, bytes) shouldBe Value()
+    intercept[IllegalArgumentException](generic(strict, schema, bytes))
+    intercept[IllegalArgumentException](direct(strict, schema, bytes))
+    // A failed strict call must not change subsequent compatible calls.
+    generic(compatible, schema, bytes) shouldBe Value()
+    direct(compatible, schema, bytes) shouldBe Value()
+  }
+
+  test("strict Boolean and Byte reject explicit null, including mapped decoders, but Option keeps None") {
+    def check[T](base: Decoder[T], tpe: Schema.Type, zero: T): Unit = {
+      val nullable = Schema.createUnion(Schema.create(Schema.Type.NULL), Schema.create(tpe))
+      for (schema <- List(nullable, Schema.create(Schema.Type.NULL))) {
+        val bytes = if (schema.isUnion) Array[Byte](0) else Array.emptyByteArray
+        for (decoder <- List(base, base.map(identity))) {
+          decoder.decode(schema)(null) shouldBe zero
+          direct(decoder, schema, bytes) shouldBe zero
+          intercept[Avro4sDecodingException](decoder.strict.decode(schema)(null))
+          intercept[Avro4sDecodingException](direct(decoder.strict, schema, bytes))
+        }
+        val optional = new com.sksamuel.avro4s.decoders.OptionDecoder[T](base).strict
+        optional.decode(schema)(null) shouldBe None
+        direct(optional, schema, bytes) shouldBe None
+      }
+    }
+    check(Decoder[Boolean], Schema.Type.BOOLEAN, false)
+    check(Decoder[Byte], Schema.Type.INT, 0.toByte)
+  }
+
+  test("strict null rejection reaches nested and lazy record fields without applying their defaults") {
+    def check[T](decoder: Decoder[T], name: String, field: String, tpe: Schema.Type, zero: T): Unit = {
+      val nullable = Schema.createUnion(Schema.create(Schema.Type.NULL), Schema.create(tpe))
+      val schema = SchemaBuilder.record(name).fields().name(field).`type`(nullable).noDefault().endRecord()
+      val record = recordOf(schema, field -> null)
+      val bytes = binaryOf(schema, record)
+      generic(decoder, schema, bytes) shouldBe zero
+      direct(decoder, schema, bytes) shouldBe zero
+      intercept[Avro4sDecodingException](generic(decoder.strict, schema, bytes))
+      intercept[Avro4sDecodingException](direct(decoder.strict, schema, bytes))
+      given Decoder[T] = decoder
+      val lazyValues = Decoder[Seq[T]].strict.decode(Schema.createArray(schema))(LazyList(record))
+      intercept[Avro4sDecodingException](lazyValues.head)
+    }
+    check(Decoder[NullableFlag], "NullableFlag", "flag", Schema.Type.BOOLEAN, NullableFlag(false))
+    check(Decoder[NullableByte], "NullableByte", "value", Schema.Type.INT, NullableByte(0.toByte))
+  }
+
+  test("strict decoding still uses defaults for missing fields on both paths") {
+    val missing = SchemaBuilder.record("Value").fields().endRecord()
+    val record = recordOf(missing)
+    strict.decode(schema)(record) shouldBe Value()
+    generic(strict, missing, binaryOf(missing, record)) shouldBe Value()
+    direct(strict, missing, binaryOf(missing, record)) shouldBe Value()
+  }
+
+  test("strict decoding reaches records nested in collections and cannot be hidden by an outer default") {
+    val nestedSchema = AvroSchema[Nested]
+    val valueSchema = nestedSchema.getField("values").schema().getElementType
+    val record = recordOf(nestedSchema, "values" -> java.util.List.of(recordOf(valueSchema, "id" -> "invalid")))
+    val bytes = binaryOf(nestedSchema, record)
+    val decoder = Decoder[Nested]
+    generic(decoder, nestedSchema, bytes) shouldBe Nested(List(Value()))
+    direct(decoder, nestedSchema, bytes) shouldBe Nested(List(Value()))
+    intercept[IllegalArgumentException](generic(decoder.strict, nestedSchema, bytes))
+    intercept[IllegalArgumentException](direct(decoder.strict, nestedSchema, bytes))
+  }
+
+  test("lazy generic collections retain strict decoding when their elements are forced later") {
+    val arraySchema = Schema.createArray(schema)
+    val compatible = Decoder[Seq[Value]]
+    val values = compatible.strict.decode(arraySchema)(LazyList(bad))
+    values shouldBe a[LazyList[?]]
+    intercept[IllegalArgumentException](values.head)
+    compatible.decode(arraySchema)(LazyList(bad)).head shouldBe Value()
+  }
+
+  test("strict binary streams consume a failed record before reading the next one") {
+    val bytes = binaryOf(schema, bad, recordOf(schema, "id" -> defaultId.toString))
+    val stream = AvroInputStream.binary[Value](using strict).from(bytes).build(schema, schema)
+    try {
+      val values = stream.iterator
+      intercept[IllegalArgumentException](values.next())
+      values.next() shouldBe Value()
+      values.hasNext shouldBe false
+    } finally stream.close()
+  }
+
+  test("strict wrappers retain their policy after Java serialization") {
+    val restored = RecordDecodingTest.roundTrip(strict)
+    intercept[IllegalArgumentException](restored.decode(schema)(bad))
+    intercept[IllegalArgumentException](direct(restored, schema, binaryOf(schema, bad)))
+  }
+
+  test("strict and compatible calls on different threads keep their own policies") {
+    val barrier = new CyclicBarrier(2)
+    given Decoder[Int] = new Decoder[Int] {
+      def decode(schema: Schema): Any => Int = _ => {
+        barrier.await(10, TimeUnit.SECONDS)
+        throw new IllegalArgumentException("bad value")
+      }
+    }
+    val decoder = Decoder[Count]
+    val countSchema = AvroSchema[Count]
+    val record = recordOf(countSchema, "value" -> 0)
+    val pool = Executors.newFixedThreadPool(2)
+    try {
+      val strictCall = pool.submit(new Callable[Boolean] {
+        def call(): Boolean = {
+          intercept[IllegalArgumentException](decoder.strict.decode(countSchema)(record))
+          true
+        }
+      })
+      val compatibleCall = pool.submit(new Callable[Count] {
+        def call(): Count = decoder.decode(countSchema)(record)
+      })
+      strictCall.get(15, TimeUnit.SECONDS) shouldBe true
+      compatibleCall.get(15, TimeUnit.SECONDS) shouldBe Count()
+    } finally pool.shutdownNow()
+  }
+
+  test("transient defaults run once per record instead of being memoized") {
+    val transientSchema = SchemaBuilder.record("Transient").fields().requiredInt("id").endRecord()
+    val decoder = Decoder[Transient]
+    val record = recordOf(transientSchema, "id" -> 7)
+    val bytes = binaryOf(transientSchema, record)
+    val decode = decoder.decode(transientSchema)
+    val reader = decoder.directReader(transientSchema)
+    defaults = 0
+    decode(record) shouldBe Transient(7, 1)
+    decode(record) shouldBe Transient(7, 2)
+    val in = org.apache.avro.io.DecoderFactory.get().binaryDecoder(bytes ++ bytes, null)
+    reader.read(in) shouldBe Transient(7, 3)
+    reader.read(in) shouldBe Transient(7, 4)
+    defaults shouldBe 4
+  }
+
+  test("an enum symbol cannot construct a class with parameters but still constructs a singleton") {
+    val enumSchema = SchemaBuilder.enumeration("Only").symbols("Only")
+    val symbol = new GenericData.EnumSymbol(enumSchema, "Only")
+    val textSchema = AvroSchema[Text]
+    val error = intercept[Avro4sDecodingException](Decoder[Text].decode(textSchema)(symbol))
+    error.getMessage should include("constructor parameters")
+    Decoder[Only.type].decode(enumSchema)(symbol) shouldBe Only
+  }
+}

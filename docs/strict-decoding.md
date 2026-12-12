@@ -1,0 +1,48 @@
+# Strict record decoding
+
+Use `Decoder[Event].strict` at the root of a read when a present field that cannot
+be decoded must fail instead of taking its Scala default:
+
+```scala
+val strict = Decoder[Event].strict
+val decodeRecord = strict.decode(AvroSchema[Event])
+val stream = AvroInputStream.binary[Event](using strict)
+  .from(bytes).build(AvroSchema[Event], AvroSchema[Event])
+```
+
+The original decoder remains compatible: an undecodable field can still take its
+Scala default. Strict mode is opt-in in this release. Missing fields continue to
+use defaults or the existing absent-value behavior (`Option` becomes `None`).
+Strict Boolean and Byte decoders also reject explicit null rather than converting
+it to `false` or zero, including through `map` and nested records. Compatible
+5.x decoders retain those coercions. An actual `Option` null still becomes `None`.
+It does not add general schema validation or change custom decoders that deliberately
+accept a value, including their own error recovery.
+
+The policy covers nested records, options, collections, and custom synchronous
+composition on generic and direct reads. Direct reads still consume the complete
+failed record and expose the original conversion exception at the stream boundary.
+
+## Implementation decisions
+
+A strict wrapper scopes the policy to one preparation or read on the calling
+thread and restores it in `finally`, including after errors. Nested codecs already
+held by a derived decoder therefore need no rederivation. There is no process-wide
+setting, and another thread's compatible decoder remains compatible. Prepared
+record handlers also remember strictness, so lazy Scala collections retain it when
+their elements are forced after the call returns. Apply the
+wrapper at the root: it does not propagate to asynchronous work started by a custom
+decoder, or change recovery performed outside the wrapped call. Existing record
+codecs check the policy at preparation and on failure; Boolean and Byte decoders
+also check it for explicit null inputs.
+
+Two record fixes apply in both modes. `@AvroTransient(useDefault = true)` now uses
+the same default evaluator as ordinary missing fields, so a supported Scala default
+runs once for each decoded record. Older or hand-written Magnolia parameters that
+expose only a memoized default retain that limitation. Enum symbols can construct
+zero-parameter records/singletons; classes with constructor parameters fail with
+an `Avro4sDecodingException` instead of receiving Magnolia parameter objects.
+
+Regression coverage: `StrictDecodingTest` exercises generic/direct results, nested
+records, lazy collections, missing defaults, stream continuation, serialization, concurrent strict
+and compatible calls, transient defaults, and enum rejection.
