@@ -1,0 +1,1 @@
+{"type":"record","name":"Tuple2","namespace":"scala","fields":[{"name":"_2","type":{"type":"bytes","logicalType":"decimal","precision":8,"scale":4}},{"name":"_1","type":{"type":"bytes","logicalType":"decimal","precision":8,"scale":2}}]}

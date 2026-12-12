@@ -13,8 +13,7 @@ trait EitherDecoders:
     override def decode(schema: Schema): Any => Either[A, B] = {
       require(schema.isUnion)
 
-      val leftSchema = SchemaHelper.extractEitherLeftSchema(schema)
-      val rightSchema = SchemaHelper.extractEitherRightSchema(schema)
+      val (leftSchema, rightSchema) = SchemaHelper.eitherSchemas(schema, leftDecoder.isUnionDecoder, rightDecoder.isUnionDecoder)
 
       val leftDecode = leftDecoder.decode(leftSchema)
       val rightDecode = rightDecoder.decode(rightSchema)

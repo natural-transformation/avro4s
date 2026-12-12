@@ -18,31 +18,33 @@ package object cats:
   given[T](using schemaFor: SchemaFor[T]): SchemaFor[NonEmptyVector[T]] = SchemaFor(Schema.createArray(schemaFor.schema))
   given[T](using schemaFor: SchemaFor[T]): SchemaFor[NonEmptyChain[T]] = SchemaFor(Schema.createArray(schemaFor.schema))
 
+  // Keep the SchemaFor parameters for binary compatibility. The supplied array
+  // schema can override the derived item type or namespace.
   given[T](using encoder: Encoder[T], schemaFor: SchemaFor[T]): Encoder[NonEmptyList[T]] = new Encoder[NonEmptyList[T]] :
     override def encode(schema: Schema): NonEmptyList[T] => AnyRef = {
       require(schema.getType == Schema.Type.ARRAY)
-      val encode = encoder.encode(schemaFor.schema)
+      val encode = encoder.encode(schema.getElementType)
       { value => value.map(encode).toList.asJava }
     }
 
   given[T](using encoder: Encoder[T], schemaFor: SchemaFor[T]): Encoder[NonEmptyVector[T]] = new Encoder[NonEmptyVector[T]] :
     override def encode(schema: Schema): NonEmptyVector[T] => AnyRef = {
       require(schema.getType == Schema.Type.ARRAY)
-      val encode = encoder.encode(schemaFor.schema)
+      val encode = encoder.encode(schema.getElementType)
       { value => value.map(encode).toVector.asJava }
     }
 
   given[T](using encoder: Encoder[T], schemaFor: SchemaFor[T]): Encoder[NonEmptyChain[T]] = new Encoder[NonEmptyChain[T]] :
     override def encode(schema: Schema): NonEmptyChain[T] => AnyRef = {
       require(schema.getType == Schema.Type.ARRAY)
-      val encode = encoder.encode(schemaFor.schema)
+      val encode = encoder.encode(schema.getElementType)
       { value => value.map(encode).toNonEmptyList.toList.asJava }
     }
 
   given[T](using decoder: Decoder[T]): Decoder[NonEmptyList[T]] = new Decoder[NonEmptyList[T]] :
     override def decode(schema: Schema): Any => NonEmptyList[T] = {
       require(schema.getType == Schema.Type.ARRAY)
-      val decode = decoder.decode(schema)
+      val decode = decoder.decode(schema.getElementType)
       { value =>
         value match {
           case array: Array[_] => NonEmptyList.fromListUnsafe(array.toList.map(decode))
@@ -55,7 +57,7 @@ package object cats:
   given[T](using decoder: Decoder[T]): Decoder[NonEmptyVector[T]] = new Decoder[NonEmptyVector[T]] :
     override def decode(schema: Schema): Any => NonEmptyVector[T] = {
       require(schema.getType == Schema.Type.ARRAY)
-      val decode = decoder.decode(schema)
+      val decode = decoder.decode(schema.getElementType)
       { value =>
         value match {
           case array: Array[_] => NonEmptyVector.fromVectorUnsafe(array.toVector.map(decode))
@@ -68,7 +70,7 @@ package object cats:
   given[T](using decoder: Decoder[T]): Decoder[NonEmptyChain[T]] = new Decoder[NonEmptyChain[T]] :
     override def decode(schema: Schema): Any => NonEmptyChain[T] = {
       require(schema.getType == Schema.Type.ARRAY)
-      val decode = decoder.decode(schema)
+      val decode = decoder.decode(schema.getElementType)
       { value =>
         value match {
           case array: Array[_] => NonEmptyChain.fromSeq(array.toList.map(decode)).get

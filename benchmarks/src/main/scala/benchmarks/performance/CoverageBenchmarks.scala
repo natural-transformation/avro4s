@@ -191,7 +191,8 @@ class SchemaEvolutionBenchmarks extends CodecBenchmarkParams {
   import CoverageFixtures.*
 
   private val encode = Encoder[Account].encode(readerSchema)
-  private val decode = Decoder[Account].decode(readerSchema)
+  private val accountDecoder = Decoder[Account]
+  private val decode = accountDecoder.decode(readerSchema)
   private val fromRecord = FromRecord[Account](readerSchema)
   private val currentRecord = asGenericRecord(encode(currentAccount).asInstanceOf[IndexedRecord])
   private val olderRecord = v1Record
@@ -207,6 +208,7 @@ class SchemaEvolutionBenchmarks extends CodecBenchmarkParams {
     require(decode(olderRecord) == v1Account)
     require(decode(reordered) == currentAccount)
     require(decodeResolvedBinary() == v1Account)
+    require(decodeEvolvedMessage() == v1Account)
     // The wrapper must give the same answers whichever writer it sees first.
     require(fromRecord.from(olderRecord) == v1Account)
     require(fromRecord.from(currentRecord) == currentAccount)
@@ -233,5 +235,11 @@ class SchemaEvolutionBenchmarks extends CodecBenchmarkParams {
   @Benchmark def decodeResolvedBinary(): Account = {
     binaryDecoder = DecoderFactory.get().binaryDecoder(v1Bytes, binaryDecoder)
     decode(resolvingReader.read(null, binaryDecoder))
+  }
+
+  // One stream per message, including schema resolution and the three reader defaults.
+  @Benchmark def decodeEvolvedMessage(): Account = {
+    val input = AvroInputStream.binary[Account](using accountDecoder).from(v1Bytes).build(v1WriterSchema, readerSchema)
+    try input.iterator.next() finally input.close()
   }
 }

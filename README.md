@@ -35,6 +35,13 @@ libraryDependencies += "com.natural-transformation" %% "avro4s-kafka" % "5.3.0"
 
 ### Example
 
+**Upgrading from 5.3.0 with `ByteBuffer` inputs.** Binary, JSON and data-file streams
+created with `.from(buffer)` now read from the buffer's position up to its limit, including
+for heap buffers and slices. Call `buffer.flip()` after filling it with `put` and before
+reading. A full, unflipped buffer gives an empty binary stream without an error.
+Reading through this overload leaves the position unchanged. See
+[buffer ownership and stream compatibility](docs/stream-codecs.md).
+
 ```scala
 import com.sksamuel.avro4s._
 import java.io.ByteArrayOutputStream
@@ -156,21 +163,43 @@ If a class was renamed or moved to another namespace, annotate it with
 take their defaults.
 
 With a reader schema, an added `Option` field needs `= None`, because Avro knows only the defaults in
-the schema. Avro's resolver also ignores logical types. So both schemas must have the same unit for a
-timestamp or a time, and the same scale for a decimal. JSON streams fail if they do not.
+the schema. Binary, JSON and data-file streams now fail at construction when the reader would
+change a known time unit, timestamp unit or decimal scale, or confuse decimal bytes with text.
+
+**Upgrade warning.** The default `LocalDateTime` encoding uses signed nanoseconds. Writes outside
+the range from 1677-09-21 to 2262-04-11 now throw `ArithmeticException`. Both boundary dates
+are partial days. Check sentinel dates such as year 9999 before upgrading. A custom
+[`timestamp-micros` schema](docs/logical-types.md) extends the range. Coordinate the switch
+on both sides of raw binary and Kafka streams. Previously wrapped dates cannot be recovered
+from the stored value alone.
+
+Check [decimal defaults](docs/decimal-defaults.md) before upgrading a reader schema.
+A default that exceeds its precision after rounding now fails during schema derivation.
+
+See [decoder compatibility](docs/decoder-compatibility.md) for opt-in removal of trailing
+NULs from FIXED strings with `ZeroPaddedStringDecoder` and the new
+`Avro4sDecodingException` errors for unsupported text inputs.
+
+See [tuple and Either compatibility](docs/tuples-and-either.md) for reordered tuple fields,
+the 5.3.0 decimal warning, and how to use a union of records on the right of `Either`.
 
 `AvroInputStream.data[T].from(bytes).build` without a schema, and decoding a `GenericRecord`
 directly, match fields by name and then by `@AvroAlias`. A field missing from the data takes its
 Scala default, or `None` for an `Option`; otherwise decoding fails with an error naming the field.
-Timestamps and decimals are read in the unit and type they were written in. But a `LocalDateTime` or
-`LocalTime` in a data file needs a reader schema. So does an enum whose symbols have changed, unless
-it is [matched by name](#enums). These paths do not apply the other Avro resolution rules, such as
-enum defaults.
+Timestamps and decimals are read in the unit and type they were written in. A data file's header
+is enough to read `LocalDateTime` and `LocalTime`. An enum whose symbols have changed still needs
+a reader schema unless it is [matched by name](#enums). These paths do not apply the other Avro
+resolution rules, such as enum defaults.
 
 ### Enums
 
-A sealed trait of case objects, or a Scala 3 enum whose cases have no parameters, is an Avro enum.
-The codecs that avro4s 5.x derives match its symbols **by position**: the first symbol of the schema
+A sealed trait of case objects and a Scala 3 enum both derive an Avro enum schema.
+
+**Upgrade warning.** Writing a case with per-value fields now throws `Avro4sEncodingException`.
+Version 5.3.0 wrote only the symbol and silently discarded those fields. Use a sealed trait of
+case classes to preserve them. See [enum payloads and renamed defaults](docs/enum-safety.md).
+
+The codecs that avro4s 5.x derives match symbols **by position**. The first symbol of the schema
 stands for the first case, whatever its name. With a schema that has the symbols in another order than
 the derived schema, or new symbols among them, values are read and written as other values, without an
 error.
