@@ -5,12 +5,16 @@ link is the source of truth for merge status. Do not treat an open PR as part
 of a published release. The [release notes](RELEASE_NOTES_5.4.0.md) separate
 merged functionality from proposed changes.
 
-## Review order
+## Review status
 
-Merge #30 before #35 using a merge commit. The latter builds on the same
-schema-resolution code. The other changes can be reviewed independently.
-Require green CI and the repository's normal approvals. Recheck the combined
-tree after changes to common schema and stream code.
+At `master` commit `3a7ffa02`, #27–#30, #32–#35, #37 and #39 have merged.
+The schema-resolution changes in #30 landed before #35, satisfying that
+dependency. The remaining library proposals are composite defaults (#31),
+direct projections (#36) and UUID writes (#38). The benchmark evidence
+in #41 is under separate review.
+
+Check each PR's CI and approvals before merging. Recheck the combined tree
+after changes to common schema and stream code.
 
 | PR | Area | Decision |
 | --- | --- | --- |
@@ -60,14 +64,16 @@ nix develop .#java25 --command sbt -batch test 'benchmarks/Jmh/compile' \
 
 ## Performance evidence
 
-The full comparison on the merged versions covers 224 shared cases and nine
-additional direct API cases. Allocation fell by at least half in 96 of the
+The results in [open PR #41](https://github.com/natural-transformation/avro4s/pull/41)
+compare `c2f7f576` (the #26 reader-cache fix) with `0c6c0443` (the #25
+direct codecs). The comparison covers 224 shared cases and nine additional
+direct API cases. Allocation fell by at least half in 96 of the
 206 cases with measurable allocations. Median time fell 24.7%. Both timings
 that rose by over 10% changed direction on the reverse-order repeat. The
 workstation remained shared, so the timing evidence does not establish a
 quiet-machine guarantee. Use a reserved host for finer-grained decisions.
 The [raw results and tables](https://github.com/natural-transformation/avro4s/tree/09cdbe81ff70950e60c7d9b8ebf337032e519f1a/benchmarks/results/merged-2026-12)
-do not include the subsequent code PRs.
+exclude changes from #27 onward.
 
 ## Release boundaries
 
@@ -99,4 +105,4 @@ do not include the subsequent code PRs.
   remains opt-in.
 - Avro 1.12.2 can reject valid arrays in both readers and maps in the classic
   reader when the reader schema implies larger items. Recheck the #39 fixtures
-  on an Avro upgrade before retiring the writer-schema workarounds.
+  on an Avro upgrade before retiring the [writer-schema workarounds](array-promotion.md).
