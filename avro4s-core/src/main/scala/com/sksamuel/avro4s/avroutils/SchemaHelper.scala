@@ -144,7 +144,7 @@ object SchemaHelper {
   /**
     * Requires a UNION schema and will attempt to find a subschema that
     * matches the default value type. If one matches it will move that
-    * schema to the head, as required by the spec.
+    * schema to the head for compatibility with older readers.
     */
   def moveDefaultToHead(schema: Schema, default: Any): Schema = {
     if (schema.getType != Schema.Type.UNION)

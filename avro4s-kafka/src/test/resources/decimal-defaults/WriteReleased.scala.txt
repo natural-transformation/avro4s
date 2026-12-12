@@ -1,0 +1,30 @@
+// Run this file as WriteReleased.scala in an empty sbt project with Scala
+// 3.3.9, -Yretain-trees and these two published dependencies at version 5.3.0
+// "com.natural-transformation" %% "avro4s-core" and "com.natural-transformation" %% "avro4s-kafka".
+// Pass the destination directory as the sole argument to run.
+package com.sksamuel.avro4s.kafka
+
+import com.sksamuel.avro4s.*
+import org.apache.avro.{LogicalTypes, Schema}
+import java.nio.file.{Files, Paths}
+
+case class DecimalMessage(id: Int, amount: Option[BigDecimal] = Some(BigDecimal("1.28")))
+
+object WriteReleased {
+  def main(args: Array[String]): Unit = {
+    val directory = Paths.get(args(0))
+    def write(storage: String)(using SchemaFor[BigDecimal]): Unit = {
+      val serde = new GenericSerde[DecimalMessage]()
+      try {
+        Files.writeString(directory.resolve(s"$storage.avsc"), serde.schema.toString + "\n")
+        Files.write(directory.resolve(s"$storage-some.bin"), serde.serialize("prices", DecimalMessage(1)))
+        Files.write(directory.resolve(s"$storage-none.bin"), serde.serialize("prices", DecimalMessage(1, None)))
+      } finally serde.close()
+    }
+
+    write("bytes")
+    val fixed = LogicalTypes.decimal(8, 2).addToSchema(Schema.createFixed("Amount", null, "prices", 4))
+    write("fixed")(using SchemaFor[BigDecimal](fixed))
+    write("string")(using BigDecimals.AsString)
+  }
+}

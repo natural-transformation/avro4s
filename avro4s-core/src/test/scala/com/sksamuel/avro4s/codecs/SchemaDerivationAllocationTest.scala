@@ -88,8 +88,9 @@ object SchemaDerivationAllocationFixtures {
 /**
   * Differential test for schema derivation.
   *
-  * Every expected string below was recorded from the code before the allocation
-  * work started. The derived schema must stay byte-for-byte the same JSON.
+  * Expectations predate the allocation work, except the repaired decimal
+  * default (1.23 at scale 2 is the byte 123, represented by "{").
+  * The derived schema must stay byte-for-byte the same JSON.
   * Each derived summon sits in its own test body; the compiler expands the
   * whole derivation inline at every summon.
   */
@@ -222,7 +223,7 @@ class SchemaDerivationAllocationTest extends AnyFunSuite with Matchers {
   private val EXPECTED_Options =
     """{"type":"record","name":"Options","namespace":"com.sksamuel.avro4s.codecs.SchemaDerivationAllocationFixtures","fields":[{"name":"a","type":["null","string"]},{"name":"b","type":["null",{"type":"record","name":"Small","fields":[{"name":"x","type":"int"},{"name":"y","type":"string"}]}],"default":null},{"name":"c","type":["int","null"],"default":3},{"name":"d","type":["null","string","int"]},{"name":"e","type":["string","null"],"default":"e"}]}"""
   private val EXPECTED_Defaults =
-    """{"type":"record","name":"Defaults","namespace":"com.sksamuel.avro4s.codecs.SchemaDerivationAllocationFixtures","fields":[{"name":"i","type":"int","default":1},{"name":"s","type":"string","default":"x"},{"name":"l","type":{"type":"array","items":"string"},"default":["a","b"]},{"name":"m","type":{"type":"map","values":"int"},"default":{"k":1}},{"name":"d","type":"double","default":1.5},{"name":"f","type":"float","default":2.5},{"name":"lo","type":"long","default":7},{"name":"b","type":"boolean","default":true},{"name":"bd","type":{"type":"bytes","logicalType":"decimal","precision":8,"scale":2},"default":"1.23"},{"name":"p","type":{"type":"record","name":"Small","fields":[{"name":"x","type":"int"},{"name":"y","type":"string"}]},"default":{"x":4,"y":"z"}},{"name":"n","type":"string"},{"name":"u","type":{"type":"string","logicalType":"uuid"},"default":"123e4567-e89b-12d3-a456-426614174000"},{"name":"t","type":{"type":"long","logicalType":"timestamp-millis"},"default":0}]}"""
+    """{"type":"record","name":"Defaults","namespace":"com.sksamuel.avro4s.codecs.SchemaDerivationAllocationFixtures","fields":[{"name":"i","type":"int","default":1},{"name":"s","type":"string","default":"x"},{"name":"l","type":{"type":"array","items":"string"},"default":["a","b"]},{"name":"m","type":{"type":"map","values":"int"},"default":{"k":1}},{"name":"d","type":"double","default":1.5},{"name":"f","type":"float","default":2.5},{"name":"lo","type":"long","default":7},{"name":"b","type":"boolean","default":true},{"name":"bd","type":{"type":"bytes","logicalType":"decimal","precision":8,"scale":2},"default":"{"},{"name":"p","type":{"type":"record","name":"Small","fields":[{"name":"x","type":"int"},{"name":"y","type":"string"}]},"default":{"x":4,"y":"z"}},{"name":"n","type":"string"},{"name":"u","type":{"type":"string","logicalType":"uuid"},"default":"123e4567-e89b-12d3-a456-426614174000"},{"name":"t","type":{"type":"long","logicalType":"timestamp-millis"},"default":0}]}"""
   private val EXPECTED_Logical =
     """{"type":"record","name":"Logical","namespace":"com.sksamuel.avro4s.codecs.SchemaDerivationAllocationFixtures","fields":[{"name":"u","type":{"type":"string","logicalType":"uuid"}},{"name":"t","type":{"type":"long","logicalType":"timestamp-millis"}},{"name":"d","type":{"type":"int","logicalType":"date"}},{"name":"dt","type":{"type":"long","logicalType":"timestamp-nanos"}},{"name":"bd","type":{"type":"bytes","logicalType":"decimal","precision":8,"scale":2}},{"name":"ts","type":{"type":"long","logicalType":"timestamp-millis"}}]}"""
   private val EXPECTED_Annotated =
