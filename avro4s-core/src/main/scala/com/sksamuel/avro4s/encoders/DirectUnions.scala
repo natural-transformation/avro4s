@@ -143,5 +143,5 @@ private[avro4s] final class EnumDirectWriter[T](ctx: SealedTrait[Encoder, T],
   extends NamedDirectWriter[T](fullName) {
 
   override def write(value: T, out: AvroEncoder): Unit =
-    out.writeEnum(ordinals(SubtypeDispatch.indexOf(ctx, subtypes, value)))
+    out.writeEnum(ordinals(SubtypeDispatch.enumIndexOf(ctx, subtypes, value)))
 }
