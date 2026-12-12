@@ -2,6 +2,13 @@
 
 ## ByteBuffer ranges and ownership
 
+**Upgrade warning.** Call `flip()` after filling a buffer with `put`, before
+passing it to `.from(buffer)`. A full, unflipped heap buffer has no
+remaining bytes, so binary iteration returns no records. With spare capacity,
+the unwritten tail would be read instead. A buffer created with
+`ByteBuffer.wrap(bytes, offset, length)` already selects the desired range.
+Do not flip it before reading.
+
 ByteBuffer inputs and conversions now use only the bytes between `position` and
 `limit`, including the backing-array offset of a slice. Reading or encoding a
 buffer does not change its position, limit or mark. This corrects the former heap
@@ -17,11 +24,12 @@ schema-default conversion through `ByteBufferHelper`.
 
 ## Cats non-empty collections
 
-`NonEmptyList`, `NonEmptyVector` and `NonEmptyChain` decoders prepare their element
-decoder with the array's `items` schema. The old array-schema argument prevented
-schema-sensitive element decoders, including record and enum decoders, from
-reading otherwise valid data. Encoded schemas and bytes are unchanged. Empty
-collections remain invalid, and each element decoder is still prepared once.
+`NonEmptyList`, `NonEmptyVector` and `NonEmptyChain` prepare their element
+codecs once with the supplied array's `items` schema. This lets decoders
+read record and enum elements. It also lets encoders honor an overridden
+namespace for records in a union, or a supplied bytes schema for strings.
+The usual derived schemas and their bytes are unchanged. Empty collections
+remain invalid.
 
 ## Scalar container-file encoders
 

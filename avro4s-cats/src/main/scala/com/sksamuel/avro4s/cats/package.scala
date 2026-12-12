@@ -18,24 +18,26 @@ package object cats:
   given[T](using schemaFor: SchemaFor[T]): SchemaFor[NonEmptyVector[T]] = SchemaFor(Schema.createArray(schemaFor.schema))
   given[T](using schemaFor: SchemaFor[T]): SchemaFor[NonEmptyChain[T]] = SchemaFor(Schema.createArray(schemaFor.schema))
 
+  // Keep the SchemaFor parameters for binary compatibility. The supplied array
+  // schema can override the derived item type or namespace.
   given[T](using encoder: Encoder[T], schemaFor: SchemaFor[T]): Encoder[NonEmptyList[T]] = new Encoder[NonEmptyList[T]] :
     override def encode(schema: Schema): NonEmptyList[T] => AnyRef = {
       require(schema.getType == Schema.Type.ARRAY)
-      val encode = encoder.encode(schemaFor.schema)
+      val encode = encoder.encode(schema.getElementType)
       { value => value.map(encode).toList.asJava }
     }
 
   given[T](using encoder: Encoder[T], schemaFor: SchemaFor[T]): Encoder[NonEmptyVector[T]] = new Encoder[NonEmptyVector[T]] :
     override def encode(schema: Schema): NonEmptyVector[T] => AnyRef = {
       require(schema.getType == Schema.Type.ARRAY)
-      val encode = encoder.encode(schemaFor.schema)
+      val encode = encoder.encode(schema.getElementType)
       { value => value.map(encode).toVector.asJava }
     }
 
   given[T](using encoder: Encoder[T], schemaFor: SchemaFor[T]): Encoder[NonEmptyChain[T]] = new Encoder[NonEmptyChain[T]] :
     override def encode(schema: Schema): NonEmptyChain[T] => AnyRef = {
       require(schema.getType == Schema.Type.ARRAY)
-      val encode = encoder.encode(schemaFor.schema)
+      val encode = encoder.encode(schema.getElementType)
       { value => value.map(encode).toNonEmptyList.toList.asJava }
     }
 

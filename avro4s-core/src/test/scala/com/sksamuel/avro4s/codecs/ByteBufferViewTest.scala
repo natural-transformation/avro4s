@@ -83,6 +83,20 @@ class ByteBufferViewTest extends AnyFunSuite with Matchers {
     }
   }
 
+  test("a full heap buffer has no binary input until flipped and can then be read repeatedly") {
+    val schema = AvroSchema[Int]
+    val buffer = ByteBuffer.allocate(2).put(Array[Byte](2, 4))
+    def read() = unchanged(buffer) {
+      val in = AvroInputStream.binary[Int].from(buffer).build(schema, schema)
+      try in.iterator.toList finally in.close()
+    }
+
+    read() shouldBe Nil
+    buffer.flip()
+    read() shouldBe List(1, 2)
+    read() shouldBe List(1, 2)
+  }
+
   test("binary, JSON and container sources read exactly the supplied ByteBuffer view") {
     val schema = AvroSchema[Int]
     for (format <- List(AvroFormat.Binary, AvroFormat.Json, AvroFormat.Data)) {

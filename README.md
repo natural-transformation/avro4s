@@ -35,6 +35,13 @@ libraryDependencies += "com.natural-transformation" %% "avro4s-kafka" % "5.3.0"
 
 ### Example
 
+**Upgrading from 5.3.0 with `ByteBuffer` inputs.** Binary, JSON and data-file streams
+created with `.from(buffer)` now read from the buffer's position up to its limit, including
+for heap buffers and slices. Call `buffer.flip()` after filling it with `put` and before
+reading. A full, unflipped buffer gives an empty binary stream without an error.
+Reading through this overload leaves the position unchanged. See
+[buffer ownership and stream compatibility](docs/stream-codecs.md).
+
 ```scala
 import com.sksamuel.avro4s._
 import java.io.ByteArrayOutputStream

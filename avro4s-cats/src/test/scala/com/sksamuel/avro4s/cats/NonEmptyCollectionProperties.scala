@@ -6,6 +6,8 @@ import org.apache.avro.Schema
 import org.scalacheck.Properties
 import org.scalacheck.Prop.forAll
 
+import java.nio.ByteBuffer
+import java.nio.charset.StandardCharsets.UTF_8
 import scala.jdk.CollectionConverters.*
 import scala.util.Try
 
@@ -34,6 +36,21 @@ object NonEmptyCollectionProperties extends Properties("Cats collections") {
     forAll { (head: Boolean, tail: List[Boolean]) =>
       arrays((head :: tail).map(loud => if (loud) Tone.Loud else Tone.Soft))
     }
+
+  // The derived schema for String is STRING. A supplied BYTES item schema
+  // must produce ByteBuffers even though both types have the same binary framing.
+  private val byteArray = Schema.createArray(Schema.create(Schema.Type.BYTES))
+  private def checkBytes[T: Encoder](kind: String, build: List[String] => T): Unit = {
+    val encode = Encoder[T].encode(byteArray)
+    property(s"$kind encodes strings using the supplied bytes schema") = forAll { (tail: List[Int]) =>
+      val values = "東京" :: tail.map(_.toString)
+      encode(build(values)) == values.map(s => ByteBuffer.wrap(s.getBytes(UTF_8))).asJava
+    }
+  }
+
+  checkBytes[NonEmptyList[String]]("NonEmptyList", values => NonEmptyList.fromListUnsafe(values))
+  checkBytes[NonEmptyVector[String]]("NonEmptyVector", values => NonEmptyVector.fromVectorUnsafe(values.toVector))
+  checkBytes[NonEmptyChain[String]]("NonEmptyChain", values => NonEmptyChain.fromSeq(values).get)
 
   property("native and Java arrays use the item schema exactly once and reject empty input") =
     forAll { (offset: Int, values: List[Int]) =>

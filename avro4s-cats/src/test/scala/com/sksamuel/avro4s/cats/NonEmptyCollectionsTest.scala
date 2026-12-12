@@ -11,6 +11,10 @@ import scala.jdk.CollectionConverters.*
 
 object NonEmptyCollectionsTest {
   final case class Item(id: Int, name: String)
+  final case class RenamedItems(
+    @AvroNamespace("items.list") list: NonEmptyList[Option[Item]],
+    @AvroNamespace("items.vector") vector: NonEmptyVector[Option[Item]],
+    @AvroNamespace("items.chain") chain: NonEmptyChain[Option[Item]])
   enum Tone { case Soft, Loud }
 }
 
@@ -48,6 +52,13 @@ class NonEmptyCollectionsTest extends AnyFunSuite with Matchers {
     roundTrip(NonEmptyList.of(Tone.Soft, Tone.Loud))
     roundTrip(NonEmptyVector.of(Tone.Soft, Tone.Loud))
     roundTrip(NonEmptyChain.of(Tone.Soft, Tone.Loud))
+  }
+
+  test("optional records resolve in each collection field's overridden namespace") {
+    val item = Item(1, "one")
+    val values = List(Some(item), None)
+    roundTrip(RenamedItems(NonEmptyList.fromListUnsafe(values),
+      NonEmptyVector.fromVectorUnsafe(values.toVector), NonEmptyChain.fromSeq(values).get))
   }
 
   test("each decoder prepares its element once with the supplied element schema") {
