@@ -1,0 +1,5 @@
+8f13c13b419a01b9e70c4c00f58a23eec43bbb64f65a124fe824ddca43a3070d  avro4s-core/src/main/scala/com/sksamuel/avro4s/AvroBinaryInputStream.scala
+44c2fb915c72ff1ea1ce34dc2ccdbb16abf9c8bc4f5f2f35f21973867a54bc87  avro4s-core/src/main/scala/com/sksamuel/avro4s/DirectStreamReading.scala
+5f913ce386f7b8392ab80edd5f8c28c9cecd7dcc895f3495843b0c8490fae73a  avro4s-core/src/main/scala/com/sksamuel/avro4s/decoders/DirectRecords.scala
+1aede438109dd55e6486d65f7bf4fbd5e6cdbd65b1b041ffd3e7a749264e6386  avro4s-core/src/main/scala/com/sksamuel/avro4s/decoders/records.scala
+81eaa1f500c59daceacbb0e0663c3d2e0ebcd201751a61ad1bf9f7b336035168  benchmarks/src/main/scala/benchmarks/performance/ProjectionDecodeBenchmarks.scala
