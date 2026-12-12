@@ -23,11 +23,7 @@ final case class AvroJsonInputStream[T](in: InputStream,
 
   def this(in: InputStream, writerSchema: Schema)(using decoder: Decoder[T]) = this(in, writerSchema, writerSchema)
 
-  FieldSchemas.misread(writerSchema, readerSchema).foreach { (written, read) =>
-    throw new Avro4sConfigurationException(
-      s"Values written as $written would be read wrong as $read. Use the same logical type in the reader schema, " +
-        "or pass the writer schema as the reader schema too")
-  }
+  FieldSchemas.requireCompatibleUnits(writerSchema, readerSchema)
 
   private val jsonValues = new JsonValues(in, writerSchema)
   private val decodeT = decoder.decode(readerSchema)

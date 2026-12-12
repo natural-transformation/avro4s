@@ -12,6 +12,10 @@ object OffsetDateTimeLogicalType extends LogicalType("datetime-with-offset") {
 }
 
 object TimestampNanosLogicalType extends LogicalType("timestamp-nanos") {
+  // Schema parsers need not preserve avro4s's singleton logical type instance.
+  private[avro4s] def matches(schema: Schema): Boolean =
+    schema.getType == Schema.Type.LONG && schema.getProp("logicalType") == getName
+
   override def validate(schema: Schema): Unit = {
     super.validate(schema)
     if (schema.getType != Schema.Type.LONG) {
@@ -21,6 +25,10 @@ object TimestampNanosLogicalType extends LogicalType("timestamp-nanos") {
 }
 
 object NanosOfTheDayLogicalType extends LogicalType("nanos-of-the-day") {
+  // Schema parsers need not preserve avro4s's singleton logical type instance.
+  private[avro4s] def matches(schema: Schema): Boolean =
+    schema.getType == Schema.Type.LONG && schema.getProp("logicalType") == getName
+
   override def validate(schema: Schema): Unit = {
     super.validate(schema)
     if (schema.getType != Schema.Type.LONG) {
