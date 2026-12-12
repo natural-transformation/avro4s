@@ -213,17 +213,19 @@ class StreamSetupTest extends AnyFunSuite with Matchers {
     fromStream shouldBe fromArray
   }
 
-  test("a heap ByteBuffer source reads its whole backing array, as before") {
-    // Pins existing behaviour: the position of a heap buffer is ignored.
+  test("a ByteBuffer source reads its remaining bytes without advancing the buffer") {
+    // A buffer view is a bounded source, just like a stream over that byte range.
     val codec = new CountingIntCodec
     val schema = intSchema()
     val bytes = writeBinary(schema, codec, 5, 6)
     val buffer = ByteBuffer.wrap(bytes)
     buffer.get()
     val in = AvroInputStream.binary[Int](using codec).from(buffer).build(schema, schema)
-    in.iterator.toList shouldBe List(5, 6)
+    in.iterator.toList shouldBe List(6)
+    buffer.position() shouldBe 1
     val direct = ByteBuffer.allocateDirect(bytes.length).put(bytes).flip()
     AvroInputStream.binary[Int](using codec).from(direct).build(schema, schema).iterator.toList shouldBe List(5, 6)
+    direct.position() shouldBe 0
   }
 
   test("a data stream without given schemas prepares the header decoder once per stream") {

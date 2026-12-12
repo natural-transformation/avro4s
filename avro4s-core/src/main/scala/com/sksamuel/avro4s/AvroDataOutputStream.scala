@@ -4,7 +4,6 @@ import java.io.OutputStream
 
 import org.apache.avro.Schema
 import org.apache.avro.file.{CodecFactory, DataFileWriter}
-import org.apache.avro.generic.GenericDatumWriter
 
 /**
   * An [[AvroOutputStream]] that writes the schema along with the messages.
@@ -27,26 +26,15 @@ case class AvroDataOutputStream[T](schema: Schema,
   // container header serializes it. Binary-only streams retain their raw graph.
   avroutils.SchemaHelper.validateNames(schema)
 
-  val (writer, writeFn) = schema.getType match {
-    case Schema.Type.BOOLEAN | Schema.Type.INT | Schema.Type.LONG | Schema.Type.FLOAT | Schema.Type.DOUBLE | Schema.Type.STRING =>
-      val datumWriter = new GenericDatumWriter[T](schema)
-      val dataFileWriter = new DataFileWriter[T](datumWriter)
-      dataFileWriter.setCodec(codec)
-      dataFileWriter.create(schema, out)
-      // No encoding needed for these primitive types
-      (dataFileWriter, (t: T) => dataFileWriter.append(t))
-    case _ => // RECORD, ENUM, ARRAY, MAP, UNION, FIXED, BYTES, NULL
-      // The datum writer copies the bytes of records that the direct path already wrote.
-      val dataFileWriter = new DataFileWriter[Any](new ScratchDatumWriter(schema))
-      dataFileWriter.setCodec(codec)
-      dataFileWriter.create(schema, out)
-      // Prepared after the header is written, as the generic path was. A preparation
-      // error is the generic path's error, at the same call. See DirectStreamWriter.
-      val direct = DirectStreamWriter.prepare(encoder, schema)
-      (dataFileWriter, (t: T) => {
-        // Encoding errors surface before append, unwrapped, as they did before.
-        direct.writeDataFile(t, dataFileWriter)
-      })
+  val (writer, writeFn) = {
+    // Every schema uses its encoder, including scalar schemas whose Scala value
+    // is not the Avro datum (for example UUID as STRING or Instant as LONG).
+    val dataFileWriter = new DataFileWriter[Any](new ScratchDatumWriter(schema))
+    dataFileWriter.setCodec(codec)
+    dataFileWriter.create(schema, out)
+    // Keep preparation after the header, as on the record path.
+    val direct = DirectStreamWriter.prepare(encoder, schema)
+    (dataFileWriter, (t: T) => direct.writeDataFile(t, dataFileWriter))
   }
 
   override def close(): Unit = {
