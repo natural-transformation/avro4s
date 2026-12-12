@@ -3,12 +3,9 @@ package com.sksamuel.avro4s
 import java.time.Instant
 
 import magnolia1.SealedTrait
-import org.json4s.native.JsonMethods.parse
-import org.json4s.native.Serialization.write
 import org.apache.avro.Schema
 import org.apache.avro.Schema.Type
-import org.json4s.{DefaultFormats, MappingException}
-import org.json4s.jvalue2extractable
+import org.json4s.DefaultFormats
 import scala.reflect.Enum
 import scala.collection.JavaConverters._
 import com.sksamuel.avro4s.typeutils.Annotations
@@ -47,7 +44,9 @@ object CustomDefaults {
        val enumType = schema.getTypes.asScala.filter(_.getType == Schema.Type.ENUM).head
        CustomUnionWithEnumDefault(enumType.getName, trimmedClassName(p), p.toString)
      } else
-      val fields = productValues(p)
+      // JSON serialization erases the types needed to resolve nested defaults
+      // such as dates, narrow integers, options and lists of records.
+      val fields = p.productElementNames.zip(p.productIterator).toMap
       CustomUnionDefault(trimmedClassName(p), fields.map {
          case (name, b: BigInt) if b.isValidInt => name -> b.intValue
          case (name, b: BigInt) if b.isValidLong => name -> b.longValue
@@ -89,14 +88,6 @@ object CustomDefaults {
 
  private def isEnum(product: Product, schemaType: Schema.Type) =
    product.productArity == 0 && schemaType == Schema.Type.ENUM
-
- private def productValues(p: Product): Map[String, Any] =
-   try {
-     parse(write(p)).extract[Map[String, Any]]
-   } catch {
-     case _: MappingException =>
-       p.productElementNames.zip(p.productIterator).toMap
-   }
 
  private def trimmedClassName(p: Product) = trimDollar(p.getClass.getSimpleName)
 
