@@ -21,9 +21,10 @@ These aggregates give each parameter combination equal weight.
 
 Two timings rose by more than 10% in the main run. The file write at 1,300
 bytes rose by 17% and local time encoding rose by 16%. Both changed direction
-in a [reverse-order repeat](RECHECK.md). The first timing has a wide interval
-on repeat and the second is below two nanoseconds. Neither is a confirmed
-slowdown or a reason to discard the original observation.
+in a [reverse-order repeat](RECHECK.md). The same baseline code took 1,023 ns
+per 1,300-byte write in the main run and 1,339 ns in the repeat, a 31%
+difference. The repeat has a wide interval for that write, and local time
+encoding took less than two nanoseconds. Neither slowdown was confirmed.
 
 ## Java comparison
 
@@ -51,11 +52,12 @@ profiler's B/op is a measure of allocation, not retained heap size.
 
 ## Reproduce
 
-Use the [benchmark driver and measurement shell from #38](https://github.com/natural-transformation/avro4s/tree/b4d5ec987a915f3e764c0ded98b9047b284fc899)
-with both measured commits in local Git history. From that checkout, set
-`work` to a new scratch directory. The driver exports the sources, builds
-with Nix-managed sbt, and removes only candidate-only benchmark methods from
-the baseline fixtures. Use a separate machine or reserved time for timing claims.
+Run from the repository root with both measured commits in local Git
+history. The [benchmark driver](../../post_merge.py) exports both snapshots
+into a new scratch directory and builds them with the Java 21 Nix shell.
+It uses the same fixtures for both, excluding the nine direct API cases
+from the baseline. The [`benchmark25` shell](../../../flake.nix) runs the
+same compiled candidate on Temurin 25. Reserve a quiet machine for timing runs.
 
 ```sh
 work="$(mktemp -d)"
@@ -66,8 +68,14 @@ nix develop .#java21 --command python3 benchmarks/post_merge.py "$work" after
 for side in after before; do
   nix develop .#java21 --command python3 benchmarks/post_merge.py "$work" "$side" --name "$side-repeat" --pattern 'benchmarks.performance.(MessageFileBenchmarks.write|ScalarTypeCodecBenchmarks.localTimeEncode)$'
 done
+cp benchmarks/results/merged-2026-12/compare.py "$work/"
+nix develop .#java21 --command python3 "$work/compare.py"
 ```
 
-The five compressed JSON files here are the original results, including the
-per-fork data and error estimates. Run `nix develop .#java21 --command python3 benchmarks/results/merged-2026-12/compare.py`
-from this results checkout to regenerate all three tables.
+The commands above write new results and tables under `$work`. The five
+original compressed JSON files here include per-fork data and error estimates.
+Use them to regenerate the three checked-in tables from the repository root.
+
+```sh
+nix develop .#java21 --command python3 benchmarks/results/merged-2026-12/compare.py
+```

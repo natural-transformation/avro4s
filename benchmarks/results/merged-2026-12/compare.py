@@ -1,4 +1,4 @@
-"""Rebuild the two comparison tables from the compressed JMH runs."""
+"""Rebuild CODECS.md, JDK.md and RECHECK.md from the compressed JMH runs."""
 import gzip
 import json
 import statistics

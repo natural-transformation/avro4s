@@ -7,6 +7,9 @@ built a tree of generic Avro objects for every record. In the [original measurem
 the median benchmark took 27% less time, and an `Order` in the Kafka serde allocated over 90% less.
 These runs predate the review fixes for overlapping Kafka calls, collection encoding, UUID limits and failed writes.
 
+The [post-merge comparison](results/merged-2026-12/README.md) measures the merged direct codecs against a
+baseline that already includes the reader-cache fix. It also compares Java 21 and 25 on the same compiled classes.
+
 You do not have to change your code: binary and data file streams and `GenericSerde` do this by themselves.
 
 ### What changed
