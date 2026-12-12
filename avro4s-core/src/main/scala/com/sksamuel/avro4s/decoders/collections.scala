@@ -133,7 +133,8 @@ class MapDecoder[T](decoder: Decoder[T]) extends Decoder[Map[String, T]] :
   private def canDecodeInWireOrder(value: Schema): Boolean =
     !DirectReader.hasConversion(value) && (value.getType match {
       case Schema.Type.STRING =>
-        (decoder eq StringDecoder) || (decoder eq UTF8Decoder) || (decoder eq CharSequenceDecoder) || (decoder eq UUIDDecoder)
+        (decoder eq StringDecoder) || (decoder eq ZeroPaddedStringDecoder) ||
+          (decoder eq UTF8Decoder) || (decoder eq CharSequenceDecoder) || (decoder eq UUIDDecoder)
       case Schema.Type.INT =>
         (decoder eq Decoder.IntDecoder) || (decoder eq Decoder[Long]) || (decoder eq Decoder[Short]) || (decoder eq Decoder[Byte])
       case Schema.Type.LONG => decoder eq Decoder[Long]

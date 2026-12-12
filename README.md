@@ -176,6 +176,10 @@ from the stored value alone.
 Check [decimal defaults](docs/decimal-defaults.md) before upgrading a reader schema.
 A default that exceeds its precision after rounding now fails during schema derivation.
 
+See [decoder compatibility](docs/decoder-compatibility.md) for opt-in removal of trailing
+NULs from FIXED strings with `ZeroPaddedStringDecoder` and the new
+`Avro4sDecodingException` errors for unsupported text inputs.
+
 `AvroInputStream.data[T].from(bytes).build` without a schema, and decoding a `GenericRecord`
 directly, match fields by name and then by `@AvroAlias`. A field missing from the data takes its
 Scala default, or `None` for an `Option`; otherwise decoding fails with an error naming the field.
