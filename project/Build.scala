@@ -10,6 +10,7 @@ object Build extends AutoPlugin {
     val org = "com.natural-transformation"
     val AvroVersion = "1.12.2"
     val ScalatestVersion = "3.2.20"
+    val ScalaCheckVersion = "1.19.0"
     val Slf4jVersion = "2.0.20"
     val Json4sVersion = "4.0.7"
     val CatsVersion = "2.13.0"
@@ -107,7 +108,8 @@ object Build extends AutoPlugin {
       "org.slf4j"         % "slf4j-api"         % Slf4jVersion          % Test,
       "org.slf4j"         % "slf4j-nop"         % Slf4jVersion          % Test,
       "org.slf4j"         % "log4j-over-slf4j"  % Slf4jVersion          % Test,
-      "org.scalatest"     % "scalatest_3"       % ScalatestVersion      % Test
+      "org.scalatest"     % "scalatest_3"       % ScalatestVersion      % Test,
+      "org.scalacheck"   %% "scalacheck"       % ScalaCheckVersion     % Test
     )
   )
 
