@@ -1,5 +1,6 @@
 package com.sksamuel.avro4s
 
+import com.sksamuel.avro4s.decoders.RecordDecoder
 import org.apache.avro.{Schema, SystemLimitException}
 import org.apache.avro.generic.GenericData
 import org.apache.avro.io.{DatumReader, Decoder => AvroDecoder}
@@ -7,10 +8,11 @@ import org.apache.avro.io.{DatumReader, Decoder => AvroDecoder}
 /**
   * How the input streams use [[DirectReader]]s.
   *
-  * A stream reads directly only when the writer schema equals the reader schema.
+  * A stream reads directly when the writer schema equals the reader schema.
   * Then no schema resolution is needed and the binary layout is the reader's.
-  * Otherwise it keeps the generic path, where Avro resolves the schemas
-  * (reordered, removed and defaulted fields, promotions, enum and union resolution).
+  * A derived record can also read a simple projection of unchanged built-in leaf fields.
+  * Every other schema change keeps the generic resolver (reordering, aliases, defaults,
+  * promotions, enum and union resolution).
   *
   * Direct readers reproduce what Avro's generic "fast reader" builds. That reader is
   * on by default in Avro 1.12. When it is switched off (`org.apache.avro.fastread=false`),
@@ -25,6 +27,15 @@ private[avro4s] object DirectStreamReading {
   /** True when data written with `writerSchema` can be read directly with `readerSchema`. */
   def applies(writerSchema: Schema, readerSchema: Schema): Boolean =
     GenericData.get.isFastReaderEnabled && ((writerSchema eq readerSchema) || writerSchema == readerSchema)
+
+  /** Prepares an equal-schema reader or a proven record projection; null keeps generic resolution. */
+  def prepare[T](decoder: Decoder[T], writer: Schema, reader: Schema): DirectReader[T] =
+    if (!GenericData.get.isFastReaderEnabled) null
+    else if ((writer eq reader) || writer == reader) decoder.directReader(reader)
+    else decoder match {
+      case record: RecordDecoder[?] => record.projectedReader(writer, reader).asInstanceOf[DirectReader[T]]
+      case _ => null
+    }
 
   /**
     * Reads one top-level datum. A deferred conversion failure is unwrapped here, after
@@ -41,7 +52,7 @@ private[avro4s] object DirectStreamReading {
 
 /**
   * A DatumReader for `DataFileStream` that reads T directly when the file's schema
-  * equals the reader schema, and delegates to the generic reader otherwise.
+  * equals the reader schema or admits a proven projection, and delegates otherwise.
   *
   * `DataFileStream.next` counts a datum only when `read` returns. So a conversion
   * failure is returned as a [[DirectDataFailure]] value instead of thrown, and the
@@ -75,13 +86,13 @@ private[avro4s] final class DirectDataFileReader[T](generic: DatumReader[Any],
 
   /**
     * With given schemas: prepares the direct reader when the file's schema equals the
-    * reader schema. Returns false when the stream must use the generic path.
+    * reader schema, or is a proven projection. Returns false for generic resolution.
     * A preparation failure is thrown to the caller, like that of a decode function.
     */
   def prepareGiven(): Boolean = readerSchema match {
-    case Some(schema) if DirectStreamReading.applies(writerSchema, schema) =>
-      direct = decoder.directReader(schema)
-      true
+    case Some(schema) =>
+      direct = DirectStreamReading.prepare(decoder, writerSchema, schema)
+      direct != null
     case _ => false
   }
 

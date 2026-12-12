@@ -5,6 +5,7 @@ import com.sksamuel.avro4s.UnfitEnumException
 import com.sksamuel.avro4s.{AvroTransient, Decoder, DirectDecodingFailure, DirectReader, GenericValueReader}
 import magnolia1.CaseClass
 import org.apache.avro.Schema
+import org.apache.avro.generic.GenericDatumReader
 import org.apache.avro.io.{Decoder => AvroDecoder}
 
 import scala.deriving.Mirror
@@ -26,6 +27,55 @@ import scala.util.control.NonFatal
   *    read as generic values and not converted, so no further user code runs for them.
   */
 private[decoders] object DirectRecords {
+
+  /**
+    * A deliberately small projection path. Every retained field has exactly the same schema and
+    * arrives in constructor order. Only known, non-converting leaf decoders are accepted: a custom
+    * decoder must continue to see the resolved reader record, after Avro has read all its bytes.
+    * Eligibility never prepares a decoder or evaluates a parameter default.
+    */
+  def projection[T](ctx: CaseClass[Decoder, T], mirror: Mirror.Product,
+                    writer: Schema, reader: Schema): DirectReader[T] = {
+    if (mirror == null || writer.getType != Schema.Type.RECORD || reader.getType != Schema.Type.RECORD ||
+      writer.getFullName != reader.getFullName || !writer.getAliases.isEmpty || !reader.getAliases.isEmpty ||
+      writer.getProp("logicalType") != null || reader.getProp("logicalType") != null) return null
+    val written = writer.getFields
+    val retained = reader.getFields
+    val params = ctx.params
+    if (written.size <= retained.size || params.length != retained.size) return null
+    val positions = new Array[Int](params.length)
+    var i = 0
+    var previous = -1
+    while (i < params.length) {
+      val field = retained.get(i)
+      val original = writer.getField(field.name)
+      val param = params(i)
+      if (original == null || original.pos <= previous || original.schema != field.schema ||
+        field.hasDefaultValue || !field.aliases.isEmpty || !original.aliases.isEmpty ||
+        param.label != field.name || param.annotations.nonEmpty || !plainLeaf(param.typeclass, field.schema)) return null
+      positions(i) = original.pos
+      previous = original.pos
+      i += 1
+    }
+    // Use the reader's actual schema objects for all preparation, never the equal writer copies.
+    val readers = Array.tabulate(params.length)(i =>
+      params(i).typeclass.directReader(retained.get(i).schema).asInstanceOf[DirectReader[Any]])
+    val fields = Array.tabulate(written.size)(i => written.get(i).schema)
+    new ProjectedRecordReader[T](mirror, readers, positions, fields)
+  }
+
+  private def plainLeaf(decoder: Decoder[?], schema: Schema): Boolean =
+    if (schema.getLogicalType != null || schema.getProp("logicalType") != null) false
+    else schema.getType match {
+      case Schema.Type.INT => (decoder eq Decoder[Int]) || (decoder eq Decoder[Byte]) || (decoder eq Decoder[Short])
+      case Schema.Type.LONG => decoder eq Decoder[Long]
+      case Schema.Type.FLOAT => decoder eq Decoder[Float]
+      case Schema.Type.DOUBLE => decoder eq Decoder[Double]
+      case Schema.Type.BOOLEAN => decoder eq Decoder[Boolean]
+      case Schema.Type.STRING => decoder eq StringDecoder
+      case Schema.Type.BYTES | Schema.Type.FIXED => (decoder eq ArrayByteDecoder) || (decoder eq ByteBufferDecoder)
+      case _ => false
+    }
 
   /**
     * Prepares a reader for a RECORD schema, or returns null when the record must use
@@ -307,5 +357,56 @@ private final class FieldStream[T](in: AvroDecoder, reader: InOrderRecordReader[
   }
 
   // This view is not a value: it is never compared with anything.
+  override def canEqual(that: Any): Boolean = false
+}
+
+/**
+  * Reads only a proven leaf projection. Omitted values use Avro's own skip operation, as its
+  * resolving reader does. In particular, ignored enum indexes are not decoded or validated.
+  * The last element consumes trailing omitted fields before returning to the mirror, so the
+  * constructor runs only after the whole datum has been read, just like the generic path.
+  */
+private final class ProjectedRecordReader[T](mirror: Mirror.Product,
+                                               readers: Array[DirectReader[Any]],
+                                               positions: Array[Int],
+                                               fields: Array[Schema]) extends DirectReader[T] {
+  def arity: Int = readers.length
+
+  override def read(in: AvroDecoder): T = {
+    if (arity == 0) skip(in, 0, fields.length)
+    val product = new ProjectedFields(in, this)
+    try mirror.fromProduct(product).asInstanceOf[T]
+    catch {
+      // Leaf readers here have no Scala conversion failures. An exception while reading a
+      // field belongs to Avro; after the last field it belongs to the constructor.
+      case error: Throwable if product.elementsRead >= 0 => throw new DirectDecodingFailure(error)
+    }
+  }
+
+  def element(in: AvroDecoder, n: Int): Any = {
+    skip(in, if (n == 0) 0 else positions(n - 1) + 1, positions(n))
+    val value = readers(n).read(in)
+    if (n == arity - 1) skip(in, positions(n) + 1, fields.length)
+    value
+  }
+
+  private def skip(in: AvroDecoder, from: Int, until: Int): Unit = {
+    var i = from
+    while (i < until) {
+      GenericDatumReader.skip(fields(i), in)
+      i += 1
+    }
+  }
+}
+
+private final class ProjectedFields[T](in: AvroDecoder, reader: ProjectedRecordReader[T]) extends Product {
+  var elementsRead = 0
+  override def productArity: Int = reader.arity
+  override def productElement(n: Int): Any = {
+    elementsRead = -1
+    val value = reader.element(in, n)
+    elementsRead = n + 1
+    value
+  }
   override def canEqual(that: Any): Boolean = false
 }
