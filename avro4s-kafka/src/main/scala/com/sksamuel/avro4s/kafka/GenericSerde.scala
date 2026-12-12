@@ -2,6 +2,7 @@ package com.sksamuel.avro4s.kafka
 
 import java.io.ByteArrayOutputStream
 import java.util.concurrent.atomic.AtomicBoolean
+import scala.util.Using
 
 import com.sksamuel.avro4s.{AvroFormat, AvroInputStream, AvroOutputStream, AvroOutputStreamBuilder, AvroSchema, Decoder, DirectStreamWriter, Encoder, PreparedDecoder, PreparedEncoder, SchemaFor}
 import org.apache.avro.Schema
@@ -67,9 +68,7 @@ class GenericSerde[T >: Null : SchemaFor : Encoder : Decoder](avroFormat: AvroFo
       }
 
       val input = avroInputStream.from(data).build(schema, schema)
-      val result = input.iterator.next()
-      input.close()
-      result
+      readStream(input)
     }
   }
 
@@ -90,8 +89,15 @@ class GenericSerde[T >: Null : SchemaFor : Encoder : Decoder](avroFormat: AvroFo
   private def writeStream(stream: AvroOutputStreamBuilder[T], data: T): Array[Byte] = {
     val baos = new ByteArrayOutputStream()
     val output = stream.to(baos).build()
-    output.write(data)
-    output.close()
+    writeStream(output, data)
     baos.toByteArray
   }
+
+  // Keep ownership here: successful reads/writes and user codec failures both
+  // close the stream. Using retains secondary close failures as suppressed exceptions.
+  private[kafka] def readStream(input: com.sksamuel.avro4s.AvroInputStream[T]): T =
+    Using.resource(input)(_.iterator.next())
+
+  private[kafka] def writeStream(output: com.sksamuel.avro4s.AvroOutputStream[T], data: T): Unit =
+    Using.resource(output)(_.write(data))
 }
