@@ -17,7 +17,7 @@ object SealedTraits {
       // Walking the array avoids the SubtypeValue and closure that `ctx.choose` allocates.
       val subtypes = SubtypeDispatch.subtypes(ctx)
       val symbols: Array[AnyRef] = subtypes.map(st => symbolForSubtype(st))
-      { (value: T) => symbols(SubtypeDispatch.indexOf(ctx, subtypes, value)) }
+      { (value: T) => symbols(SubtypeDispatch.enumIndexOf(ctx, subtypes, value)) }
     }
 
     override def directWriter(schema: Schema): DirectWriter[T] = UnionDirectWriters.enumeration(ctx, schema)

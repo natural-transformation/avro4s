@@ -35,6 +35,13 @@ libraryDependencies += "com.natural-transformation" %% "avro4s-kafka" % "5.3.0"
 
 ### Example
 
+**Upgrading from 5.3.0 with `ByteBuffer` inputs.** Binary, JSON and data-file streams
+created with `.from(buffer)` now read from the buffer's position up to its limit, including
+for heap buffers and slices. Call `buffer.flip()` after filling it with `put` and before
+reading. A full, unflipped buffer gives an empty binary stream without an error.
+Reading through this overload leaves the position unchanged. See
+[buffer ownership and stream compatibility](docs/stream-codecs.md).
+
 ```scala
 import com.sksamuel.avro4s._
 import java.io.ByteArrayOutputStream
@@ -169,6 +176,18 @@ from the stored value alone.
 Check [decimal defaults](docs/decimal-defaults.md) before upgrading a reader schema.
 A default that exceeds its precision after rounding now fails during schema derivation.
 
+**Damaged data files.** If a damaged record prevents locating the next one, `tryIterator`
+reports the failure and then one `SkippedDataFileRecordsException` if records remain in
+that block. Reading resumes at the next block. With `iterator`, catch each exception to continue.
+See [data-file recovery](docs/data-file-recovery.md) for terminal errors and truncation limits.
+
+See [decoder compatibility](docs/decoder-compatibility.md) for opt-in removal of trailing
+NULs from FIXED strings with `ZeroPaddedStringDecoder` and the new
+`Avro4sDecodingException` errors for unsupported text inputs.
+
+See [tuple and Either compatibility](docs/tuples-and-either.md) for reordered tuple fields,
+the 5.3.0 decimal warning, and how to use a union of records on the right of `Either`.
+
 `AvroInputStream.data[T].from(bytes).build` without a schema, and decoding a `GenericRecord`
 directly, match fields by name and then by `@AvroAlias`. A field missing from the data takes its
 Scala default, or `None` for an `Option`; otherwise decoding fails with an error naming the field.
@@ -179,8 +198,13 @@ resolution rules, such as enum defaults.
 
 ### Enums
 
-A sealed trait of case objects, or a Scala 3 enum whose cases have no parameters, is an Avro enum.
-The codecs that avro4s 5.x derives match its symbols **by position**: the first symbol of the schema
+A sealed trait of case objects and a Scala 3 enum both derive an Avro enum schema.
+
+**Upgrade warning.** Writing a case with per-value fields now throws `Avro4sEncodingException`.
+Version 5.3.0 wrote only the symbol and silently discarded those fields. Use a sealed trait of
+case classes to preserve them. See [enum payloads and renamed defaults](docs/enum-safety.md).
+
+The codecs that avro4s 5.x derives match symbols **by position**. The first symbol of the schema
 stands for the first case, whatever its name. With a schema that has the symbols in another order than
 the derived schema, or new symbols among them, values are read and written as other values, without an
 error.

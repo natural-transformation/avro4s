@@ -22,5 +22,5 @@ trait MagnoliaDerivedSchemas extends AutoDerivation[SchemaFor] :
         ctx.subtypes match
           case IArray(single) => single.typeclass.forType[T]
           case _ => TypeUnions.schema(ctx)
-      case SealedTraitShape.Enum => SchemaFor[T](SealedTraits.schema(ctx))
+      case SealedTraitShape.Enum => SealedTraits.schemaFor(ctx)
     }
