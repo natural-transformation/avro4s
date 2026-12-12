@@ -76,13 +76,13 @@ class DataInputStreamFailureTest extends AnyFunSuite with Matchers {
         error.getMessage should include("Purple")
       case other => fail(s"$other")
     }
-    // The position in the block is lost, so nothing more can be read.
-    results should have size 2
+    results(2).failed.get.asInstanceOf[SkippedDataFileRecordsException].skippedRecords shouldBe 2L
+    results should have size 3
   }
 
   test("a record that cannot be read, at the start of a block") {
     ids(resolving(file(Seq("Red", "Green"), Seq("Purple", "Red"), Seq("Green", "Red"))).tryIterator) shouldBe
-      List(Some(0), Some(1), None, Some(4), Some(5))
+      List(Some(0), Some(1), None, None, Some(4), Some(5))
     ids(resolving(file(Seq("Purple"), Seq("Purple"), Seq("Red"))).tryIterator) shouldBe List(None, None, Some(2))
   }
 
@@ -103,7 +103,7 @@ class DataInputStreamFailureTest extends AnyFunSuite with Matchers {
 
   test("a second iterator does not read from a lost position") {
     val stream = resolving(file(Seq("Red", "Purple", "Green")))
-    ids(stream.tryIterator) shouldBe List(Some(0), None)
+    ids(stream.tryIterator) shouldBe List(Some(0), None, None)
     ids(stream.tryIterator) shouldBe Nil
     stream.iterator.hasNext shouldBe false
     intercept[NoSuchElementException](stream.iterator.next())
@@ -114,8 +114,8 @@ class DataInputStreamFailureTest extends AnyFunSuite with Matchers {
       val cars = stream.iterator
       ids(Iterator.continually(cars).takeWhile(_.hasNext).map(cars => Try(cars.next())))
     }
-    all(resolving(file(Seq("Red", "Purple", "Green")))) shouldBe List(Some(0), None)
-    all(resolving(file(Seq("Purple", "Green"), Seq("Red")))) shouldBe List(None, Some(2))
+    all(resolving(file(Seq("Red", "Purple", "Green")))) shouldBe List(Some(0), None, None)
+    all(resolving(file(Seq("Purple", "Green"), Seq("Red")))) shouldBe List(None, None, Some(2))
     all(decoding(file(Seq("Red", "Purple", "Green")), 1)) shouldBe List(Some(0), None, Some(2))
   }
 
