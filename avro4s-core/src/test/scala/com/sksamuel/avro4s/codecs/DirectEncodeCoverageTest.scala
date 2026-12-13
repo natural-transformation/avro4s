@@ -126,11 +126,16 @@ class DirectEncodeCoverageTest extends AnyFunSuite with Matchers {
     same(Encoder[Option[LocalDate]], SchemaBuilder.unionOf.nullType.and.`type`(dateSchema).endUnion, Some(dates.head), None)
   }
 
-  test("values the generic writer cannot place in a union fail with the generic writer's error") {
-    // GenericData has no name for a java.lang.Short, so no union accepts one.
+  test("optional narrow numbers use the int branch on scratch and buffered encoders") {
     val withInt = SchemaBuilder.unionOf.nullType.and.intType.endUnion
-    same(Encoder[Option[Short]], withInt, None)
-    sameError(Encoder[Option[Short]], withInt, Some(3.toShort))
+    same(Encoder[Option[Short]], withInt, None, Some(3.toShort))
+    same(Encoder[Option[Byte]], withInt, None, Some(Byte.MinValue))
+  }
+
+  test("values the generic writer cannot place in a union fail with the generic writer's error") {
+    val withLong = SchemaBuilder.unionOf.nullType.and.longType.endUnion
+    same(Encoder[Option[Short]], withLong, None)
+    sameError(Encoder[Option[Short]], withLong, Some(3.toShort))
     // An Int in a union that only has a long.
     sameError(Encoder[Option[Int]], SchemaBuilder.unionOf.nullType.and.longType.endUnion, Some(3))
     sameError(Encoder[Either[String, Int]], SchemaBuilder.unionOf.stringType.and.longType.endUnion, Right(3))

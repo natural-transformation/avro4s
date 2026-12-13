@@ -76,7 +76,9 @@ when Avro 1.12.2 can resolve a later branch.
 - Java serialization of a derived record or record-union `SchemaFor` stores
   the completed schema and its defaults. Derive a fresh instance when
   composing new defaults that need Scala annotations or child converters.
-- The default codecs for `Option[Byte]` and `Option[Short]` still fail when
-  writing a present `Some` value, even with a valid schema default.
+- The built-in `Option[Byte]` and `Option[Short]` codecs now write `Some`
+  using the Avro `int` branch in either union order. The schema and the
+  encoding of `None` are unchanged. Custom encoders still choose their
+  own representation.
 - A transient field receives `None` by default. For a non-optional field,
   use `@AvroTransient(useDefault = true)` and supply a Scala default.
