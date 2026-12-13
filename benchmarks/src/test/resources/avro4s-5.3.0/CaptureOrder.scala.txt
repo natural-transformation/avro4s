@@ -1,0 +1,20 @@
+package benchmarks.performance
+import com.sksamuel.avro4s.*
+import com.sksamuel.avro4s.kafka.GenericSerde
+import java.io.ByteArrayOutputStream
+import java.nio.file.{Files, Path}
+import scala.util.Using
+
+object CaptureOrder {
+  def main(args: Array[String]): Unit = {
+    import DomainFixtures.*
+    val serde = new GenericSerde[Order]()(using orderSchemaFor, orderEncoder, orderDecoder)
+    val bytes = serde.serialize("orders", order)
+    val out = new ByteArrayOutputStream()
+    Using.resource(AvroOutputStream.binary(orderSchema, orderEncoder).to(out).build())(_.write(order))
+    require(bytes.sameElements(out.toByteArray))
+    require(serde.deserialize("orders", bytes) == order)
+    Files.write(Path.of("order.bin"), bytes)
+    println(s"5.3.0 Order fixture: ${bytes.length} bytes")
+  }
+}

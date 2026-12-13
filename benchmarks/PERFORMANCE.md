@@ -10,6 +10,10 @@ These runs predate the review fixes for overlapping Kafka calls, collection enco
 The [post-merge comparison](results/merged-2026-12/README.md) measures the merged direct codecs against a
 baseline that already includes the reader-cache fix. It also compares Java 21 and 25 on the same compiled classes.
 
+The [5.4.0 candidate comparison](results/candidate-5.4.0/README.md) checks ten
+public API workloads against 5.3.0. The [projection benchmarks](../docs/direct-projection.md)
+measure the separate effect of skipping fields.
+
 You do not have to change your code: binary and data file streams and `GenericSerde` do this by themselves.
 
 ### What changed
@@ -28,7 +32,8 @@ You do not have to change your code: binary and data file streams and `GenericSe
 Then avro4s builds generic objects, as before.
 
 - JSON streams, and generic records (`ToRecord`, `FromRecord`).
-- The writer schema and the reader schema are different, so that Avro has to resolve them.
+- The schemas differ and require Avro resolution. A subset of
+  [ordered scalar projections](../docs/direct-projection.md) can be read directly.
 - When reading: the schema has the fields in another order than the class. Decoders and defaults run in the order of the
   class, and a direct reader could only run them in the order of the data.
 - Reading an `Either` or an `Option` of a sealed trait, writing a `Set`, and the types of avro4s-cats.
