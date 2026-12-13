@@ -1,8 +1,8 @@
 # avro4s 5.4.0 release candidate
 
-These draft notes cover `master` through `5df7b5e9` and the candidate fixes in
-[#42](https://github.com/natural-transformation/avro4s/pull/42) and
-[#43](https://github.com/natural-transformation/avro4s/pull/43).
+These draft notes cover `master` through `71053b77`, including
+[#42](https://github.com/natural-transformation/avro4s/pull/42), and the
+transient-field fix in [#43](https://github.com/natural-transformation/avro4s/pull/43).
 The [review checklist](FOLLOW_UPS.md) links to each change.
 Version 5.4.0 has not been tagged.
 
@@ -49,10 +49,11 @@ to use Avro resolution.
   `Byte` or `Short` still fails to write, even inside an outer `Option`.
 - **Transient fields.** A bare `@AvroTransient` supplies `None`. When a
   field cannot accept it, or a requested Scala default is missing, both
-  decoding modes now report the field instead of allowing an enclosing
-  default to hide a written record. For required fields, declare a Scala
-  default and use `@AvroTransient(useDefault = true)`. See the
-  [transient field guide](strict-decoding.md).
+  decoding modes now report the field. This prevents an enclosing default
+  from hiding a written record. Recompile derived decoders to check the
+  declared Scala field type. For required fields, declare a Scala default
+  and use `@AvroTransient(useDefault = true)`. See the
+  [transient field guide](https://github.com/natural-transformation/avro4s/blob/3ac1498796c0df64e56805cf8c4a7ad70f259f51/docs/strict-decoding.md#transient-fields).
 - **Upgrade warning for [composite defaults](composite-defaults.md#upgrading-from-530).**
   Six default patterns accepted by 5.3.0 can now fail at startup, even when
   writers always supply the field. Check renamed record defaults with

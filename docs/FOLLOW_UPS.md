@@ -7,11 +7,12 @@ the candidate and its migration requirements.
 
 ## Review status
 
-At `master` commit `5df7b5e9`, #27–#41 have merged.
+At `master` commit `71053b77`, #27–#42 have merged.
 The schema-resolution changes in #30 landed before #35, satisfying that
 dependency. The [composite defaults](composite-defaults.md) review uncovered
 two pre-existing codec issues. The [candidate comparison](../benchmarks/results/candidate-5.4.0/README.md)
-includes both fixes on top of that commit.
+uses the #43 revision based on that commit. Check the measured tree
+against the merge result before release.
 
 Check each PR's CI and approvals before merging. Recheck the combined tree
 after changes to common schema and stream code.
@@ -90,8 +91,12 @@ exclude changes from #27 onward.
   They contain uncommitted source, patches and measurements. Only reviewed
   code, decision records and reproducible evidence belong in the repository.
 - The [master workflow after #31](https://github.com/natural-transformation/avro4s/actions/runs/49083302006)
-  completed validation, signing and snapshot publishing. This does not
-  authorize a release tag or establish that a final release has been published.
+  completed validation, signing and snapshot publishing. The
+  [post-#42 run](https://github.com/natural-transformation/avro4s/actions/runs/49089100376)
+  skipped publication after Maven Central rate-limited the Java 21 job.
+  Verify the [master workflow](https://github.com/natural-transformation/avro4s/actions/workflows/master.yml)
+  on the merged release commit. Snapshot publication is separate from
+  a final release.
 - Keep upstream-dependent build replacements and the compatibility work
   reserved for a future major version on the [maintenance list](PENDING_WORK.md).
   They are outside this release's codec changes.

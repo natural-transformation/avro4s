@@ -71,16 +71,20 @@ object OrderStreamProperties extends Properties("Order benchmark workloads") {
     }
 
   property("5.3.0 Order bytes remain interchangeable with new Kafka messages and binary records") = {
-    val released = Using.resource(getClass.getResourceAsStream("/avro4s-5.3.0/order.bin"))(_.readAllBytes())
+    val fixture = "/avro4s-5.3.0/order.bin"
+    val stream = getClass.getResourceAsStream(fixture)
+    require(stream != null, s"Missing released Order fixture $fixture")
+    val released = Using.resource(stream)(_.readAllBytes())
+    val compatible = serde.deserialize("orders", released) == order &&
+      serde.serialize("orders", order).sameElements(released)
     forAll(orders, orders) { (before, after) =>
       val first = serde.serialize("orders", before)
       val last = serde.serialize("orders", after)
       val expected = first ++ released ++ last
       val rows = List(before, order, after)
       val in = AvroInputStream.binary[Order](using orderDecoder).from(expected).build(orderSchema, orderSchema)
-      Using.resource(in)(_.iterator.toList) == rows &&
-        write(AvroOutputStream.binary(orderSchema, orderEncoder), rows).sameElements(expected) &&
-        serde.deserialize("orders", released) == order && serde.serialize("orders", order).sameElements(released)
+      Using.resource(in)(_.iterator.toList) == rows && compatible &&
+        write(AvroOutputStream.binary(orderSchema, orderEncoder), rows).sameElements(expected)
     }
   }
 
