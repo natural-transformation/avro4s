@@ -254,73 +254,13 @@ object SchemaHelper {
     Schema.createUnion(nulls.headOption.toSeq ++ rest: _*)
   }
 
-  def setError(schema: Schema): Schema = {
-    schema.getType match {
-      case Schema.Type.RECORD =>
-        val fields = schema.getFields.asScala.map { field =>
-          new Schema.Field(
-            field.name(),
-            field.schema(),
-            field.doc,
-            field.defaultVal,
-            field.order)
-        }
-        val copy = Schema.createRecord(schema.getName, schema.getDoc, schema.getNamespace, true, fields.asJava)
-        schema.getAliases.asScala.foreach(copy.addAlias)
-        schema.getObjectProps.asScala.foreach { case (k, v) => copy.addProp(k, v) }
-        copy
-      case _ => schema
-    }
-  }
+  def setError(schema: Schema): Schema =
+    if (schema.getType == Schema.Type.RECORD) SchemaCopy(schema, error = true) else schema
 
-  def mapNames(schema: Schema, mapper: FieldMapper): Schema = {
-    schema.getType match {
-      case Schema.Type.RECORD =>
-        val fields = schema.getFields.asScala.map { field =>
-          new Schema.Field(
-            mapper.to(field.name()),
-            mapNames(field.schema(), mapper),
-            field.doc,
-            field.defaultVal,
-            field.order)
-        }
-        val copy = Schema.createRecord(schema.getName, schema.getDoc, schema.getNamespace, schema.isError, fields.asJava)
-        schema.getAliases.asScala.foreach(copy.addAlias)
-        schema.getObjectProps.asScala.foreach { case (k, v) => copy.addProp(k, v) }
-        copy
-      case Schema.Type.UNION => Schema.createUnion(schema.getTypes.asScala.map(mapNames(_, mapper)).asJava)
-      case Schema.Type.ENUM => Schema.createEnum(schema.getName, schema.getDoc, schema.getNamespace, schema.getEnumSymbols)
-      case Schema.Type.FIXED => Schema.createFixed(schema.getName, schema.getDoc, schema.getNamespace, schema.getFixedSize)
-      case Schema.Type.MAP => Schema.createMap(mapNames(schema.getValueType, mapper))
-      case Schema.Type.ARRAY => Schema.createArray(mapNames(schema.getElementType, mapper))
-      case _ => schema
-    }
-  }
+  def mapNames(schema: Schema, mapper: FieldMapper): Schema =
+    SchemaCopy(schema, mapper = Some(mapper))
 
-  /**
-    * Takes an Avro schema, and overrides the namespace of that schema with the given namespace.
-    */
-  def overrideNamespace(schema: Schema, namespace: String): Schema = {
-    schema.getType match {
-      case Schema.Type.RECORD =>
-        val fields = schema.getFields.asScala.map { field =>
-          new Schema.Field(
-            field.name(),
-            overrideNamespace(field.schema(), namespace),
-            field.doc,
-            field.defaultVal,
-            field.order)
-        }
-        val copy = Schema.createRecord(schema.getName, schema.getDoc, namespace, schema.isError, fields.asJava)
-        schema.getAliases.asScala.foreach(copy.addAlias)
-        schema.getObjectProps.asScala.foreach { case (k, v) => copy.addProp(k, v) }
-        copy
-      case Schema.Type.UNION => Schema.createUnion(schema.getTypes.asScala.map(overrideNamespace(_, namespace)).asJava)
-      case Schema.Type.ENUM => Schema.createEnum(schema.getName, schema.getDoc, namespace, schema.getEnumSymbols)
-      case Schema.Type.FIXED => Schema.createFixed(schema.getName, schema.getDoc, namespace, schema.getFixedSize)
-      case Schema.Type.MAP => Schema.createMap(overrideNamespace(schema.getValueType, namespace))
-      case Schema.Type.ARRAY => Schema.createArray(overrideNamespace(schema.getElementType, namespace))
-      case _ => schema
-    }
-  }
+  /** Overrides the namespace of every named type in this schema. */
+  def overrideNamespace(schema: Schema, namespace: String): Schema =
+    SchemaCopy(schema, namespace = Some(namespace))
 }

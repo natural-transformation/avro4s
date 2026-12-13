@@ -2,6 +2,7 @@ package com.sksamuel.avro4s.decoders
 
 import com.sksamuel.avro4s.{StrictDecoding, UnfitEnumException}
 
+import com.sksamuel.avro4s.avroutils.SchemaCopy
 import com.sksamuel.avro4s.encoders.FieldEncoder
 import com.sksamuel.avro4s.typeutils.Annotations
 import com.sksamuel.avro4s.{Avro4sDecodingException, AvroNameable, AvroTransient, Decoder, DirectReader, Encoder, ImmutableRecord}
@@ -162,7 +163,8 @@ class SchemaFieldDecoder[T](param: magnolia1.CaseClass.Param[Decoder, T], schema
   // callers prepare a decoder for every message, and few of them need these names.
   private lazy val otherNames: List[String] = {
     val prepared = SchemaFieldDecoder.findField(schema, fieldName, param.annotations)
-    Annotations(param.annotations).aliases.toList ++ Option(prepared).toList.flatMap(_.aliases.asScala)
+    val mapped = Option(prepared).filter(f => SchemaCopy.originalName(f) == fieldName).map(_.name()).toList
+    mapped ++ Annotations(param.annotations).aliases.toList ++ Option(prepared).toList.flatMap(_.aliases.asScala)
   }
   private val fieldPosition = if (field == null) -1 else field.pos
   // the prepared schema of the field, or null when the prepared schema lacks it
@@ -214,9 +216,9 @@ class SchemaFieldDecoder[T](param: magnolia1.CaseClass.Param[Decoder, T], schema
 
   def safeDecodeFieldValue(record: IndexedRecord): Any = {
     val recordSchema = record.getSchema
-    val sameName = recordSchema.getField(fieldName)
+    val sameName = SchemaCopy.fieldFor(recordSchema, fieldName)
     val schemaField =
-      if (sameName != null) sameName else otherNames.iterator.map(recordSchema.getField).find(_ != null).orNull
+      if (sameName != null) sameName else otherNames.iterator.map(SchemaCopy.fieldFor(recordSchema, _)).find(_ != null).orNull
     if (schemaField == null) missingValue(recordSchema)
     else tryDecode(decoderFor(schemaField.schema()), record.get(schemaField.pos))
   }
@@ -295,8 +297,9 @@ object SchemaFieldDecoder:
     }
 
   private[decoders] def findField(schema: Schema, name: String, annotations: Seq[Any]): Schema.Field = {
-    val field = schema.getField(name)
-    if (field != null) field else Annotations(annotations).aliases.iterator.map(schema.getField).find(_ != null).orNull
+    val field = SchemaCopy.fieldFor(schema, name)
+    if (field != null) field
+    else Annotations(annotations).aliases.iterator.map(SchemaCopy.fieldFor(schema, _)).find(_ != null).orNull
   }
 
   /** The decoder stored for this schema instance, or null. */

@@ -105,6 +105,16 @@ to use Avro resolution.
 
 ### Upgrade checks
 
+- **Mapped fields.** `SchemaFor.withFieldMapper` now records the original
+  Avro name on renamed fields in the `avro4s.originalName` property. This
+  lets derived record codecs match values and nested defaults, including
+  after a schema JSON round trip. The property changes schema JSON and can
+  require a registry update. It preserves field order, binary layout and
+  parsing fingerprints. Keep the historical writer schema and supply the
+  new mapped reader schema for older data without the property. For an
+  external schema with no mapping information, use explicit `@AvroName`
+  annotations. Review records re-encoded by an older reader for values
+  that may have been replaced by Scala defaults.
 - **Decimal defaults can break schema derivation on upgrade.** A default
   that exceeds the precision after rounding now raises `AvroTypeException`
   with the record and field names, even on a write-only path. At the default

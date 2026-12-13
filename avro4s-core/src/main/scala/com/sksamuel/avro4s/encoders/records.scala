@@ -1,5 +1,6 @@
 package com.sksamuel.avro4s.encoders
 
+import com.sksamuel.avro4s.avroutils.SchemaCopy
 import com.sksamuel.avro4s.typeutils.{Annotations, Names}
 import com.sksamuel.avro4s.{Avro4sConfigurationException, DirectWriter, Encoder, ImmutableRecord, SchemaFor}
 import magnolia1.CaseClass
@@ -79,7 +80,9 @@ class RecordEncoder[T](ctx: magnolia1.CaseClass[Encoder, T]) extends Encoder[T] 
     * When several parameters map to the same name, the first one wins, as before.
     */
   private def findParam(field: Schema.Field): CaseClass.Param[Encoder, T] = {
-    val index = paramNames.indexOf(field.name())
+    val original = SchemaCopy.originalName(field)
+    val mapped = if (original == null) -1 else paramNames.indexOf(original)
+    val index = if (mapped >= 0) mapped else paramNames.indexOf(field.name())
     if (index < 0)
       throw new Avro4sConfigurationException(s"Unable to find case class parameter for field ${field.name()}")
     ctx.params(index)
