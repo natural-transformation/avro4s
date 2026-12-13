@@ -44,8 +44,8 @@ to use Avro resolution.
   accepts the new bytes for both ends of each signed range. If you inspect
   generic records from `Encoder.encode` or `RecordFormat.to`, expect
   `java.lang.Integer` for these present optional values. Scalar fields
-  still use boxed bytes and shorts. An `Either` branch containing a
-  `Byte` or `Short` still fails to write, even inside an outer `Option`.
+  still use boxed bytes and shorts. A `Byte` or `Short` alternative of an
+  `Either` now uses an `Integer` too, including inside an outer `Option`.
 - **Transient fields.** A bare `@AvroTransient` supplies `None`. When a
   field cannot accept it, or a requested Scala default is missing, both
   decoding modes now report the field. This prevents an enclosing default
@@ -85,7 +85,9 @@ to use Avro resolution.
   that data. `Tuple2` through `Tuple5` encoders now match fields by name.
   Check data written with reordered decimal fields for lost precision.
   `Either` supports a derived record union on the right and legacy Avro Java
-  enums. See [tuple and union compatibility](tuples-and-either.md).
+  enums. Exact numeric branches take precedence over widening. Logical
+  values and byte lists keep their side and their written payload.
+  See [tuple and union compatibility](tuples-and-either.md).
 - **Buffers.** Keep binary input arrays and shared buffers unchanged until
   reading finishes. A truncated number can now raise a different exception
   and end iteration earlier. Decoders may run on leading fields before later

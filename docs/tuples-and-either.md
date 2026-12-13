@@ -22,11 +22,40 @@ field is absent, preparation keeps the old positional fallback: an unused option
 tuple can still write `None`, and an actual tuple value fails when it is put into
 the record. This preserves the existing failure timing for malformed schemas.
 
+## Choosing an Either branch
+
+The built-in decoders recognize Avro's physical representation of a
+logical value, including a decimal stored as bytes or fixed, a date
+stored as an int and a timestamp stored as a long. Avro distinguishes
+fixed values by full name. A byte collection uses the bytes branch.
+With a custom string schema, a string stored as UTF-8 bytes or fixed
+stays distinct from a UUID encoded as text.
+For raw `Array[Byte]` input, a matching bytes alternative takes priority
+over an Avro array. Without a bytes alternative, the collection decoder
+can still read the array element by element.
+
+An exact numeric match takes priority over a built-in widening conversion.
+For example, the bytes `02 0e` for `Either[Long, Int]` mean `Right(7)`.
+Earlier versions could return `Left(7L)`. A written decimal or date could
+also be replaced by a Scala field default if no guard recognized it.
+Re-read the original bytes with the corrected decoder if you depended on
+these values. Check data re-encoded by an older reader against the source.
+
+The built-in `Byte` and `Short` encoders now use a boxed `Integer` inside
+an `Either`, including under `Option`. Avro requires distinct alternatives.
+For example, the default schema for `Either[Short, Int]` would have two int
+branches and is invalid. The built-in codecs can still select a plain int
+opposite a plain long in either order. If a custom schema gives a narrow
+value a long branch, supply matching codecs and a guard for that representation.
+The built-in writer cannot use the other side's date or time as its int branch.
+Schema defaults still have no union tag. See [composite defaults](composite-defaults.md).
+
 ## A sealed-record union on Either's right side
 
 The existing two-branch contract remains positional: branch zero prepares Left
 and branch one prepares Right. Existing public two-branch schema helpers keep
-that validation. The normal guard precedence remains Left before Right.
+that validation. Custom left guards retain precedence. Built-in numeric
+guards prefer an exact match as described above.
 
 For more than two branches, branch zero must be a single non-null Left.
 A derived sealed-record union on the right consumes the remaining record

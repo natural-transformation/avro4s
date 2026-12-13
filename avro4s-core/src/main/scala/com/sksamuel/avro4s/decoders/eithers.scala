@@ -5,6 +5,12 @@ import com.sksamuel.avro4s.avroutils.SchemaHelper
 import org.apache.avro.Schema
 
 trait EitherDecoders:
+  private def branchGuard(g: TypeGuardedDecoding[?], own: Schema, other: Schema,
+                          peer: TypeGuardedDecoding[?]): PartialFunction[Any, Boolean] =
+    if (g.isInstanceOf[TypeGuardedDecoding.NarrowGuard[?]])
+      g.guard(SchemaHelper.narrowEitherSchema(own, other, peer.isInstanceOf[TypeGuardedDecoding.LongGuard]))
+    else g.guard(own)
+
   given eitherDecoder[A, B](using leftDecoder: Decoder[A],
                             leftGuard: TypeGuardedDecoding[A],
                             rightDecoder: Decoder[B],
@@ -18,14 +24,13 @@ trait EitherDecoders:
       val leftDecode = leftDecoder.decode(leftSchema)
       val rightDecode = rightDecoder.decode(rightSchema)
 
-      val leftP: PartialFunction[Any, Boolean] = leftGuard.guard(leftSchema)
-      val rightP: PartialFunction[Any, Boolean] = rightGuard.guard(rightSchema)
+      val leftP = branchGuard(leftGuard, leftSchema, rightSchema, rightGuard)
+      val rightP = branchGuard(rightGuard, rightSchema, leftSchema, leftGuard)
 
-      // how do we know whether the incoming value should be decoded to a a left or a right ?
-      // we can compare types for primitives, and if a record we can compare schemas
       { value =>
         if (leftP.isDefinedAt(value)) {
-          Left(leftDecode(value))
+          if (leftGuard.yieldsTo(value, leftSchema, rightSchema) && rightP.isDefinedAt(value)) Right(rightDecode(value))
+          else Left(leftDecode(value))
         } else if (rightP.isDefinedAt(value)) {
           Right(rightDecode(value))
         } else {

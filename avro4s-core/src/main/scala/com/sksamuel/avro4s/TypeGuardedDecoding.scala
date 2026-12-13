@@ -11,6 +11,10 @@ import java.util.UUID
 
 trait TypeGuardedDecoding[T] extends Serializable {
   def guard(schema: Schema): PartialFunction[Any, Boolean]
+
+  // A built-in conversion may yield to a more specific matching branch.
+  // Custom guards retain their normal left-to-right precedence.
+  private[avro4s] def yieldsTo(value: Any, own: Schema, other: Schema): Boolean = false
 }
 
 object TypeGuardedDecoding {
@@ -18,10 +22,7 @@ object TypeGuardedDecoding {
   def apply[T](using g: TypeGuardedDecoding[T]): TypeGuardedDecoding[T] = g
 
   given TypeGuardedDecoding[String] = new TypeGuardedDecoding[String] :
-    override def guard(schema: Schema): PartialFunction[Any, Boolean] = {
-      case v: Utf8 => true
-      case v: String => true
-    }
+    override def guard(schema: Schema): PartialFunction[Any, Boolean] = text(schema)
 
   given TypeGuardedDecoding[Boolean] = new TypeGuardedDecoding[Boolean] :
     override def guard(schema: Schema): PartialFunction[Any, Boolean] = {
@@ -29,6 +30,7 @@ object TypeGuardedDecoding {
     }
 
   given TypeGuardedDecoding[Double] = new TypeGuardedDecoding[Double] :
+    override private[avro4s] def yieldsTo(value: Any, own: Schema, other: Schema): Boolean = value.isInstanceOf[Float]
     override def guard(schema: Schema): PartialFunction[Any, Boolean] = {
       case v: Double => true
       case v: Float => true
@@ -39,7 +41,12 @@ object TypeGuardedDecoding {
       case v: Float => true
     }
 
-  given TypeGuardedDecoding[Long] = new TypeGuardedDecoding[Long] :
+  given TypeGuardedDecoding[Long] = new LongGuard
+
+  // Identify built-ins by type so the same rules apply to deserialized codecs.
+  private[avro4s] final class LongGuard extends TypeGuardedDecoding[Long] :
+    override private[avro4s] def yieldsTo(value: Any, own: Schema, other: Schema): Boolean =
+      value.isInstanceOf[Int | Short | Byte]
     override def guard(schema: Schema): PartialFunction[Any, Boolean] = {
       case v: Long => true
       case v: Int => true
@@ -52,11 +59,22 @@ object TypeGuardedDecoding {
       case v: Int => true
     }
 
-  given TypeGuardedDecoding[UUID] = new TypeGuardedDecoding[UUID] :
+  private[avro4s] sealed trait NarrowGuard[T] extends TypeGuardedDecoding[T]
+
+  given TypeGuardedDecoding[Short] = new NarrowGuard[Short] :
     override def guard(schema: Schema): PartialFunction[Any, Boolean] = {
-      case v: Utf8 => true
-      case v: String => true
+      case _: Short => true
+      case _: Int if schema.getType == Schema.Type.INT => true
     }
+
+  given TypeGuardedDecoding[Byte] = new NarrowGuard[Byte] :
+    override def guard(schema: Schema): PartialFunction[Any, Boolean] = {
+      case _: Byte => true
+      case _: Int if schema.getType == Schema.Type.INT => true
+    }
+
+  given TypeGuardedDecoding[UUID] = new TypeGuardedDecoding[UUID] :
+    override def guard(schema: Schema): PartialFunction[Any, Boolean] = text(schema)
 
   given[T]: TypeGuardedDecoding[Map[String, T]] = new TypeGuardedDecoding[Map[String, T]] :
     override def guard(schema: Schema): PartialFunction[Any, Boolean] = {
@@ -64,39 +82,64 @@ object TypeGuardedDecoding {
     }
 
   given TypeGuardedDecoding[Array[Byte]] = new TypeGuardedDecoding[Array[Byte]] :
-    override def guard(schema: Schema): PartialFunction[Any, Boolean] = {
-      case v: ByteBuffer => true
-      case v: Array[Byte] => true
-      case v: GenericFixed => true
-    }
+    override def guard(schema: Schema): PartialFunction[Any, Boolean] = binary(schema)
 
   given TypeGuardedDecoding[ByteBuffer] = new TypeGuardedDecoding[ByteBuffer] :
-    override def guard(schema: Schema): PartialFunction[Any, Boolean] = {
-      case v: ByteBuffer => true
-      case v: Array[Byte] => true
-      case v: GenericFixed => true
+    override def guard(schema: Schema): PartialFunction[Any, Boolean] = binary(schema)
+
+  // Both string and UUID readers accept UTF-8 stored as bytes or fixed.
+  // Only the branch declared as a string should claim an Avro text datum.
+  private def text(schema: Schema): PartialFunction[Any, Boolean] =
+    if (schema.getType == Schema.Type.BYTES || schema.getType == Schema.Type.FIXED)
+      binary(schema)
+    else {
+      case _: (Utf8 | String) => true
     }
 
-  given[T]: TypeGuardedDecoding[List[T]] = new TypeGuardedDecoding[List[T]] :
-    override def guard(schema: Schema): PartialFunction[Any, Boolean] = {
+  private def binary(schema: Schema): PartialFunction[Any, Boolean] = {
+    case _: (ByteBuffer | Array[Byte]) if schema.getType == Schema.Type.BYTES => true
+    case fixed: GenericFixed if matchesName(schema, fixed.getSchema.getFullName) => true
+  }
+
+  // Raw byte arrays can also be decoded element-wise. Keep that fallback
+  // when there is no matching bytes branch.
+  private trait ArrayGuard[T] extends TypeGuardedDecoding[T] {
+    override private[avro4s] def yieldsTo(value: Any, own: Schema, other: Schema): Boolean =
+      own.getType == Schema.Type.ARRAY && other.getType == Schema.Type.BYTES && value.isInstanceOf[Array[Byte]]
+  }
+
+  given[T]: TypeGuardedDecoding[List[T]] = new ArrayGuard[List[T]] :
+    override def guard(schema: Schema): PartialFunction[Any, Boolean] = collection(schema)
+
+  given[T]: TypeGuardedDecoding[Seq[T]] = new ArrayGuard[Seq[T]] :
+    override def guard(schema: Schema): PartialFunction[Any, Boolean] = collection(schema)
+
+  private def collection(schema: Schema): PartialFunction[Any, Boolean] =
+    if (schema.getType == Schema.Type.BYTES || schema.getType == Schema.Type.FIXED)
+      binary(schema)
+    else {
       case v: Array[_] => true
       case v: java.util.Collection[_] => true
       case v: Iterable[_] => true
     }
 
-  given[T]: TypeGuardedDecoding[Seq[T]] = new TypeGuardedDecoding[Seq[T]] :
-    override def guard(schema: Schema): PartialFunction[Any, Boolean] = {
-      case v: Array[_] => true
-      case v: java.util.Collection[_] => true
-      case v: Iterable[_] => true
-    }
-
-  given[T]: TypeGuardedDecoding[T] = new TypeGuardedDecoding[T] :
+  given[T]: TypeGuardedDecoding[T] = new ArrayGuard[T] :
     override def guard(schema: Schema): PartialFunction[Any, Boolean] = {
       case v: GenericContainer if matchesName(schema, v.getSchema.getFullName) => true
       // Older Avro-generated Java enums expose SCHEMA$ without GenericContainer.
       // Match the declared enum schema, never an overlapping symbol or ordinal.
       case v: java.lang.Enum[?] if !v.isInstanceOf[GenericContainer] && matchesJavaEnum(schema, v) => true
+      // Logical types arrive as their Avro representation. The selected
+      // decoder converts the value, including its logical unit or scale.
+      case _: Int if schema.getType == Schema.Type.INT => true
+      case _: Long if schema.getType == Schema.Type.LONG => true
+      case _: Float if schema.getType == Schema.Type.FLOAT => true
+      case _: Double if schema.getType == Schema.Type.DOUBLE => true
+      case _: Boolean if schema.getType == Schema.Type.BOOLEAN => true
+      case _: CharSequence if schema.getType == Schema.Type.STRING => true
+      case _: (ByteBuffer | Array[Byte]) if schema.getType == Schema.Type.BYTES => true
+      case _: (java.util.Collection[?] | Iterable[?] | Array[?]) if schema.getType == Schema.Type.ARRAY => true
+      case _: java.util.Map[?, ?] if schema.getType == Schema.Type.MAP => true
     }
 
   private def matchesName(schema: Schema, fullName: String): Boolean =

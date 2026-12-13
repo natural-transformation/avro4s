@@ -8,11 +8,6 @@ import scala.jdk.CollectionConverters.*
 
 class OptionEncoder[T](encoder: Encoder[T]) extends Encoder[Option[T]] {
 
-  private def forElement(schema: Schema): Encoder[T] = encoder match {
-    case boxed: BoxEncoder[T] => boxed.forOption(schema)
-    case _ => encoder
-  }
-
   override def encode(schema: Schema): Option[T] => AnyRef = {
     // nullables must be encoded with a union of 2 elements, one of which is null
     require(schema.getType == Schema.Type.UNION, {
@@ -28,7 +23,7 @@ class OptionEncoder[T](encoder: Encoder[T]) extends Encoder[Option[T]] {
       case List(single) => single
       case more => Schema.createUnion(more.asJava)
     }
-    val elementEncoder = forElement(elementSchema).encode(elementSchema)
+    val elementEncoder = UnionElement(encoder, elementSchema).encode(elementSchema)
     { option => option.fold(null: AnyRef)(elementEncoder) }
   }
 
@@ -37,7 +32,7 @@ class OptionEncoder[T](encoder: Encoder[T]) extends Encoder[Option[T]] {
   override def directWriter(schema: Schema): DirectWriter[Option[T]] =
     DirectWriter.onlyFor(this, classOf[OptionEncoder[?]], schema) {
       val element = DirectPreparation.optionElementSchema(schema)
-      new OptionDirectWriter(this, schema, forElement(element).directWriter(element))
+      new OptionDirectWriter(this, schema, UnionElement(encoder, element).directWriter(element))
     }
 }
 
