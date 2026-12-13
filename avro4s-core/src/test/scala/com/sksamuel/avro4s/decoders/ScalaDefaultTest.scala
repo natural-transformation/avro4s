@@ -1,9 +1,11 @@
 package com.sksamuel.avro4s.decoders
 
-import com.sksamuel.avro4s.Decoder
+import com.sksamuel.avro4s.{Avro4sDecodingException, Decoder, StrictDecoding}
 import magnolia1.CaseClass
 import org.apache.avro.SchemaBuilder
 import org.apache.avro.generic.GenericData
+import org.scalacheck.Properties
+import org.scalacheck.Prop.forAll
 import org.scalatest.funsuite.AnyFunSuite
 import org.scalatest.matchers.should.Matchers
 
@@ -51,4 +53,40 @@ class ScalaDefaultTest extends AnyFunSuite with Matchers {
     val param = new ValueParam("x", Some(42), Decoder[Int].asInstanceOf[Decoder[Any]])
     new SchemaFieldDecoder[Any](param, prepared).decode(new GenericData.Record(other)) shouldBe 42
   }
+
+  test("5.3.0 field decoder entry points retain their JVM signatures") {
+    val field = classOf[SchemaFieldDecoder[?]]
+    field.getMethod("defaultFieldValue").getReturnType shouldBe classOf[Object]
+    field.getMethod("tryDecode", classOf[Object]).getReturnType shouldBe classOf[Object]
+  }
+
+  test("defaultFieldValue keeps the old null conversion without weakening missing-field checks") {
+    val schema = SchemaBuilder.record("Written").fields().requiredBoolean("x").endRecord()
+    val param = new ValueParam("x", None, Decoder[Boolean].asInstanceOf[Decoder[Any]])
+    val field = new SchemaFieldDecoder(param, schema)
+    field.defaultFieldValue shouldBe false
+    val other = SchemaBuilder.record("Other").fields().endRecord()
+    intercept[Avro4sDecodingException](field.decode(new GenericData.Record(other)))
+  }
+
+  test("the one-argument tryDecode honors strict decoding") {
+    val schema = SchemaBuilder.record("Written").fields().requiredInt("x").endRecord()
+    val param = new ValueParam("x", Some(3), Decoder[Int].asInstanceOf[Decoder[Any]])
+    val field = new SchemaFieldDecoder(param, schema)
+    intercept[Avro4sDecodingException](StrictDecoding(field.tryDecode("bad")))
+    field.tryDecode("bad") shouldBe 3
+  }
+}
+
+object SchemaFieldDecoderProperties extends Properties("Field decoder compatibility") {
+  private val schema = SchemaBuilder.record("Written").fields().requiredInt("x").endRecord()
+
+  property("the 5.3.0 methods use the prepared conversion and the supplied Scala default") =
+    forAll { (value: Short, fallback: Int) =>
+      val param = new ScalaDefaultTest.ValueParam("x", Some(fallback), Decoder[Int].asInstanceOf[Decoder[Any]])
+      val field = new SchemaFieldDecoder(param, schema)
+      val decoded = field.tryDecode(value)
+      decoded.isInstanceOf[Int] && decoded == value.toInt && field.defaultFieldValue == fallback &&
+        field.tryDecode("invalid") == fallback
+    }
 }
