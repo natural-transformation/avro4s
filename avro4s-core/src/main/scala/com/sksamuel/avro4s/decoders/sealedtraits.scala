@@ -1,6 +1,6 @@
 package com.sksamuel.avro4s.decoders
 
-import com.sksamuel.avro4s.{Decoder, DirectReader, GenericValueReader}
+import com.sksamuel.avro4s.{Decoder, DirectReader, GenericValueReader, PreparedEnumDecoder}
 import org.apache.avro.io.{Decoder => AvroDecoder}
 import org.apache.avro.Schema
 import com.sksamuel.avro4s.typeutils.EnumOrdering
@@ -22,9 +22,9 @@ object SealedTraits {
       val decoderForSymbol: Map[GenericData.EnumSymbol, SymbolDecoder[T]] =
         typeForSymbol.map { (symbol, st) => symbol -> new SymbolDecoder[T](st, schema, symbol) }
 
-      { case value: GenericData.EnumSymbol =>
-        decoderForSymbol(value).decode(value)
-      }
+      new PreparedEnumDecoder[T](this, schema, {
+        case value: GenericData.EnumSymbol => decoderForSymbol(value).decode(value)
+      })
     }
   }
 }
@@ -45,9 +45,9 @@ private abstract class EnumDecoder[T] extends Decoder[T] {
 /** See [[EnumDecoder]]. EnumCodec uses it too. */
 private[avro4s] final class EnumDirectReader[T](schema: Schema, decode: Any => T) extends DirectReader[T] {
   // Avro's fast reader shares one symbol object per enum value: GenericData.createEnum
-  // for each symbol of the reader schema. So do we. These symbols cannot be Java-serialized,
-  // so this reader cannot either.
-  private val symbols: Array[AnyRef] = GenericValueReader.enumSymbols(schema)
+  // for each symbol of the reader schema. Rebuild this array when a copy is read.
+  @transient private val symbols: Array[AnyRef] = GenericValueReader.enumSymbols(schema)
+  private def readResolve(): AnyRef = new EnumDirectReader[T](schema, decode)
 
   override def read(in: AvroDecoder): T = {
     val symbol = symbols(GenericValueReader.enumIndex(in, symbols.length))

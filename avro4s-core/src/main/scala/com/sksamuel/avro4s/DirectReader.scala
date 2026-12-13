@@ -27,8 +27,8 @@ import org.apache.avro.io.{Decoder => AvroDecoder}
   *    they are, like on the generic path. The input is then not at a datum boundary.
   *  - The result equals what `decode(schema)` returns for the generic value of the datum.
   *  - A reader is immutable and safe to share between threads. It is Java-serializable when
-  *    the decode functions it holds are. That of an enum is not, because Avro's enum
-  *    symbols are not.
+  *    the decode functions it holds are. Enum readers rebuild their cached symbols
+  *    from the schema after deserialization.
   *
   * For example, the decoder of a `case class Code(text: String)`:
   * {{{
