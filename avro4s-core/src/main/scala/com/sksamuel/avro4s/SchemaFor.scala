@@ -1,6 +1,6 @@
 package com.sksamuel.avro4s
 
-import com.sksamuel.avro4s.avroutils.SchemaHelper
+import com.sksamuel.avro4s.avroutils.{SchemaCopy, SchemaHelper}
 import com.sksamuel.avro4s.schemas.{ByteIterableSchemas, CollectionSchemas, EitherSchemas, EnumSchemas, MagnoliaDerivedSchemas, OptionSchemas, PrimitiveSchemas, StringSchemas, TemporalSchemas, TupleSchemas}
 import org.apache.avro.util.Utf8
 import org.apache.avro.{LogicalType, LogicalTypes, Schema, SchemaBuilder}
@@ -29,12 +29,24 @@ trait SchemaFor[T] extends Serializable {
   def schema: Schema
 
   /**
-    * Applies a [[FieldMapper]] to this typeclass, so that the returned schema has any
-    * fields transformed by the mapper.
+    * Applies a [[FieldMapper]] to Avro field names, including names from `@AvroName`.
+    * Nested record defaults follow the renamed fields. Map keys stay unchanged.
     */
   final def withFieldMapper(mapper: FieldMapper): SchemaFor[T] = new SchemaFor[T] {
-    lazy val mapped = SchemaHelper.mapNames(self.schema, mapper)
+    private lazy val source = self.schema
+    lazy val mapped = SchemaHelper.mapNames(source, mapper)
     override def schema = mapped
+
+    // A mapped child can also supply a default while deriving its parent.
+    // Resolve against the original names first, including @AvroName.
+    override def defaultValueConverter: Option[T => AnyRef] =
+      self.defaultValueConverter.map(convert => value => SchemaCopy.mapValue(source, convert(value), mapper))
+
+    override private[avro4s] def enumDefault(value: T): Option[CustomUnionWithEnumDefault] =
+      self.enumDefault(value)
+
+    override private[avro4s] def resolveDefault(value: T, target: Schema): AnyRef =
+      SchemaCopy.mapValue(source, self.resolveDefault(value, source), mapper)
   }
 
   /**
