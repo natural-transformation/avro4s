@@ -1,10 +1,13 @@
 package com.sksamuel.avro4s.schemas
 
+import com.fasterxml.jackson.databind.JsonNode
+import com.fasterxml.jackson.databind.node.{ArrayNode, DoubleNode, FloatNode, IntNode, LongNode, ObjectNode}
 import com.sksamuel.avro4s.avroutils.SchemaHelper
 import com.sksamuel.avro4s.typeutils.{Annotations, Names}
 import com.sksamuel.avro4s.{CustomDefaults, DefaultResolver, SchemaFor}
 import magnolia1.CaseClass
 import org.apache.avro.{AvroTypeException, Schema, SchemaBuilder}
+import org.apache.avro.util.internal.{Accessor, JacksonUtils}
 import scala.jdk.CollectionConverters._
 import org.apache.avro.JsonProperties
 import com.sksamuel.avro4s.{CustomUnionDefault, CustomEnumDefault, CustomUnionWithEnumDefault}
@@ -208,21 +211,49 @@ object Records:
     val field =
       if default.isEmpty then new Schema.Field(name, schemaWithResolvedError, doc)
       else
-        encodedDefault match {
-          case null => new Schema.Field(name, schemaWithResolvedError, doc, null)
-          case CustomUnionDefault(_, m) =>
-            new Schema.Field(name, schemaWithResolvedError, doc, m)
-          case CustomEnumDefault(m) =>
-            new Schema.Field(name, schemaWithResolvedError, doc, m)
-          case CustomUnionWithEnumDefault(_, _, m) => new Schema.Field(name, schemaWithResolvedError, doc, m)
-          case UserConvertedValue(jsonNode) => new Schema.Field(name, schemaWithResolvedError, doc, jsonNode)
-          case _                                   => new Schema.Field(name, schemaWithResolvedError, doc, encodedDefault)
+        val value = encodedDefault match {
+          case CustomUnionDefault(_, m) => m
+          case CustomEnumDefault(m) => m
+          case CustomUnionWithEnumDefault(_, _, m) => m
+          case UserConvertedValue(converted) => converted
+          case other => other
         }
+        // Select the union branch using the Scala value first. Only the JSON
+        // node stored in the field needs the parser's numeric representation.
+        if (value == null || (value eq Schema.Field.NULL_DEFAULT_VALUE))
+          new Schema.Field(name, schemaWithResolvedError, doc, value)
+        else
+          val node = normalizeNumbers(JacksonUtils.toJsonNode(value))
+          Accessor.createField(name, schemaWithResolvedError, doc, node, true, Schema.Field.Order.ASCENDING)
 
     // Skipped when empty: foreach would still allocate its closure.
     if (props.nonEmpty) props.foreach { case (k, v) => field.addProp(k, v: AnyRef) }
     if (aliases.nonEmpty) aliases.foreach(field.addAlias)
     field
+  }
+
+  // Schema.Field equality includes the Jackson node type. Parsing the same
+  // JSON produces IntNodes for small integers and DoubleNodes for floats.
+  // Work on the fresh JSON tree, leaving caller-owned defaults untouched.
+  private def normalizeNumbers(node: JsonNode): JsonNode = node match {
+    case n: LongNode if n.canConvertToInt => IntNode.valueOf(n.intValue())
+    // Widening the binary float directly would change the printed decimal.
+    case n: FloatNode => DoubleNode.valueOf(java.lang.Double.parseDouble(n.asText()))
+    case array: ArrayNode =>
+      var i = 0
+      while (i < array.size()) {
+        array.set(i, normalizeNumbers(array.get(i)))
+        i += 1
+      }
+      array
+    case obj: ObjectNode =>
+      val fields = obj.properties().iterator()
+      while (fields.hasNext) {
+        val entry = fields.next()
+        entry.setValue(normalizeNumbers(entry.getValue))
+      }
+      obj
+    case _ => node
   }
 
 
