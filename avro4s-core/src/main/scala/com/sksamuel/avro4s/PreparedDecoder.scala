@@ -30,4 +30,5 @@ private[avro4s] final class PreparedDecoder[T](decoder: Decoder[T], schema: Sche
     else if (StrictDecoding.enabled) preparedDirectStrict else preparedDirect
 
   override private[avro4s] def absentValue: Option[() => T] = decoder.absentValue
+  override private[avro4s] def isOptionDecoder: Boolean = decoder.isOptionDecoder
 }

@@ -93,7 +93,7 @@ private[decoders] object DirectRecords {
     *
     * @param mirror the case class mirror, or null to construct through `ctx.rawConstruct`
     */
-  def reader[T](ctx: CaseClass[Decoder, T], mirror: Mirror.Product, schema: Schema): DirectReader[T] =
+  def reader[T](ctx: CaseClass[Decoder, T], mirror: Mirror.Product, schema: Schema, noneFlags: String): DirectReader[T] =
     if (!DirectReader.isPlain(schema, Schema.Type.RECORD)) null
     else {
       val params = ctx.params
@@ -112,7 +112,7 @@ private[decoders] object DirectRecords {
         // Same annotation lookups as RecordDecoder.fieldDecoder and SchemaFieldDecoder.
         param.annotations.find(_.isInstanceOf[AvroTransient]) match {
           case Some(transient: AvroTransient) =>
-            val decoder = new TransientFieldDecoder(param, transient.useDefault)
+            val decoder = TransientFieldDecoder.prepare(param, transient.useDefault, noneFlags)
             // It ignores the record.
             computed(i) = () => decoder.decode(null)
           case _ =>
@@ -295,7 +295,7 @@ private final class InOrderRecordReader[T](ctx: CaseClass[Decoder, T],
       // The element that failed has already consumed the rest of the record.
       case e: DirectDecodingFailure => throw e
       // No element was being read, so the constructor failed, or the cast of an element to
-      // its parameter type (None for a transient parameter that is not an Option). That is a
+      // its parameter type (for instance, a value from a custom decoder). That is a
       // conversion failure: consume the fields that are left, then throw it.
       // While an element is being read, an exception comes from the Avro decoder and passes
       // through unchanged.

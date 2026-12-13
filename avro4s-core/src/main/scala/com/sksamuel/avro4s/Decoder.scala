@@ -21,6 +21,10 @@ trait Decoder[T] extends Serializable {
   // Only derived sealed-record unions opt into the expanded right side of Either.
   private[avro4s] def isUnionDecoder: Boolean = false
 
+  // For manually constructed Magnolia contexts without compiled field types.
+  // A mapped decoder can change the result type, so it must not forward this.
+  private[avro4s] def isOptionDecoder: Boolean = false
+
   /**
     * Reject present record fields that cannot be decoded instead of replacing them with
     * Scala defaults. Missing fields still use defaults. Applies to nested records for
@@ -77,5 +81,10 @@ object Decoder
     with StringDecoders
     with TemporalDecoders
     with MagnoliaDerivedDecoder {
+  // Magnolia calls join inline with the concrete product type. The JVM
+  // accessor can erase this distinction, e.g. for an AnyVal wrapping Option.
+  override inline def join[T](ctx: magnolia1.CaseClass[Decoder, T]): Decoder[T] =
+    decoders.RecordDecoder.derived(ctx, decoders.TransientTypes.flags[T])
+
   def apply[T](using decoder: Decoder[T]): Decoder[T] = decoder
 }

@@ -23,7 +23,7 @@ object DirectDecodeRecordFailureTest {
   case class DoorWithDefault(name: String, closed: Option[Closed] = None, n: Int)
   case class Doors(name: String, doors: List[Closed], n: Int)
 
-  // A transient parameter is decoded as None, which fails the cast to these types.
+  // These transient parameters cannot accept None.
   case class TransientFirst(@AvroTransient skip: Int, n: Int, s: String)
   case class TransientInside(n: Int, @AvroTransient skip: String, s: String)
 }
