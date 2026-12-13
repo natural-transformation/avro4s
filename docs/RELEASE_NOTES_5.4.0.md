@@ -42,7 +42,11 @@ to use Avro resolution.
 - **Optional numbers.** The default encoders for `Option[Byte]` and
   `Option[Short]` now write present values using the Avro `int` branch.
   The schema and the bytes for `None` are unchanged. The 5.3.0 reader
-  accepts the new bytes for both ends of each signed range.
+  accepts the new bytes for both ends of each signed range. If you inspect
+  generic records from `Encoder.encode` or `RecordFormat.to`, expect
+  `java.lang.Integer` for these present optional values. Scalar fields
+  still use boxed bytes and shorts. An `Either` branch containing a
+  `Byte` or `Short` still fails to write, even inside an outer `Option`.
 - **Transient fields.** A bare `@AvroTransient` supplies `None`. When a
   field cannot accept it, or a requested Scala default is missing, both
   decoding modes now report the field instead of allowing an enclosing
