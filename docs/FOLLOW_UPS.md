@@ -1,14 +1,12 @@
 # 5.4.0 follow-up decisions
 
-This checklist records the candidate changes reviewed after #23–#26. Each
-link is the source of truth for merge status. Do not treat an open PR as part
-of a published release. The [release notes](RELEASE_NOTES_5.4.0.md) describe
-the candidate and its migration requirements.
+This checklist records the changes reviewed after #23–#26. The
+[release notes](RELEASE_NOTES_5.4.0.md) describe how to upgrade from 5.3.0.
 
 ## Review status
 
-At `master` commit [`20a1e5f8`](https://github.com/natural-transformation/avro4s/commit/20a1e5f884202004ee76b2b06edd2ed0e7452703),
-#27–#47 have merged.
+All PRs from #27 through #52 had merged by
+[`48bfacba`](https://github.com/natural-transformation/avro4s/commit/48bfacbac824825a670cd5f8c3c8073cce1d77f4).
 The schema-resolution changes in #30 landed before #35, satisfying that
 dependency. The [composite defaults](composite-defaults.md) review uncovered
 two pre-existing codec issues. The [candidate comparison](../benchmarks/results/candidate-5.4.0/README.md)
@@ -38,11 +36,15 @@ additional changes in the [release audit](#release-audit-after-44).
 
 ## Release audit after #44
 
-The fixes in #45–#47 landed by `20a1e5f8`. At that revision, #48, #49,
-#51 and #52 were still under review. Merge #50 last and check the linked
-PRs against the release commit before tagging. Recheck the merged build
-with 5.3.0 clients and data. Benchmark smoke tests check that fixtures run.
-Use new measurements for any performance claim about the updated candidate.
+The fixes in #45–#49, #51 and #52 landed before #50. The merged tree at
+`48bfacba` matched the [combined build tested on Java 25](https://github.com/natural-transformation/avro4s/pull/50).
+It passed 1,452 ScalaTest examples, 187 ScalaCheck properties with 100 cases
+each and 258 JMH smoke cases. The smoke tests verified fixture execution.
+Use fresh measurements for performance claims about the final code.
+
+On Java 21, a consumer exercised Core, Cats and Kafka together using the
+published snapshot. Clients compiled against 5.3.0 also exercised JSON stream
+copying, timestamp defaults, `Either` alternatives and mapped record defaults.
 
 | PR | Symptom | Regression check |
 | --- | --- | --- |
@@ -117,9 +119,9 @@ exclude changes from #27 onward.
 - Keep the original experimental worktree and its local handoff archive.
   They contain uncommitted source, patches and measurements. Only reviewed
   code, decision records and reproducible evidence belong in the repository.
-- The [master workflow after #44](https://github.com/natural-transformation/avro4s/actions/runs/49099046346)
+- The [master workflow after #50](https://github.com/natural-transformation/avro4s/actions/runs/49123182857)
   passed Java 21 and 25 validation and published the signed 5.4.0 snapshot
-  for `be96683c`. Verify final release publication separately on Maven Central.
+  for `48bfacba`. Verify final release publication separately on Maven Central.
 - Keep upstream-dependent build replacements and the compatibility work
   reserved for a future major version on the [maintenance list](PENDING_WORK.md).
   They are outside this release's codec changes.

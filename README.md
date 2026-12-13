@@ -15,22 +15,25 @@ These updates may introduce breaking changes for projects using older Java or Sc
 
 ## Usage
 
+Upgrading from 5.3.0? Check the [5.4.0 release notes](docs/RELEASE_NOTES_5.4.0.md)
+for changes to schema defaults, mapped fields, timestamps and buffer handling.
+
 To integrate Avro4s Fork into your Scala project, add the following dependency to your build.sbt:
 
 ```scala
-libraryDependencies += "com.natural-transformation" %% "avro4s-core" % "5.3.0"
+libraryDependencies += "com.natural-transformation" %% "avro4s-core" % "5.4.0"
 ```
 
 If you need to work with [cats](https://github.com/typelevel/cats), you also need to add `avro4s-cats` to your dependencies:
 
 ```scala
-libraryDependencies += "com.natural-transformation" %% "avro4s-cats" % "5.3.0"
+libraryDependencies += "com.natural-transformation" %% "avro4s-cats" % "5.4.0"
 ```
 
 For a Kafka `Serde` built on avro4s (`GenericSerde`, without Confluent schema registry integration), add `avro4s-kafka`:
 
 ```scala
-libraryDependencies += "com.natural-transformation" %% "avro4s-kafka" % "5.3.0"
+libraryDependencies += "com.natural-transformation" %% "avro4s-kafka" % "5.4.0"
 ```
 
 ### Example
@@ -304,10 +307,10 @@ symbol that this version wrote as the case that it meant.
    }
    ```
 
-   Read each file with a stream of its own, without a reader schema or with the schema that it was
-   written with: `.build` for data files, and `.build(schema, schema)` for binary and JSON. (A decoder
-   that is prepared once for data of several schemas, such as one `FromRecord`, does not check the
-   schema of each record.) Write the data to new files.
+   Read each file with a stream of its own. Use `.build` for data files and pass the original
+   writer schema to `.build(schema, schema)` for binary and JSON. Use a separate decoder for
+   each historical enum layout. A shared `FromRecord` can reuse the enum mapping it prepared
+   for a different schema. Write the data to new files.
 
 4. Put the codec by name back. Let the program of today read the new files, and compare with what the
    version that wrote the old files reads in them. Replace the old files only if they are the same. Do
