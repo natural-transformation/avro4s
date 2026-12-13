@@ -17,11 +17,11 @@ trait TemporalEncoders:
   // A contramap over IntEncoder encodes the same days. But its mapping function returns the
   // day in a box, 16 bytes per date, also when a stream writes it. IntValueEncoder boxes
   // the day for a generic value only, and a stream writes it unboxed.
-  given LocalDateEncoder: Encoder[LocalDate] = new IntValueEncoder[LocalDate](value => value.toEpochDay.toInt)
+  given LocalDateEncoder: Encoder[LocalDate] = new IntValueEncoder[LocalDate](value => Math.toIntExact(value.toEpochDay))
   given Encoder[LocalTime] = LocalTimeEncoder
   given Encoder[LocalDateTime] = LocalDateTimeEncoder
 
-  given DateEncoder: Encoder[Date] = new IntValueEncoder[Date](value => value.toLocalDate.toEpochDay.toInt)
+  given DateEncoder: Encoder[Date] = new IntValueEncoder[Date](value => Math.toIntExact(value.toLocalDate.toEpochDay))
   given Encoder[OffsetDateTime] = OffsetDateTimeEncoder
 
 object OffsetDateTimeEncoder extends Encoder[OffsetDateTime] :
@@ -37,30 +37,30 @@ object OffsetDateTimeEncoder extends Encoder[OffsetDateTime] :
     else new GenericFallbackWriter(this, schema)
 
 object LocalTimeEncoder extends Encoder[LocalTime] :
-  override def encode(schema: Schema): LocalTime => AnyRef = {
-    val toNanosFactor = schema.getLogicalType match {
-      case _: TimeMicros => 1000L
-      case _: TimeMillis => 1000000L
-      case _ if NanosOfTheDayLogicalType.matches(schema) => 1L
-      case _ => throw new Avro4sConfigurationException(s"Unsupported logical type for LocalTime: ${schema}")
-    }
-    { value => java.lang.Long.valueOf(value.toNanoOfDay / toNanosFactor) }
+  // Avro selects a union branch by the boxed type. Milliseconds since
+  // midnight always fit the physical int (at most 86,399,999).
+  private val millis = new IntValueEncoder[LocalTime](value => (value.toNanoOfDay / 1000000L).toInt)
+
+  private def nanosPerLongUnit(schema: Schema): Long = schema.getLogicalType match {
+    case _: TimeMicros => 1000L
+    case _ if NanosOfTheDayLogicalType.matches(schema) => 1L
+    case _ => throw new Avro4sConfigurationException(s"Unsupported logical type for LocalTime: ${schema}")
   }
 
-  override def directWriter(schema: Schema): DirectWriter[LocalTime] = {
-    // encode validates the logical type with the generic path's error.
-    encode(schema)
-    if (!NumberDirectWriter.isNumeric(schema)) new GenericFallbackWriter(this, schema)
-    else {
-      val toNanosFactor = schema.getLogicalType match {
-        case _: TimeMicros => 1000L
-        case _: TimeMillis => 1000000L
-        case _ => 1L
-      }
+  override def encode(schema: Schema): LocalTime => AnyRef = schema.getLogicalType match {
+    case _: TimeMillis => millis.encode(schema)
+    case _ =>
+      val toNanosFactor = nanosPerLongUnit(schema)
+      value => java.lang.Long.valueOf(value.toNanoOfDay / toNanosFactor)
+  }
+
+  override def directWriter(schema: Schema): DirectWriter[LocalTime] = schema.getLogicalType match {
+    case _: TimeMillis => millis.directWriter(schema)
+    case _ =>
+      val toNanosFactor = nanosPerLongUnit(schema)
       new LongValueDirectWriter[LocalTime](schema.getType) {
         def toLong(value: LocalTime): Long = value.toNanoOfDay / toNanosFactor
       }
-    }
   }
 
 object LocalDateTimeEncoder extends TemporalWithLogicalTypeEncoder[LocalDateTime] :

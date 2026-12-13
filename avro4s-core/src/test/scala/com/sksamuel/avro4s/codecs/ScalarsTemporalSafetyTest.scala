@@ -42,18 +42,19 @@ class ScalarsTemporalSafetyTest extends AnyFunSuite with Matchers {
       case (a, e) => fail(s"outcome differs: actual $a, expected $e")
     }
 
-  test("local dates and sql dates encode to the same Integer as before") {
+  test("local and sql dates retain the same Integer within range and fail outside it") {
     val encodeLocalDate = Encoder[LocalDate].encode(AvroSchema[LocalDate])
     val oldLocalDate = IntEncoder.contramap[LocalDate](_.toEpochDay.toInt).encode(AvroSchema[LocalDate])
     val encodeDate = Encoder[java.sql.Date].encode(AvroSchema[java.sql.Date])
-    Seq(LocalDate.of(2026, 12, 8), LocalDate.of(1970, 1, 1), LocalDate.of(1, 1, 1), LocalDate.MIN, LocalDate.MAX,
-      LocalDate.of(-500, 2, 28)).foreach { date =>
+    Seq(LocalDate.of(2026, 12, 8), LocalDate.of(1970, 1, 1), LocalDate.of(1, 1, 1),
+      LocalDate.ofEpochDay(Int.MinValue), LocalDate.ofEpochDay(Int.MaxValue), LocalDate.of(-500, 2, 28)).foreach { date =>
       val encoded = encodeLocalDate(date)
       encoded shouldBe a[java.lang.Integer]
       encoded shouldBe oldLocalDate(date)
     }
     val sqlDate = java.sql.Date.valueOf(LocalDate.of(2026, 12, 8))
     encodeDate(sqlDate) shouldBe java.lang.Integer.valueOf(sqlDate.toLocalDate.toEpochDay.toInt)
+    Seq(LocalDate.MIN, LocalDate.MAX).foreach(day => intercept[ArithmeticException](encodeLocalDate(day)))
   }
 
   test("local dates decode from every integer shape, and reject others, as before") {

@@ -6,8 +6,9 @@ import java.util.UUID
 
 import com.sksamuel.avro4s.avroutils.{ByteBufferHelper, SchemaHelper}
 import com.sksamuel.avro4s.encoders.DirectPreparation
+import com.sksamuel.avro4s.schemas.TimestampNanosLogicalType
 import org.apache.avro.generic.{GenericEnumSymbol, GenericFixed}
-import org.apache.avro.LogicalTypes.Decimal
+import org.apache.avro.LogicalTypes.{Decimal, TimestampMicros}
 import org.apache.avro.util.Utf8
 import org.apache.avro.{AvroTypeException, JsonProperties, Schema}
 import org.apache.avro.Schema.Type
@@ -43,7 +44,13 @@ object DefaultResolver {
     case u: Utf8 => u.toString
     case uuid: UUID => uuid.toString
     case enumSymbol: GenericEnumSymbol[_] => enumSymbol.toString
-    case instant: Instant => customInstantDefault(instant)
+    case instant: Instant =>
+      val target = branch(schema, Type.LONG)
+      // Use the writer's exact scaling and overflow checks for finer units.
+      // Keep the 5.x millisecond defaults, including the MIN and MAX markers.
+      if (target.getLogicalType.isInstanceOf[TimestampMicros] || TimestampNanosLogicalType.matches(target))
+        Encoder[Instant].encode(target)(instant)
+      else customInstantDefault(instant)
     case fixed: GenericFixed => fixed.bytes()
     case bd: BigDecimal => decimalDefault(bd, schema)
     case byteBuffer: ByteBuffer => ByteBufferHelper.asArray(byteBuffer)

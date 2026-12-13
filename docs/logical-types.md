@@ -33,6 +33,26 @@ writers. Use a separate topic or a versioned schema identifier if old
 and new messages must coexist. Decode historical messages with the
 original schema, then re-encode the values in the new unit.
 
+### Dates, instant defaults and optional times
+
+- `LocalDate` and `java.sql.Date` writes now reject epoch days outside the
+  signed Avro int range with `ArithmeticException`. Check sentinel values
+  such as `LocalDate.MAX`. The previous writer wrapped overflowing dates.
+  In-range bytes are unchanged.
+- Review any `Instant` defaults in registered microsecond or nanosecond
+  reader schemas. Earlier versions stored milliseconds regardless of the
+  field unit. A default of `1970-01-01T00:00:01.234567Z` in a
+  `timestamp-micros` field changes from `1234` to `1234567`. Rebuild the
+  reader schema to correct reads of records missing the field. The
+  legacy `timestamp-millis` defaults for `Instant.MIN` and `Instant.MAX`
+  still use the endpoints of a signed long. Finer units enforce the same
+  range checks for defaults as for writes, including for these sentinels.
+- With an explicit `time-millis` schema, a `LocalTime` in a generic record
+  now has type `java.lang.Integer`. Update any casts to `java.lang.Long`.
+  This allows Avro to select the int branch for `Some(time)`. Scalar
+  bytes and `None` are unchanged, and 5.3.0 readers accept the new bytes.
+  The default nanosecond schema and `time-micros` continue to use longs.
+
 ## Reader schemas
 
 Binary, data-file and JSON streams reject reader schemas that would silently change
