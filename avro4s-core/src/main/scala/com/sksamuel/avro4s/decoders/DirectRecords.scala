@@ -93,7 +93,7 @@ private[decoders] object DirectRecords {
     *
     * @param mirror the case class mirror, or null to construct through `ctx.rawConstruct`
     */
-  def reader[T](ctx: CaseClass[Decoder, T], mirror: Mirror.Product, schema: Schema): DirectReader[T] =
+  def reader[T](ctx: CaseClass[Decoder, T], mirror: Mirror.Product, schema: Schema, noneFlags: String): DirectReader[T] =
     if (!DirectReader.isPlain(schema, Schema.Type.RECORD)) null
     else {
       val params = ctx.params
@@ -112,7 +112,7 @@ private[decoders] object DirectRecords {
         // Same annotation lookups as RecordDecoder.fieldDecoder and SchemaFieldDecoder.
         param.annotations.find(_.isInstanceOf[AvroTransient]) match {
           case Some(transient: AvroTransient) =>
-            val decoder = TransientFieldDecoder.prepare(ctx, param, transient.useDefault)
+            val decoder = TransientFieldDecoder.prepare(param, transient.useDefault, noneFlags)
             // It ignores the record.
             computed(i) = () => decoder.decode(null)
           case _ =>

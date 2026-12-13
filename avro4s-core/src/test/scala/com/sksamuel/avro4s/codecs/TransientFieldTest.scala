@@ -62,13 +62,18 @@ class TransientFieldTest extends AnyFunSuite with Matchers {
     generic(decoder, schema, bytes) shouldBe Optional(7, None)
     direct(decoder, schema, bytes) shouldBe Optional(7, None)
     val erased = Decoder[Generic[Option[String]]]
+    generic(erased, schema, bytes) shouldBe Generic(7, None)
     direct(erased, schema, bytes) shouldBe Generic(7, None)
   }
 
   test("erased parameters distinguish an Option from a required field") {
     val bytes = rawBytes(_.writeInt(7))
     val schema = AvroSchema[Generic[String]]
-    intercept[Avro4sDecodingException](direct(Decoder[Generic[String]], schema, bytes))
-    direct(Decoder[Generic[Option[String]]], schema, bytes) shouldBe Generic(7, None)
+    val required = Decoder[Generic[String]]
+    val optional = Decoder[Generic[Option[String]]]
+    intercept[Avro4sDecodingException](generic(required, schema, bytes))
+    intercept[Avro4sDecodingException](direct(required, schema, bytes))
+    generic(optional, schema, bytes) shouldBe Generic(7, None)
+    direct(optional, schema, bytes) shouldBe Generic(7, None)
   }
 }

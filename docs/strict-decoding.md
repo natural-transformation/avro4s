@@ -43,6 +43,17 @@ enclosing record, losing values that were present. Existing schemas and
 encoded bytes are unchanged. Direct reads consume the rest of the failed
 record before reporting the error.
 
+Derivation checks whether the declared Scala field type accepts `None`.
+A value class wrapping an `Option` needs its own boxed value. Use
+`@AvroTransient(useDefault = true)` with a default of that value class.
+An erased JVM type such as `Object` cannot establish that `None` is valid.
+
+Recompile derived decoders to pick up the type check. When a type argument
+is still abstract at derivation, or a hand-built Magnolia context has no
+type information, only the built-in option decoder and its strict or
+prepared wrappers establish optionality. For a custom decoder in that
+situation, provide an explicit Scala default and request it as above.
+
 ## Implementation decisions
 
 A strict wrapper scopes the policy to one preparation or read on the calling

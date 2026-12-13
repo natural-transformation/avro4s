@@ -1,12 +1,9 @@
 package com.sksamuel.avro4s.decoders
 
-import com.sksamuel.avro4s.Decoder
-import magnolia1.CaseClass
 import org.apache.avro.generic.IndexedRecord
 
-import java.lang.reflect.{Field, TypeVariable}
+import java.lang.reflect.Field
 import scala.deriving.Mirror
-import scala.reflect.NameTransformer
 import scala.util.control.NonFatal
 
 /**
@@ -74,33 +71,6 @@ private[avro4s] object RecordConstruction {
     } catch {
       case NonFatal(_) => null
     }
-
-  // Magnolia erases Param.PType. Check the actual accessor once at preparation
-  // for a bare transient. Checking absentValue would reject custom Option
-  // decoders and accept e.g. an Option decoder mapped to a String.
-  def acceptsNone[T](ctx: CaseClass[Decoder, T], param: CaseClass.Param[Decoder, T]): Boolean = {
-    if (productField != null && ctx.getClass.getName == productCaseClassName) {
-      try {
-        val mirror = productField.get(ctx)
-        val record = mirror.getClass.getMethod("fromProduct", classOf[Product]).getReturnType
-        val field = record.getDeclaredMethod(NameTransformer.encode(param.label))
-        if (!field.getReturnType.isInstance(None)) return false
-        field.getGenericReturnType match {
-          case variable: TypeVariable[?] =>
-            // A field declared as A can have Object as its erased return type.
-            val index = record.getTypeParameters.indexWhere(_ == variable)
-            if (index >= 0 && ctx.typeInfo.typeParams.iterator.drop(index).nextOption().exists(_.full == "scala.Option"))
-              return true
-          case _ => return true
-        }
-      } catch {
-        case NonFatal(_) | _: LinkageError => ()
-      }
-    }
-    // Unknown mirror or an unresolved type parameter. Never execute a
-    // user-supplied decoder or mapping to find out what it returns.
-    param.typeclass.isInstanceOf[OptionDecoder[?]]
-  }
 }
 
 /**

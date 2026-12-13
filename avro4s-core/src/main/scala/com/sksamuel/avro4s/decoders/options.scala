@@ -10,6 +10,7 @@ import scala.jdk.CollectionConverters.*
 
 class OptionDecoder[T](decoder: Decoder[T]) extends Decoder[Option[T]] {
 
+  override private[avro4s] def isOptionDecoder: Boolean = true
   override private[avro4s] def absentValue: Option[() => Option[T]] = Some(() => None)
 
   override def decode(schema: Schema): Any => Option[T] = schema.getType match {

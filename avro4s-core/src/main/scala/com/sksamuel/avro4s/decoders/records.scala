@@ -14,7 +14,14 @@ import scala.jdk.CollectionConverters._
 import scala.util.control.NonFatal
 import org.apache.avro.generic.GenericData
 
-class RecordDecoder[T](ctx: magnolia1.CaseClass[Decoder, T]) extends Decoder[T] {
+object RecordDecoder {
+  private[avro4s] def derived[T](ctx: magnolia1.CaseClass[Decoder, T], noneFlags: String): Decoder[T] =
+    new RecordDecoder(ctx, noneFlags)
+}
+
+class RecordDecoder[T] private (ctx: magnolia1.CaseClass[Decoder, T], noneFlags: String) extends Decoder[T] {
+
+  def this(ctx: magnolia1.CaseClass[Decoder, T]) = this(ctx, "")
 
   // The case class mirror Magnolia derived, or null when it is not available.
   // ctx already holds this same mirror, so keeping it here adds nothing new to serialize.
@@ -28,7 +35,7 @@ class RecordDecoder[T](ctx: magnolia1.CaseClass[Decoder, T]) extends Decoder[T] 
   // nothing prepared is kept inside the decoder.
   // A user's subclass may override decode, so it falls back to a reader that calls decode.
   override def directReader(schema: Schema): DirectReader[T] = {
-    val reader = if (getClass eq classOf[RecordDecoder[?]]) DirectRecords.reader(ctx, mirror, schema) else null
+    val reader = if (getClass eq classOf[RecordDecoder[?]]) DirectRecords.reader(ctx, mirror, schema, noneFlags) else null
     if (reader != null) reader else super.directReader(schema)
   }
 
@@ -54,7 +61,7 @@ class RecordDecoder[T](ctx: magnolia1.CaseClass[Decoder, T]) extends Decoder[T] 
   // and a partial function.
   private def fieldDecoder(param: magnolia1.CaseClass.Param[Decoder, T], schema: Schema): FieldDecoder[T] =
     param.annotations.find(_.isInstanceOf[AvroTransient]) match {
-      case Some(transient: AvroTransient) => TransientFieldDecoder.prepare(ctx, param, transient.useDefault)
+      case Some(transient: AvroTransient) => TransientFieldDecoder.prepare(param, transient.useDefault, noneFlags)
       case _ => new SchemaFieldDecoder(param, schema)
     }
 
@@ -114,17 +121,26 @@ class TransientFieldDecoder[T](param: magnolia1.CaseClass.Param[Decoder, T], use
 }
 
 object TransientFieldDecoder {
-  private[decoders] def prepare[T](ctx: magnolia1.CaseClass[Decoder, T], param: magnolia1.CaseClass.Param[Decoder, T],
-                                  useDefault: Boolean): FieldDecoder[Nothing] =
-    if (useDefault || RecordConstruction.acceptsNone(ctx, param)) new TransientFieldDecoder(param, useDefault)
-    else new FieldDecoder[Nothing] {
-      // Fail at this parameter's turn. A direct reader must finish the datum,
-      // and an earlier conversion error still takes precedence.
-      override def decode(record: IndexedRecord): Nothing =
-        throw new MissingFieldException(
-          s"""@AvroTransient field "${param.label}" cannot receive None. """ +
-            "Make it an Option or use @AvroTransient(useDefault = true) with a Scala default.", param.label)
-    }
+  private[decoders] def prepare[T](param: magnolia1.CaseClass.Param[Decoder, T], useDefault: Boolean,
+                                  noneFlags: String): FieldDecoder[Nothing] = {
+    // A hand-built or previously compiled decoder has no flags. A field
+    // declared as an abstract type parameter can also be unknown here.
+    def acceptsNone =
+      if (param.index >= noneFlags.length || noneFlags.charAt(param.index) == '?') param.typeclass.isOptionDecoder
+      else noneFlags.charAt(param.index) == '1'
+
+    if (useDefault || acceptsNone) new TransientFieldDecoder(param, useDefault)
+    else new InvalidTransient(param.label)
+  }
+
+  // Fail at this parameter's turn, retaining only its label. A direct reader
+  // must finish the datum, and an earlier conversion error takes precedence.
+  private final class InvalidTransient(label: String) extends FieldDecoder[Nothing] {
+    override def decode(record: IndexedRecord): Nothing =
+      throw new MissingFieldException(
+        s"""@AvroTransient field "$label" cannot receive None. """ +
+          "Make it an Option or use @AvroTransient(useDefault = true) with a Scala default.", label)
+  }
 }
 
 /**
