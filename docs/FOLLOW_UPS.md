@@ -7,13 +7,11 @@ the candidate and its migration requirements.
 
 ## Review status
 
-At `master` commit `d5fab100`, #27–#30 and #32–#41 have merged.
+At `master` commit `5298616c`, #27–#43 have merged.
 The schema-resolution changes in #30 landed before #35, satisfying that
-dependency. This tree also includes [composite defaults](composite-defaults.md)
-from #31.
-
-Check each PR's CI and approvals before merging. Recheck the combined tree
-after changes to common schema and stream code.
+dependency. The [composite defaults](composite-defaults.md) review uncovered
+two pre-existing codec issues. The [candidate comparison](../benchmarks/results/candidate-5.4.0/README.md)
+measures the merged code, including both fixes, against 5.3.0.
 
 | PR | Area | Decision |
 | --- | --- | --- |
@@ -31,6 +29,8 @@ after changes to common schema and stream code.
 | [#38](https://github.com/natural-transformation/avro4s/pull/38) | UUIDs and benchmark fixtures | Write into the reserved byte array. Keep the unboxed writer macro experimental. Measure repeated references and restore legacy JMH fixtures. |
 | [#39](https://github.com/natural-transformation/avro4s/pull/39) | Array and map schema evolution | Until Avro fixes [AVRO-4361](https://issues.apache.org/jira/browse/AVRO-4361), use the writer schema for affected records, nullable elements and floating-point promotions. Widen numbers explicitly. Keep bounds checks enabled. |
 | [#41](https://github.com/natural-transformation/avro4s/pull/41) | Post-merge measurements | Compare #25 with #26 already included. Keep Java 21 as the build baseline. The 11-case comparison does not justify switching JDKs for speed. |
+| [#42](https://github.com/natural-transformation/avro4s/pull/42) | Optional narrow numbers | Use Avro ints for present optional bytes and shorts. Preserve scalar representations and custom encoders. |
+| [#43](https://github.com/natural-transformation/avro4s/pull/43) | Transient fields | Report invalid transient parameters in both decoding modes. Keep explicit defaults opt-in. |
 
 ## Property tests
 
@@ -86,9 +86,9 @@ exclude changes from #27 onward.
 - Keep the original experimental worktree and its local handoff archive.
   They contain uncommitted source, patches and measurements. Only reviewed
   code, decision records and reproducible evidence belong in the repository.
-- The [master workflow after #25](https://github.com/natural-transformation/avro4s/actions/runs/48893269472)
-  completed validation, signing and snapshot publishing. This does not
-  authorize a release tag or establish that a final release has been published.
+- The [master workflow after #43](https://github.com/natural-transformation/avro4s/actions/runs/49096363248)
+  passed Java 21 and 25 validation and published the signed 5.4.0 snapshot
+  for `5298616c`. Verify final release publication separately on Maven Central.
 - Keep upstream-dependent build replacements and the compatibility work
   reserved for a future major version on the [maintenance list](PENDING_WORK.md).
   They are outside this release's codec changes.

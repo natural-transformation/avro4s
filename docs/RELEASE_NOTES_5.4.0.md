@@ -1,7 +1,7 @@
 # avro4s 5.4.0 release candidate
 
-These draft notes cover `master` through `d5fab100` and composite defaults in
-[#31](https://github.com/natural-transformation/avro4s/pull/31).
+These notes cover the changes merged into `master` through
+[`5298616c`](https://github.com/natural-transformation/avro4s/commit/5298616c841a29d34195a08a007eec8055531f3b).
 The [review checklist](FOLLOW_UPS.md) links to each change.
 Version 5.4.0 has not been tagged.
 
@@ -18,11 +18,13 @@ Direct binary streams now format UUIDs in the stream buffer, avoiding a
 temporary byte array per UUID. The canonical 36-character representation
 and Avro string limits are unchanged. See the [UUID measurements](codec-experiments.md#write-uuids-into-the-stream-buffer).
 
-The [post-merge benchmarks](../benchmarks/results/merged-2026-12/README.md)
-measure the direct codecs from #25 against a baseline that already includes
-the reader-cache fix from #26. For one example `Order`, Kafka serialization
-allocated 94% less memory per operation and deserialization allocated 92%
-less. These measurements predate the later fixes in this candidate.
+The [candidate benchmarks](../benchmarks/results/candidate-5.4.0/README.md)
+compare ten binary, Kafka and data-file operations with 5.3.0. In both
+run orders, the candidate allocated 94% less memory to serialize an
+example `Order` in Kafka and 92% less to deserialize it. The earlier
+[full comparison](../benchmarks/results/merged-2026-12/README.md) isolates
+the direct codecs from #25 using a baseline that already includes the
+reader-cache fix from #26.
 
 Input streams release schemas previously retained by Avro's fast reader.
 This includes nested record defaults and custom decoder fallbacks. Classic
@@ -36,6 +38,21 @@ to use Avro resolution.
 
 ### Compatibility and migration
 
+- **Optional numbers.** The default encoders for `Option[Byte]` and
+  `Option[Short]` now write present values using the Avro `int` branch.
+  The schema and the bytes for `None` are unchanged. The 5.3.0 reader
+  accepts the new bytes for both ends of each signed range. If you inspect
+  generic records from `Encoder.encode` or `RecordFormat.to`, expect
+  `java.lang.Integer` for these present optional values. Scalar fields
+  still use boxed bytes and shorts. An `Either` branch containing a
+  `Byte` or `Short` still fails to write, even inside an outer `Option`.
+- **Transient fields.** A bare `@AvroTransient` supplies `None`. When a
+  field cannot accept it, or a requested Scala default is missing, both
+  decoding modes now report the field. This prevents an enclosing default
+  from hiding a written record. Recompile derived decoders to check the
+  declared Scala field type. For required fields, declare a Scala default
+  and use `@AvroTransient(useDefault = true)`. See the
+  [transient field guide](strict-decoding.md#transient-fields).
 - **Upgrade warning for [composite defaults](composite-defaults.md#upgrading-from-530).**
   Six default patterns accepted by 5.3.0 can now fail at startup, even when
   writers always supply the field. Check renamed record defaults with
