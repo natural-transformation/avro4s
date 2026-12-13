@@ -73,6 +73,24 @@ class EitherBranchTest extends AnyFunSuite with Matchers {
     Decoder[Either[Long, Int]].decode(schema)(7) shouldBe Left(7L)
   }
 
+  test("a UUID reader accepts UTF-8 bytes and fixed text without claiming the string alternative") {
+    val id = java.util.UUID.fromString("123e4567-e89b-12d3-a456-426614174000")
+    val bytes = id.toString.getBytes(java.nio.charset.StandardCharsets.UTF_8)
+    val reader = Decoder[Either[java.util.UUID, String]]
+    for (binary <- List(Schema.create(Schema.Type.BYTES), Schema.createFixed("Id", null, "example", 36))) {
+      val schema = Schema.createUnion(binary, AvroSchema[String])
+      val first = rawBytes { out =>
+        out.writeIndex(0)
+        if (binary.getType == Schema.Type.BYTES) out.writeBytes(bytes) else out.writeFixed(bytes)
+      }
+      val second = rawBytes { out => out.writeIndex(1); out.writeString(id.toString) }
+      generic(reader, schema, second) shouldBe Right(id.toString)
+      direct(reader, schema, second) shouldBe Right(id.toString)
+      generic(reader, schema, first) shouldBe Left(id)
+      direct(reader, schema, first) shouldBe Left(id)
+    }
+  }
+
   test("a bytes alternative cannot steal a named fixed decimal") {
     val decimal = org.apache.avro.LogicalTypes.decimal(8, 2).addToSchema(Schema.createFixed("Amount", null, "example", 4))
     val schema = Schema.createUnion(Schema.create(Schema.Type.BYTES), decimal)

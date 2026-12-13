@@ -28,6 +28,8 @@ The built-in decoders recognize Avro's physical representation of a
 logical value, including a decimal stored as bytes or fixed, a date
 stored as an int and a timestamp stored as a long. Avro distinguishes
 fixed values by full name. A byte collection uses the bytes branch.
+With a custom string schema, a string stored as UTF-8 bytes or fixed
+stays distinct from a UUID encoded as text.
 
 An exact numeric match takes priority over a built-in widening conversion.
 For example, the bytes `02 0e` for `Either[Long, Int]` mean `Right(7)`.

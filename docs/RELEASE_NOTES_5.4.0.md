@@ -86,8 +86,8 @@ to use Avro resolution.
   Check data written with reordered decimal fields for lost precision.
   `Either` supports a derived record union on the right and legacy Avro Java
   enums. Exact numeric branches take precedence over widening. Logical
-  values and byte lists keep their side instead of silently taking an
-  enclosing default. See [tuple and union compatibility](tuples-and-either.md).
+  values and byte lists keep their side and their written payload.
+  See [tuple and union compatibility](tuples-and-either.md).
 - **Buffers.** Keep binary input arrays and shared buffers unchanged until
   reading finishes. A truncated number can now raise a different exception
   and end iteration earlier. Decoders may run on leading fields before later

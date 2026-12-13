@@ -22,10 +22,7 @@ object TypeGuardedDecoding {
   def apply[T](using g: TypeGuardedDecoding[T]): TypeGuardedDecoding[T] = g
 
   given TypeGuardedDecoding[String] = new TypeGuardedDecoding[String] :
-    override def guard(schema: Schema): PartialFunction[Any, Boolean] = {
-      case v: Utf8 => true
-      case v: String => true
-    }
+    override def guard(schema: Schema): PartialFunction[Any, Boolean] = text(schema)
 
   given TypeGuardedDecoding[Boolean] = new TypeGuardedDecoding[Boolean] :
     override def guard(schema: Schema): PartialFunction[Any, Boolean] = {
@@ -69,10 +66,7 @@ object TypeGuardedDecoding {
     }
 
   given TypeGuardedDecoding[UUID] = new TypeGuardedDecoding[UUID] :
-    override def guard(schema: Schema): PartialFunction[Any, Boolean] = {
-      case v: Utf8 => true
-      case v: String => true
-    }
+    override def guard(schema: Schema): PartialFunction[Any, Boolean] = text(schema)
 
   given[T]: TypeGuardedDecoding[Map[String, T]] = new TypeGuardedDecoding[Map[String, T]] :
     override def guard(schema: Schema): PartialFunction[Any, Boolean] = {
@@ -84,6 +78,15 @@ object TypeGuardedDecoding {
 
   given TypeGuardedDecoding[ByteBuffer] = new TypeGuardedDecoding[ByteBuffer] :
     override def guard(schema: Schema): PartialFunction[Any, Boolean] = binary(schema)
+
+  // Both string and UUID readers accept UTF-8 stored as bytes or fixed.
+  // Only the branch declared as a string should claim an Avro text datum.
+  private def text(schema: Schema): PartialFunction[Any, Boolean] =
+    if (schema.getType == Schema.Type.BYTES || schema.getType == Schema.Type.FIXED)
+      binary(schema)
+    else {
+      case _: (Utf8 | String) => true
+    }
 
   private def binary(schema: Schema): PartialFunction[Any, Boolean] = {
     case _: (ByteBuffer | Array[Byte]) if schema.getType == Schema.Type.BYTES => true

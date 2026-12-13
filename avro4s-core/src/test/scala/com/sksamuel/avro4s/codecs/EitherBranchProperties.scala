@@ -2,11 +2,14 @@ package com.sksamuel.avro4s.codecs
 
 import com.sksamuel.avro4s.*
 import com.sksamuel.avro4s.codecs.DirectDecodeSupport.{direct, generic, rawBytes, write}
+import org.apache.avro.Schema
 import org.scalacheck.{Gen, Properties}
 import org.scalacheck.Prop.forAll
 import org.scalacheck.Arbitrary.arbitrary
 
+import java.nio.charset.StandardCharsets
 import java.time.{Instant, LocalDate}
+import java.util.UUID
 
 object EitherBranchProperties extends Properties("Either branch selection") {
   import EitherBranchTest.Payment
@@ -33,6 +36,20 @@ object EitherBranchProperties extends Properties("Either branch selection") {
         check[Either[String, Short]](Right(s), rawBytes { out => out.writeIndex(1); out.writeInt(s) }) &&
         check[Option[Either[Short, String]]](Some(Left(s)), rawBytes { out => out.writeIndex(1); out.writeInt(s) }) &&
         check[Option[Either[String, Byte]]](Some(Right(b)), rawBytes { out => out.writeIndex(2); out.writeInt(b) })
+    }
+
+  property("strings stored as bytes or fixed stay distinct from a UUID encoded as text") =
+    forAll(Gen.uuid, Gen.alphaNumStr) { (id, suffix) =>
+      val text = "東京" + suffix
+      val bytes = text.getBytes(StandardCharsets.UTF_8)
+      def verify(binary: Schema, expected: Array[Byte]): Boolean = {
+        given SchemaFor[String] = SchemaFor[String](binary)
+        check[Either[String, UUID]](Right(id), rawBytes { out => out.writeIndex(1); out.writeString(id.toString) }) &&
+          check[Either[String, UUID]](Left(text), expected)
+      }
+      verify(Schema.create(Schema.Type.BYTES), rawBytes { out => out.writeIndex(0); out.writeBytes(bytes) }) &&
+        verify(Schema.createFixed("Text", null, "example", bytes.length),
+          rawBytes { out => out.writeIndex(0); out.writeFixed(bytes) })
     }
 
   property("physical representations of logical alternatives and byte lists keep their payloads") =
