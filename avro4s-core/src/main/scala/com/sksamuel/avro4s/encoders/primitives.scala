@@ -34,6 +34,8 @@ object IntEncoder extends Encoder[Int] {
   * @param branchType the type of the union branch GenericData picks for the box, or null for none.
   */
 private[avro4s] final class BoxEncoder[T](box: Any => AnyRef, branchType: Schema.Type) extends Encoder[T] {
+  private[encoders] def isLong: Boolean = branchType == Schema.Type.LONG
+
   override def encode(schema: Schema): T => AnyRef = box
 
   // Only Byte and Short lack a branch name. Keep the existing unboxing

@@ -5,14 +5,20 @@ import com.sksamuel.avro4s.avroutils.SchemaHelper
 import org.apache.avro.Schema
 
 trait EitherEncoders:
+  private def element[T](encoder: Encoder[T], own: Schema, other: Schema, peer: Encoder[?]): Encoder[T] =
+    peer match {
+      case box: BoxEncoder[?] => UnionElement(encoder, SchemaHelper.narrowEitherSchema(own, other, box.isLong))
+      case _ => UnionElement(encoder, own)
+    }
+
   given eitherEncoder[A, B] (using a: Encoder[A], b: Encoder[B]): Encoder[Either[A, B]] with
     override def encode(schema: Schema): Either[A, B] => AnyRef = {
       require(schema.isUnion)
 
       val (leftSchema, rightSchema) = SchemaHelper.eitherSchemas(schema, a.isUnionEncoder, b.isUnionEncoder)
 
-      val encodeA = UnionElement(a, schema).encode(leftSchema)
-      val encodeB = UnionElement(b, schema).encode(rightSchema)
+      val encodeA = element(a, leftSchema, rightSchema, b).encode(leftSchema)
+      val encodeB = element(b, rightSchema, leftSchema, a).encode(rightSchema)
 
       { value =>
         value match {
@@ -26,7 +32,7 @@ trait EitherEncoders:
     override def directWriter(schema: Schema): DirectWriter[Either[A, B]] = {
       require(schema.isUnion)
       val (leftSchema, rightSchema) = SchemaHelper.eitherSchemas(schema, a.isUnionEncoder, b.isUnionEncoder)
-      val left = UnionElement(a, schema).directWriter(leftSchema)
-      val right = UnionElement(b, schema).directWriter(rightSchema)
+      val left = element(a, leftSchema, rightSchema, b).directWriter(leftSchema)
+      val right = element(b, rightSchema, leftSchema, a).directWriter(rightSchema)
       new EitherDirectWriter(this, schema, left, right)
     }

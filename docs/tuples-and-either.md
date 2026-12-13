@@ -30,6 +30,9 @@ stored as an int and a timestamp stored as a long. Avro distinguishes
 fixed values by full name. A byte collection uses the bytes branch.
 With a custom string schema, a string stored as UTF-8 bytes or fixed
 stays distinct from a UUID encoded as text.
+For raw `Array[Byte]` input, a matching bytes alternative takes priority
+over an Avro array. Without a bytes alternative, the collection decoder
+can still read the array element by element.
 
 An exact numeric match takes priority over a built-in widening conversion.
 For example, the bytes `02 0e` for `Either[Long, Int]` mean `Right(7)`.
@@ -40,7 +43,11 @@ these values. Check data re-encoded by an older reader against the source.
 
 The built-in `Byte` and `Short` encoders now use a boxed `Integer` inside
 an `Either`, including under `Option`. Avro requires distinct alternatives.
-For example, `Either[Short, Int]` would have two int branches and is invalid.
+For example, the default schema for `Either[Short, Int]` would have two int
+branches and is invalid. The built-in codecs can still select a plain int
+opposite a plain long in either order. If a custom schema gives a narrow
+value a long branch, supply matching codecs and a guard for that representation.
+The built-in writer cannot use the other side's date or time as its int branch.
 Schema defaults still have no union tag. See [composite defaults](composite-defaults.md).
 
 ## A sealed-record union on Either's right side

@@ -113,6 +113,76 @@ class EitherBranchTest extends AnyFunSuite with Matchers {
     rawBytes(encoder.directWriter(schema).write(choice, _)) shouldBe expected
   }
 
+  test("boxed byte and short values match their own side before widening to long") {
+    val shorts = Decoder[Either[Long, Short]].decode(AvroSchema[Either[Long, Short]])
+    val bytes = Decoder[Either[Long, Byte]].decode(AvroSchema[Either[Long, Byte]])
+    shorts(Short.box(5)) shouldBe Right(5.toShort)
+    bytes(Byte.box(5)) shouldBe Right(5.toByte)
+    Decoder[Either[Long, String]].decode(AvroSchema[Either[Long, String]])(Byte.box(5)) shouldBe Left(5L)
+  }
+
+  test("a short declared as long cannot write into the date branch") {
+    given SchemaFor[Short] = SchemaFor[Short](Schema.create(Schema.Type.LONG))
+    type Choice = Either[Short, LocalDate]
+    val schema = AvroSchema[Choice]
+    val value: Choice = Left(5)
+    val encoder = Encoder[Choice]
+    intercept[org.apache.avro.AvroRuntimeException](write(encoder, schema, value))
+    intercept[org.apache.avro.AvroRuntimeException](rawBytes(encoder.directWriter(schema).write(value, _)))
+  }
+
+  test("a custom long writer for a short leaves the logical int alternative intact") {
+    given SchemaFor[Short] = SchemaFor[Short](Schema.create(Schema.Type.LONG))
+    given Encoder[Short] = Encoder[Short](s => Long.box(s.toLong))
+    type Choice = Either[Short, LocalDate]
+    val schema = AvroSchema[Choice]
+    val encoder = Encoder[Choice]
+    val reader = Decoder[Choice]
+    val left = rawBytes { out => out.writeIndex(0); out.writeLong(5) }
+    val right = rawBytes { out => out.writeIndex(1); out.writeInt(10) }
+    val day: Choice = Right(LocalDate.ofEpochDay(10))
+    write(encoder, schema, Left(5)) shouldBe left
+    rawBytes(encoder.directWriter(schema).write(Left(5), _)) shouldBe left
+    write(encoder, schema, day) shouldBe right
+    rawBytes(encoder.directWriter(schema).write(day, _)) shouldBe right
+    generic(reader, schema, right) shouldBe day
+    direct(reader, schema, right) shouldBe day
+  }
+
+  test("a raw byte array prefers bytes but still supplies an unambiguous collection") {
+    val data = Array[Byte](1, 2, 3)
+    def decode[T: SchemaFor: Decoder] = Decoder[T].decode(AvroSchema[T])(data)
+    decode[Either[List[Int], Array[Byte]]] shouldBe Right(data)
+    decode[Either[Vector[Int], Array[Byte]]] shouldBe Right(data)
+    decode[Either[Seq[Int], Array[Byte]]] shouldBe Right(data)
+    decode[Either[Array[Byte], List[Int]]] shouldBe Left(data)
+    decode[Either[List[Int], String]] shouldBe Left(List(1, 2, 3))
+  }
+
+  test("a time-millis value keeps its branch beside a byte mapped to long") {
+    val millis = org.apache.avro.LogicalTypes.timeMillis().addToSchema(Schema.create(Schema.Type.INT))
+    val schema = Schema.createUnion(Schema.create(Schema.Type.LONG), millis)
+    type Choice = Either[Byte, java.time.LocalTime]
+    val reader = Decoder[Choice]
+    val expected = Right(java.time.LocalTime.ofNanoOfDay(10000000L))
+    val bytes = rawBytes { out => out.writeIndex(1); out.writeInt(10) }
+    generic(reader, schema, bytes) shouldBe expected
+    direct(reader, schema, bytes) shouldBe expected
+  }
+
+  test("reversed plain numeric alternatives still work after Java serialization") {
+    type Choice = Either[Long, Byte]
+    val schema = Schema.createUnion(Schema.create(Schema.Type.INT), Schema.create(Schema.Type.LONG))
+    val encoder = UnionCodecSafetyTest.roundTrip(Encoder[Choice])
+    val reader = UnionCodecSafetyTest.roundTrip(Decoder[Choice])
+    val bytes = rawBytes { out => out.writeIndex(0); out.writeInt(-5) }
+    val expected: Choice = Right(-5)
+    generic(reader, schema, bytes) shouldBe expected
+    direct(reader, schema, bytes) shouldBe expected
+    write(encoder, schema, expected) shouldBe bytes
+    rawBytes(encoder.directWriter(schema).write(expected, _)) shouldBe bytes
+  }
+
   test("a reversed numeric schema still selects a narrow value by int name") {
     type Choice = Either[Short, Long]
     val schema = Schema.createUnion(Schema.create(Schema.Type.LONG), Schema.create(Schema.Type.INT))

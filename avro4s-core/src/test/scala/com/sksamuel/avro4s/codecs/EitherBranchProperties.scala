@@ -38,6 +38,33 @@ object EitherBranchProperties extends Properties("Either branch selection") {
         check[Option[Either[String, Byte]]](Some(Right(b)), rawBytes { out => out.writeIndex(2); out.writeInt(b) })
     }
 
+  property("a generic boxed short or byte is exact even beside a widening long") =
+    forAll { (s: Short, b: Byte) =>
+      Decoder[Either[Long, Short]].decode(AvroSchema[Either[Long, Short]])(Short.box(s)) == Right(s) &&
+        Decoder[Either[Long, Byte]].decode(AvroSchema[Either[Long, Byte]])(Byte.box(b)) == Right(b)
+    }
+
+  property("a date keeps its int payload when the opposite narrow type has a long schema") =
+    forAll { (days: Int) =>
+      given SchemaFor[Byte] = SchemaFor[Byte](Schema.create(Schema.Type.LONG))
+      given SchemaFor[Short] = SchemaFor[Short](Schema.create(Schema.Type.LONG))
+      val date = LocalDate.ofEpochDay(days)
+      val right = rawBytes { out => out.writeIndex(1); out.writeInt(days) }
+      val left = rawBytes { out => out.writeIndex(0); out.writeInt(days) }
+      check[Either[Short, LocalDate]](Right(date), right) &&
+        check[Either[Byte, LocalDate]](Right(date), right) &&
+        check[Either[LocalDate, Short]](Left(date), left)
+    }
+
+  property("raw bytes and Avro collections keep their own alternatives") =
+    forAll { (data: Array[Byte], values: List[Int]) =>
+      def accepts[T: SchemaFor: Decoder]: Boolean = {
+        val decode = Decoder[Either[T, Array[Byte]]].decode(AvroSchema[Either[T, Array[Byte]]])
+        decode(data).exists(_.sameElements(data)) && decode(values).isLeft
+      }
+      accepts[List[Int]] && accepts[Seq[Int]] && accepts[Vector[Int]]
+    }
+
   property("strings stored as bytes or fixed stay distinct from a UUID encoded as text") =
     forAll(Gen.uuid, Gen.alphaNumStr) { (id, suffix) =>
       val text = "東京" + suffix
