@@ -36,13 +36,17 @@ to use Avro resolution.
 
 ### Compatibility and migration
 
-- **[Composite defaults](composite-defaults.md).** Schema derivation now
-  converts narrow integers, dates, nested collections, record fields and
-  `Either` defaults recursively. `Option[Either[A, B]]` preserves its
-  null, left and right branch order. Defaults that would silently change
-  branches, such as `Right(7L)` for `Either[Int, Long]`, now fail during
-  derivation. Choose a distinguishable default or use `@AvroNoDefault`
-  when the field is always present.
+- **Upgrade warning for [composite defaults](composite-defaults.md#upgrading-from-530).**
+  Six default patterns accepted by 5.3.0 can now fail at startup, even when
+  writers always supply the field. Check renamed record defaults with
+  and without `Option`, nested `None` behind an array or enum, and `Right`
+  defaults behind an enum or another record. Those defaults failed or
+  returned the wrong value for missing fields. When every writer supplies
+  the field, `@AvroNoDefault` on the outer field preserves the 5.3.0 wire
+  bytes in all six cases. Otherwise choose a compatible reader default.
+  Derivation now converts narrow integers, dates, nested collections,
+  records and `Either` defaults recursively. `Option[Either[A, B]]` keeps
+  its null, left and right indices.
 - **Enums.** Derived 5.x codecs retain positional mapping. Use
   `EnumCodec(EnumMapping.ByName)` for name-based resolution. A reordered
   schema may already contain the wrong symbols. Check the original writer

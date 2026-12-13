@@ -28,6 +28,9 @@ object TypeUnions {
     new SchemaFor[T] {
       override val schema: Schema = SchemaHelper.createSafeUnion(branches: _*)
 
+      // Keep the derived schema without serializing subtype dispatch or converters.
+      private def writeReplace(): AnyRef = SchemaFor[T](schema)
+
       override private[avro4s] def resolveDefault(value: T, target: Schema): AnyRef = {
         val index = sortedSubtypes.indexWhere(_.cast.isDefinedAt(value))
         if (index < 0) throw new org.apache.avro.AvroTypeException("No record branch matches the default")

@@ -55,6 +55,10 @@ object Records:
     new SchemaFor[T] {
       override def schema: Schema = record
 
+      // Only a live derivation needs Magnolia and the field typeclasses.
+      // Serializing the completed schema also works for stateful converters.
+      private def writeReplace(): AnyRef = SchemaFor[T](record)
+
       override private[avro4s] def resolveDefault(value: T, target: Schema): AnyRef = {
         val entries = new java.util.LinkedHashMap[String, Any]()
         for (param <- ctx.params) {
@@ -85,6 +89,15 @@ object Records:
     case _: Either[?, ?] | Some(_: Either[?, ?]) => true
     case _ => false
   }
+
+  private inline def withDefaultContext[A](record: Schema, name: String)(inline body: A): A =
+    try body
+    catch {
+      case e: (AvroTypeException | ArithmeticException) =>
+        throw new AvroTypeException(
+          s"Invalid default for field '${record.getFullName}.$name'. ${e.getMessage}. " +
+            "Check the default against the field schema, or use @AvroNoDefault to omit the schema default.", e)
+    }
 
   private def buildSchemaField[T](param: CaseClass.Param[SchemaFor, T],
                                   //                                                        baseSchema: Schema,
@@ -131,19 +144,15 @@ object Records:
 
     // the default value may be none, in which case it was not defined, or Some(null), in which case it was defined
     // and set to null, or something else, in which case it's a non null value
-    val encodedDefault = try default match {
-      case None => null
-      case Some(None) => JsonProperties.NULL_VALUE
-      case Some(null) => JsonProperties.NULL_VALUE
-      case Some(UserConvertedValue(jsonNode)) => UserConvertedValue(jsonNode)
-      case Some(other) =>
-        schemaFor.resolveDefault(other.asInstanceOf[param.PType], baseSchema)
-    }
-    catch {
-      case e: AvroTypeException =>
-        throw new AvroTypeException(
-          s"Invalid default for field '${containingRecord.getFullName}.$name'. ${e.getMessage}. " +
-            "Check the default against the field schema, or use @AvroNoDefault to omit the schema default.", e)
+    val encodedDefault = withDefaultContext(containingRecord, name) {
+      default match {
+        case None => null
+        case Some(None) => JsonProperties.NULL_VALUE
+        case Some(null) => JsonProperties.NULL_VALUE
+        case Some(UserConvertedValue(jsonNode)) => UserConvertedValue(jsonNode)
+        case Some(other) =>
+          schemaFor.resolveDefault(other.asInstanceOf[param.PType], baseSchema)
+      }
     }
 
     // Put the matching branch first for readers that require first-branch defaults.
@@ -174,7 +183,9 @@ object Records:
             case _ => record
           }
           val ordered = SchemaHelper.moveDefaultToHead(schemaWithPossibleNull, marker)
-          DefaultResolver.checkedUnion(record, ordered)
+          withDefaultContext(containingRecord, name) {
+            DefaultResolver.checkedUnion(record, ordered)
+          }
           ordered
         case defaultValue =>
           SchemaHelper.moveDefaultToHead(schemaWithPossibleNull, defaultValue)
