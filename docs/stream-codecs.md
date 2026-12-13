@@ -1,5 +1,14 @@
 # Stream codec compatibility
 
+## JSON reader schemas
+
+`AvroJsonInputStream(in, writer)` reads with the writer schema. Copying that
+stream with a replacement writer also changes the reader. With
+`AvroJsonInputStream(in, writer, reader)`, copies keep the explicit reader
+unless you supply a new one. The 5.3.0 two-field pattern
+`case AvroJsonInputStream(in, writer)` works for both forms. Inspect
+`stream.readerSchema` for the effective reader.
+
 ## ByteBuffer ranges and ownership
 
 **Upgrade warning.** Call `flip()` after filling a buffer with `put`, before

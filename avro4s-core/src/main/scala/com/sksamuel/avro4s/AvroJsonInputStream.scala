@@ -15,12 +15,32 @@ import scala.util.{Failure, Success, Try}
   * Avro cannot read is one failure, and the values after it are still read. Malformed JSON is one
   * failure as well, and ends the stream, because the position in the input is unknown after it.
   */
-final case class AvroJsonInputStream[T](in: InputStream,
-                                        writerSchema: Schema,
-                                        readerSchema: Schema)
-                                       (using decoder: Decoder[T]) extends AvroInputStream[T] {
+final case class AvroJsonInputStream[T] private (in: InputStream, writerSchema: Schema)
+                                                (decoder: Decoder[T], explicitReader: Option[Schema])
+  extends AvroInputStream[T] {
 
-  def this(in: InputStream, writerSchema: Schema)(using decoder: Decoder[T]) = this(in, writerSchema, writerSchema)
+  // Keep the 5.3.0 two-field product and extractor. With the two-argument
+  // constructor the reader follows the writer, including when it is copied.
+  def this(in: InputStream, writerSchema: Schema)(using decoder: Decoder[T]) =
+    this(in, writerSchema)(decoder, None)
+
+  def this(in: InputStream, writerSchema: Schema, readerSchema: Schema)(using decoder: Decoder[T]) =
+    this(in, writerSchema)(decoder, Some(readerSchema))
+
+  val readerSchema: Schema = explicitReader.getOrElse(writerSchema)
+
+  // Match the private constructor so Scala does not generate another copy
+  // with conflicting defaults. The public overloads keep both JVM signatures.
+  private def copy[U](in: InputStream, writerSchema: Schema)(decoder: Decoder[U], reader: Option[Schema]): AvroJsonInputStream[U] =
+    new AvroJsonInputStream[U](in, writerSchema)(decoder, reader)
+
+  def copy[U](in: InputStream, writerSchema: Schema)
+             (using decoder: Decoder[U]): AvroJsonInputStream[U] =
+    copy[U](in, writerSchema)(decoder, explicitReader)
+
+  def copy[U](in: InputStream = this.in, writerSchema: Schema = this.writerSchema, readerSchema: Schema = explicitReader.orNull)
+             (using decoder: Decoder[U]): AvroJsonInputStream[U] =
+    copy[U](in, writerSchema)(decoder, Option(readerSchema))
 
   FieldSchemas.requireCompatibleUnits(writerSchema, readerSchema)
 
@@ -59,5 +79,8 @@ final case class AvroJsonInputStream[T](in: InputStream,
 object AvroJsonInputStream {
 
   def apply[T](in: InputStream, writerSchema: Schema)(using decoder: Decoder[T]): AvroJsonInputStream[T] =
-    new AvroJsonInputStream[T](in, writerSchema, writerSchema)
+    new AvroJsonInputStream[T](in, writerSchema)(using decoder)
+
+  def apply[T](in: InputStream, writerSchema: Schema, readerSchema: Schema)(using decoder: Decoder[T]): AvroJsonInputStream[T] =
+    new AvroJsonInputStream[T](in, writerSchema, readerSchema)
 }

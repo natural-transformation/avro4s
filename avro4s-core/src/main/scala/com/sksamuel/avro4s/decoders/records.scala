@@ -210,7 +210,7 @@ class SchemaFieldDecoder[T](param: magnolia1.CaseClass.Param[Decoder, T], schema
   }
 
   def fastDecodeFieldValue(record: IndexedRecord): Any =
-    if (fieldPosition == -1) missingValue(schema) else tryDecode(decoder, record.get(fieldPosition))
+    if (fieldPosition == -1) missingValue(schema) else tryDecode(record.get(fieldPosition))
 
   def safeDecodeFieldValue(record: IndexedRecord): Any = {
     val recordSchema = record.getSchema
@@ -258,6 +258,18 @@ class SchemaFieldDecoder[T](param: magnolia1.CaseClass.Param[Decoder, T], schema
     if (fieldPosition == -1) new MissingFieldException(message, fieldName)
     else new Avro4sDecodingException(message, fieldName)
   }
+
+  /** 5.3.0 API. With no Scala default, the prepared decoder receives null.
+    * Normal record reads use missingValue to check whether the field is optional.
+    */
+  def defaultFieldValue: Any =
+    if (fieldPosition == -1) missingValue(schema)
+    else param.default.getOrElse(decoder(null))
+
+  /** Decode with the function prepared for this field's own schema. */
+  @inline
+  def tryDecode(value: Any): Any =
+    if (fieldPosition == -1) missingValue(schema) else tryDecode(decoder, value)
 
   @inline
   def tryDecode(decode: Any => Any, value: Any): Any =
