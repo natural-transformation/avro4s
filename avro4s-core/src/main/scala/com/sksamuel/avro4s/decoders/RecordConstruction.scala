@@ -81,8 +81,8 @@ private[avro4s] object RecordConstruction {
   * as constructor arguments. Other mirrors never get this view, see [[RecordConstruction]].
   * So fields are decoded in the same order as by `RecordDecoder`'s array loop, and the first
   * failing field throws the same exception before anything is constructed. One exception
-  * differs: a value of the wrong class, for example None for a transient field that is not an
-  * Option, already fails in the constructor's cast, before later fields are decoded.
+  * differs: a value of the wrong class, for example from a custom decoder,
+  * already fails in the constructor's cast, before later fields are decoded.
   * The instance lives only for one decode call and is never shared, so it is thread-safe.
   */
 private[decoders] final class RecordFieldsProduct[T](record: IndexedRecord,
