@@ -1,0 +1,93 @@
+package com.sksamuel.avro4s.codecs
+
+import com.sksamuel.avro4s.*
+import org.apache.avro.{AvroTypeException, LogicalTypes, Schema, SchemaBuilder}
+import org.scalatest.funsuite.AnyFunSuite
+import org.scalatest.matchers.should.Matchers
+
+import java.time.{Instant, LocalDate, LocalTime}
+import scala.util.Using
+
+object TemporalValueTest {
+  val millis = LogicalTypes.timestampMillis().addToSchema(Schema.create(Schema.Type.LONG))
+  val micros = LogicalTypes.timestampMicros().addToSchema(Schema.create(Schema.Type.LONG))
+  val nanos = new Schema.Parser().parse("""{"type":"long","logicalType":"timestamp-nanos"}""")
+  val timeMillis = LogicalTypes.timeMillis().addToSchema(Schema.create(Schema.Type.INT))
+
+  case class Detail(at: Instant)
+  case class Timeline(id: Int,
+                      at: Instant = Instant.ofEpochSecond(1, 234567890),
+                      previous: Option[Instant] = Some(Instant.ofEpochSecond(-1, 987654321)),
+                      history: List[Detail] = List(Detail(Instant.ofEpochSecond(-2, 999999999))))
+  case class Sentinels(min: Instant = Instant.MIN, max: Instant = Instant.MAX)
+  case class TooLate(at: Instant = Instant.ofEpochSecond(10000000000L))
+}
+
+class TemporalValueTest extends AnyFunSuite with Matchers {
+  import TemporalValueTest.*
+  import DirectDecodeSupport.*
+
+  test("reader defaults for scalar, optional and nested instants use each timestamp unit") {
+    for ((unit, divisor) <- List(millis -> 1000000, micros -> 1000, nanos -> 1)) {
+      given SchemaFor[Instant] = SchemaFor[Instant](unit)
+      val reader = new Schema.Parser().parse(AvroSchema[Timeline].toString)
+      val writer = SchemaBuilder.record(reader.getFullName).fields().requiredInt("id").endRecord()
+      val in = AvroInputStream.binary[Timeline](using Decoder[Timeline].strict).from(Array[Byte](2)).build(writer, reader)
+      def rounded(nanos: Int) = nanos / divisor * divisor.toLong
+      val expected = Timeline(1, Instant.ofEpochSecond(1, rounded(234567890)),
+        Some(Instant.ofEpochSecond(-1, rounded(987654321))),
+        List(Detail(Instant.ofEpochSecond(-2, rounded(999999999)))))
+      withClue(unit.toString) { Using.resource(in)(_.iterator.toList) shouldBe List(expected) }
+    }
+  }
+
+  test("legacy millisecond sentinels keep their endpoints and nanosecond overflow identifies the field") {
+    val sentinels = AvroSchema[Sentinels]
+    sentinels.getField("min").defaultVal() shouldBe Long.box(Long.MinValue)
+    sentinels.getField("max").defaultVal() shouldBe Long.box(Long.MaxValue)
+    for (unit <- List(micros, nanos); sentinel <- List(Instant.MIN, Instant.MAX)) {
+      intercept[ArithmeticException](DefaultResolver(sentinel, unit))
+    }
+    val error = intercept[AvroTypeException] {
+      given SchemaFor[Instant] = SchemaFor[Instant](nanos)
+      AvroSchema[TooLate]
+    }
+    error.getMessage should include("TooLate.at")
+    error.getCause shouldBe an[ArithmeticException]
+  }
+
+  test("dates beyond either Avro int boundary cannot wrap on a generic or direct write") {
+    def rejects[T: Encoder: SchemaFor](value: T): Unit = {
+      val schema = AvroSchema[T]
+      intercept[ArithmeticException](Encoder[T].encode(schema)(value))
+      intercept[ArithmeticException](rawBytes(Encoder[T].directWriter(schema).write(value, _)))
+    }
+    rejects(LocalDate.ofEpochDay(Int.MinValue.toLong - 1))
+    val beyond = LocalDate.ofEpochDay(Int.MaxValue.toLong + 1)
+    rejects(beyond)
+    rejects(java.sql.Date.valueOf(beyond))
+  }
+
+  test("time-millis uses an Integer and keeps the scalar bytes at the end of the day") {
+    val encoder = Encoder[LocalTime]
+    val value = LocalTime.MAX
+    val expected = rawBytes(_.writeInt(86399999))
+    encoder.encode(timeMillis)(value).getClass shouldBe classOf[java.lang.Integer]
+    write(encoder, timeMillis, value) shouldBe expected
+    rawBytes(encoder.directWriter(timeMillis).write(value, _)) shouldBe expected
+    Decoder[LocalTime].decode(timeMillis)(Long.box(86399999L)) shouldBe LocalTime.of(23, 59, 59, 999000000)
+  }
+
+  test("optional millisecond times write the int union tag") {
+    given SchemaFor[LocalTime] = SchemaFor[LocalTime](timeMillis)
+    val schema = AvroSchema[Option[LocalTime]]
+    val expected = rawBytes { out =>
+      out.writeIndex(1)
+      out.writeInt(1)
+    }
+    val value = Some(LocalTime.ofNanoOfDay(1999999))
+    val encoder = Encoder[Option[LocalTime]]
+    write(encoder, schema, value) shouldBe expected
+    rawBytes(encoder.directWriter(schema).write(value, _)) shouldBe expected
+  }
+}
