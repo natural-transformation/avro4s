@@ -1,7 +1,7 @@
 package com.sksamuel.avro4s.encoders
 
 import com.sksamuel.avro4s.typeutils.EnumOrdering
-import com.sksamuel.avro4s.{DirectWriter, Encoder}
+import com.sksamuel.avro4s.{DirectWriter, Encoder, PreparedEnumEncoder}
 import magnolia1.SealedTrait
 import org.apache.avro.generic.GenericData
 import org.apache.avro.Schema
@@ -17,7 +17,7 @@ object SealedTraits {
       // Walking the array avoids the SubtypeValue and closure that `ctx.choose` allocates.
       val subtypes = SubtypeDispatch.subtypes(ctx)
       val symbols: Array[AnyRef] = subtypes.map(st => symbolForSubtype(st))
-      { (value: T) => symbols(SubtypeDispatch.enumIndexOf(ctx, subtypes, value)) }
+      new PreparedEnumEncoder[T](this, schema, value => symbols(SubtypeDispatch.enumIndexOf(ctx, subtypes, value)))
     }
 
     override def directWriter(schema: Schema): DirectWriter[T] = UnionDirectWriters.enumeration(ctx, schema)

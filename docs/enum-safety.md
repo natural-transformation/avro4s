@@ -24,3 +24,11 @@ excludes defaults.
 to name-based matching remains separate because it changes how existing data
 is interpreted. See the [old-data guidance](../README.md#old-enum-data) before enabling
 `EnumCodec(EnumMapping.ByName)`.
+
+## Java serialization
+
+The functions returned by `encode(schema)` and `decode(schema)` for a derived
+enum or an explicit `EnumCodec` can be serialized with their codec and schema.
+They rebuild their lookup tables on deserialization. Direct enum readers
+also reconstruct their shared Avro symbols. Custom codecs still need to be
+serializable. Recreate prepared functions when upgrading avro4s versions.
