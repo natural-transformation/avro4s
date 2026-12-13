@@ -79,7 +79,8 @@ when Avro 1.12.2 can resolve a later branch.
 - The built-in `Option[Byte]` and `Option[Short]` codecs now write `Some`
   using the Avro `int` branch in either union order. The schema and the
   encoding of `None` are unchanged. Custom encoders still choose their
-  own representation. Writing a `Byte` or `Short` directly as an `Either`
-  alternative still fails, including inside an outer `Option`.
+  own representation. The same int encoding works for a narrow alternative
+  of an [`Either`](tuples-and-either.md#choosing-an-either-branch), including
+  inside an outer `Option`.
 - A transient field receives `None` by default. For a non-optional field,
   use `@AvroTransient(useDefault = true)` and supply a Scala default.

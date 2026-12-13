@@ -10,7 +10,7 @@ import java.nio.ByteBuffer
 trait PrimitiveEncoders {
   given LongEncoder: Encoder[Long] = new BoxEncoder[Long](PrimitiveBoxes.LongBox, Schema.Type.LONG)
   given Encoder[Int] = IntEncoder
-  // GenericData has no union name for these boxes. OptionEncoder adapts
+  // GenericData has no union name for these boxes. Option and Either adapt
   // them to Avro ints without changing the box returned for scalar fields.
   given ShortEncoder: Encoder[Short] = new BoxEncoder[Short](PrimitiveBoxes.ShortBox, null)
   given ByteEncoder: Encoder[Byte] = new BoxEncoder[Byte](PrimitiveBoxes.ByteBox, null)
@@ -38,7 +38,7 @@ private[avro4s] final class BoxEncoder[T](box: Any => AnyRef, branchType: Schema
 
   // Only Byte and Short lack a branch name. Keep the existing unboxing
   // checks, including for unexpected values received through type erasure.
-  private[encoders] def forOption(element: Schema): Encoder[T] =
+  private[encoders] def forUnion(element: Schema): Encoder[T] =
     if (branchType == null && (element.getType == Schema.Type.INT ||
         (element.isUnion && element.getIndexNamed("int") != null)))
       new IntValueEncoder[T](value => box(value).asInstanceOf[java.lang.Number].intValue())
@@ -46,6 +46,13 @@ private[avro4s] final class BoxEncoder[T](box: Any => AnyRef, branchType: Schema
 
   override def directWriter(schema: Schema): DirectWriter[T] =
     NumberDirectWriter.forSchema(this, box, branchType, schema)
+}
+
+private[encoders] object UnionElement {
+  def apply[T](encoder: Encoder[T], schema: Schema): Encoder[T] = encoder match {
+    case boxed: BoxEncoder[T] => boxed.forUnion(schema)
+    case _ => encoder
+  }
 }
 
 private[avro4s] object BooleanBoxEncoder extends Encoder[Boolean] {

@@ -1,0 +1,110 @@
+package com.sksamuel.avro4s.codecs
+
+import com.sksamuel.avro4s.*
+import com.sksamuel.avro4s.codecs.DirectDecodeSupport.{direct, generic, rawBytes, write}
+import org.apache.avro.Schema
+import org.scalatest.funsuite.AnyFunSuite
+import org.scalatest.matchers.should.Matchers
+
+import java.io.ByteArrayOutputStream
+import java.time.{Instant, LocalDate}
+import scala.util.Using
+
+object EitherBranchTest {
+  case class Payment(price: Either[BigDecimal, String] = Left(BigDecimal("0.00")),
+                     day: Either[String, LocalDate] = Right(LocalDate.ofEpochDay(1)),
+                     bytes: Either[String, List[Byte]] = Left("empty"),
+                     time: Either[Instant, Boolean] = Right(false))
+  case class Amount(n: Either[Long, Int] = Left(0L))
+}
+
+class EitherBranchTest extends AnyFunSuite with Matchers {
+  import EitherBranchTest.*
+
+  test("an explicit int or float branch wins over a numeric promotion") {
+    val schema = AvroSchema[Amount]
+    val bytes = Array[Byte](2, 14)
+    for (decoder <- List(Decoder[Amount], Decoder[Amount].strict)) {
+      generic(decoder, schema, bytes) shouldBe Amount(Right(7))
+      direct(decoder, schema, bytes) shouldBe Amount(Right(7))
+    }
+    val floats = AvroSchema[Either[Double, Float]]
+    val raw = rawBytes { out => out.writeIndex(1); out.writeFloat(1.5f) }
+    direct(Decoder[Either[Double, Float]], floats, raw) shouldBe Right(1.5f)
+  }
+
+  test("present logical values and byte lists do not turn into field defaults") {
+    val schema = new Schema.Parser().parse(AvroSchema[Payment].toString)
+    val payment = Payment(Left(BigDecimal("12.34")), Right(LocalDate.ofEpochDay(2)),
+      Right(List[Byte](1, 2, 3)), Left(Instant.ofEpochMilli(99)))
+    val bytes = write(Encoder[Payment], schema, payment)
+    for (decoder <- List(Decoder[Payment], Decoder[Payment].strict)) {
+      generic(decoder, schema, bytes) shouldBe payment
+      direct(decoder, schema, bytes) shouldBe payment
+    }
+  }
+
+  test("optional narrow Either alternatives work in binary, JSON and data files") {
+    type Choice = Option[Either[Short, String]]
+    val values: List[Choice] = List(None, Some(Left(Short.MinValue)), Some(Right("ok")), Some(Left(Short.MaxValue)))
+    val schema = AvroSchema[Choice]
+    for (format <- List(AvroFormat.Binary, AvroFormat.Data, AvroFormat.Json)) {
+      val bytes = new ByteArrayOutputStream()
+      val out = format match {
+        case AvroFormat.Binary => AvroOutputStream.binary[Choice]
+        case AvroFormat.Json => AvroOutputStream.json[Choice]
+        case AvroFormat.Data => AvroOutputStream.data[Choice]
+      }
+      Using.resource(out.to(bytes).build())(_.write(values))
+      val in = format match {
+        case AvroFormat.Binary => AvroInputStream.binary[Choice]
+        case AvroFormat.Json => AvroInputStream.json[Choice]
+        case AvroFormat.Data => AvroInputStream.data[Choice]
+      }
+      Using.resource(in.from(bytes.toByteArray).build(schema, schema))(_.iterator.toList) shouldBe values
+    }
+  }
+
+  test("an explicit custom guard still controls dispatch") {
+    given TypeGuardedDecoding[Long] = new TypeGuardedDecoding[Long] {
+      def guard(schema: Schema): PartialFunction[Any, Boolean] = { case _: Int => true }
+    }
+    val schema = AvroSchema[Either[Long, Int]]
+    Decoder[Either[Long, Int]].decode(schema)(7) shouldBe Left(7L)
+  }
+
+  test("a bytes alternative cannot steal a named fixed decimal") {
+    val decimal = org.apache.avro.LogicalTypes.decimal(8, 2).addToSchema(Schema.createFixed("Amount", null, "example", 4))
+    val schema = Schema.createUnion(Schema.create(Schema.Type.BYTES), decimal)
+    type Choice = Either[List[Byte], BigDecimal]
+    val expected: Choice = Right(BigDecimal("12.34"))
+    val bytes = write(Encoder[Choice], schema, expected)
+    val reader = Decoder[Choice]
+    generic(reader, schema, bytes) shouldBe expected
+    direct(reader, schema, bytes) shouldBe expected
+  }
+
+  test("a custom narrow encoder is not replaced by the built-in int adapter") {
+    given Encoder[Short] = Encoder[Short](s => Int.box(s.toInt + 100))
+    type Choice = Either[String, Short]
+    val schema = AvroSchema[Choice]
+    val encoder = Encoder[Choice]
+    val expected = rawBytes { out => out.writeIndex(1); out.writeInt(103) }
+    val choice: Choice = Right(3)
+    write(encoder, schema, choice) shouldBe expected
+    rawBytes(encoder.directWriter(schema).write(choice, _)) shouldBe expected
+  }
+
+  test("a reversed numeric schema still selects a narrow value by int name") {
+    type Choice = Either[Short, Long]
+    val schema = Schema.createUnion(Schema.create(Schema.Type.LONG), Schema.create(Schema.Type.INT))
+    val encoder = Encoder[Choice]
+    val reader = Decoder[Choice]
+    for (choice <- List[Choice](Left(-7), Right(1L << 42))) {
+      val bytes = write(encoder, schema, choice)
+      bytes.head shouldBe (if (choice.isLeft) 2.toByte else 0.toByte)
+      rawBytes(encoder.directWriter(schema).write(choice, _)) shouldBe bytes
+      direct(reader, schema, bytes) shouldBe choice
+    }
+  }
+}

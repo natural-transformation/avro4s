@@ -11,8 +11,8 @@ trait EitherEncoders:
 
       val (leftSchema, rightSchema) = SchemaHelper.eitherSchemas(schema, a.isUnionEncoder, b.isUnionEncoder)
 
-      val encodeA = a.encode(leftSchema)
-      val encodeB = b.encode(rightSchema)
+      val encodeA = UnionElement(a, schema).encode(leftSchema)
+      val encodeB = UnionElement(b, schema).encode(rightSchema)
 
       { value =>
         value match {
@@ -26,7 +26,7 @@ trait EitherEncoders:
     override def directWriter(schema: Schema): DirectWriter[Either[A, B]] = {
       require(schema.isUnion)
       val (leftSchema, rightSchema) = SchemaHelper.eitherSchemas(schema, a.isUnionEncoder, b.isUnionEncoder)
-      val left = a.directWriter(leftSchema)
-      val right = b.directWriter(rightSchema)
+      val left = UnionElement(a, schema).directWriter(leftSchema)
+      val right = UnionElement(b, schema).directWriter(rightSchema)
       new EitherDirectWriter(this, schema, left, right)
     }

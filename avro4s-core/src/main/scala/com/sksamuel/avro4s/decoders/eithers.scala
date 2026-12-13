@@ -21,11 +21,12 @@ trait EitherDecoders:
       val leftP: PartialFunction[Any, Boolean] = leftGuard.guard(leftSchema)
       val rightP: PartialFunction[Any, Boolean] = rightGuard.guard(rightSchema)
 
-      // how do we know whether the incoming value should be decoded to a a left or a right ?
-      // we can compare types for primitives, and if a record we can compare schemas
+      // A Long guard can also read Int, and a Double guard can match Float.
+      // Do not widen a value that belongs to the other union alternative.
       { value =>
         if (leftP.isDefinedAt(value)) {
-          Left(leftDecode(value))
+          if (leftGuard.promotes(value) && rightP.isDefinedAt(value)) Right(rightDecode(value))
+          else Left(leftDecode(value))
         } else if (rightP.isDefinedAt(value)) {
           Right(rightDecode(value))
         } else {
