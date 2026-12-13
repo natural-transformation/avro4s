@@ -47,9 +47,9 @@ separate from codec changes when attributing performance results.
 
 ## Maintenance
 
-- The [master run after PR #25](https://github.com/natural-transformation/avro4s/actions/runs/48893269472)
-  passed signing and snapshot publication. Verify final Central publication
-  separately as part of the release procedure.
+- See the [release checklist](FOLLOW_UPS.md#release-boundaries) for the verified
+  snapshot publication. Verify final Central publication separately as part of
+  the release procedure.
 - Retire the custom sbt bootstrap once an upstream sbt release includes the
   patched Log4j, JLine and shaded Coursier dependencies. Prove the replacement
   with the actual-classpath audit before removing the Nix wrapper.

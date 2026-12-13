@@ -7,7 +7,8 @@ the candidate and its migration requirements.
 
 ## Review status
 
-At `master` commit `be96683c`, #27–#44 have merged.
+At `master` commit [`20a1e5f8`](https://github.com/natural-transformation/avro4s/commit/20a1e5f884202004ee76b2b06edd2ed0e7452703),
+#27–#47 have merged.
 The schema-resolution changes in #30 landed before #35, satisfying that
 dependency. The [composite defaults](composite-defaults.md) review uncovered
 two pre-existing codec issues. The [candidate comparison](../benchmarks/results/candidate-5.4.0/README.md)
@@ -37,23 +38,26 @@ additional changes in the [release audit](#release-audit-after-44).
 
 ## Release audit after #44
 
-These reports were reproduced against the candidate. Verify that each linked
-fix has merged before tagging. Recheck the combined build against 5.3.0 clients
-and data. Benchmark smoke tests check that fixtures run. Use new measurements
-for any performance claim about the updated candidate.
+The fixes in #45–#47 landed by `20a1e5f8`. At that revision, #48, #49,
+#51 and #52 were still under review. Merge #50 last and check the linked
+PRs against the release commit before tagging. Recheck the merged build
+with 5.3.0 clients and data. Benchmark smoke tests check that fixtures run.
+Use new measurements for any performance claim about the updated candidate.
 
 | PR | Symptom | Regression check |
 | --- | --- | --- |
 | [#45](https://github.com/natural-transformation/avro4s/pull/45) | A map with distinct keys that encode to identical text can overstate its block length. | Compare against the generic writer and read the following value across the eight-entry boundary. |
 | [#46](https://github.com/natural-transformation/avro4s/pull/46) | A missing timestamp receives the wrong unit, dates wrap, or a present optional millisecond time fails to write. | Resolve old records with microsecond and nanosecond defaults, check day limits and read both optional branches. |
 | [#47](https://github.com/natural-transformation/avro4s/pull/47) | A client compiled against 5.3.0 can fail on JSON stream copy or lose a field decoder method. | Exercise the old JVM signatures, two-field extractor and copies with explicit and inferred readers. |
-| [#48](https://github.com/natural-transformation/avro4s/pull/48) | An `Either` value can change sides, take a default or fail on a narrow integer write. | Compare generic and direct reads and writes to independent Avro union tags and payloads. |
-| [#49](https://github.com/natural-transformation/avro4s/pull/49) | A field mapper loses nested values and defaults, or schema copies lose metadata. | Resolve old records after schema JSON round trips. Check typed codecs, field order, aliases, logical types and recursive references. |
+| [#48](https://github.com/natural-transformation/avro4s/pull/48) | An `Either` value can change sides, take a default or fail on a narrow integer write. | Check boxed narrow numbers and raw byte arrays. Compare generic and direct codecs to independent union tags, including dates beside a custom long schema. |
+| [#49](https://github.com/natural-transformation/avro4s/pull/49) | A field mapper loses nested values and defaults, or schema copies lose metadata. | Resolve old records with overlapping union alternatives and mapped float defaults. Check typed codecs, field order, aliases, logical types and recursive references. |
 | [#51](https://github.com/natural-transformation/avro4s/pull/51) | Prepared enum functions can fail Java serialization. | Copy derived and explicit functions and direct codecs before and after use. Verify ordinals and lazy custom subtype preparation. |
 | [#52](https://github.com/natural-transformation/avro4s/pull/52) | Derived schemas with small long or float defaults compare unequal to parsed schemas. | Check schema equality and decode old records with both schemas, including nested defaults and floating-point edge cases. |
 
-**Upstream issue.** [AVRO-4361](https://github.com/apache/avro/pull/4047)
-remains in Avro 1.12.2. [#50](https://github.com/natural-transformation/avro4s/pull/50)
+**Upstream issue.** [AVRO-4361](https://issues.apache.org/jira/browse/AVRO-4361)
+affects Avro 1.12.2. Track the proposed fix in
+[apache/avro#4047](https://github.com/apache/avro/pull/4047).
+[#50](https://github.com/natural-transformation/avro4s/pull/50)
 verifies that the [writer-schema workaround](array-promotion.md)
 also covers maps whose value records gain fields. Test both reader modes with
 compact data, preserve map keys and check that truncated inputs still fail.

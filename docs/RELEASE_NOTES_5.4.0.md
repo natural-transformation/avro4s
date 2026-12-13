@@ -1,9 +1,9 @@
 # avro4s 5.4.0 release candidate
 
-These notes describe the 5.4.0 candidate. Check the
-[release audit](FOLLOW_UPS.md#release-audit-after-44) for fixes proposed after
-[`be96683c`](https://github.com/natural-transformation/avro4s/commit/be96683c7e7516e0fc60762647edac0d7fefb7fb)
-and verify their merge status before upgrading.
+These notes describe the 5.4.0 candidate. The
+[release audit](FOLLOW_UPS.md#release-audit-after-44) distinguishes fixes
+merged through [`20a1e5f8`](https://github.com/natural-transformation/avro4s/commit/20a1e5f884202004ee76b2b06edd2ed0e7452703)
+from proposals under review at that revision.
 Version 5.4.0 has not been tagged.
 
 ## Changes since 5.3.0
@@ -48,9 +48,16 @@ to use Avro resolution.
 - **Custom map ordering.** Distinct keys can encode to the same text. New
   writers count the entries actually emitted. If an old map overstated its
   length, regenerate affected messages from the original values.
-- **Prepared enums.** Rebuild any saved functions on upgrade. Within the
-  new version, Java deserialization recreates the lookup tables from the
-  codec and schema. See [enum compatibility](enum-safety.md).
+- **JSON stream compatibility.** The two-field pattern and `copy` method
+  from 5.3.0 remain available. A copy retains an explicit reader schema.
+  An inferred reader follows the writer. See [stream codecs](stream-codecs.md).
+- **Prepared enums.** Rebuild saved functions on upgrade.
+  [#51](https://github.com/natural-transformation/avro4s/pull/51) proposes
+  recreating the lookup tables from the codec and schema on deserialization.
+- **Numeric schema equality.** A schema with a small `Long` or `Float`
+  default can compare unequal to its own parsed JSON.
+  [#52](https://github.com/natural-transformation/avro4s/pull/52) addresses
+  the comparison without changing the encoded data.
 - **Optional numbers.** The default encoders for `Option[Byte]` and
   `Option[Short]` now write present values using the Avro `int` branch.
   The schema and the bytes for `None` are unchanged. The 5.3.0 reader
