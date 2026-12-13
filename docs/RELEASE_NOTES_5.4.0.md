@@ -1,8 +1,9 @@
 # avro4s 5.4.0 release candidate
 
-These notes cover the changes merged into `master` through
-[`5298616c`](https://github.com/natural-transformation/avro4s/commit/5298616c841a29d34195a08a007eec8055531f3b).
-The [review checklist](FOLLOW_UPS.md) links to each change.
+These notes describe the 5.4.0 candidate. Check the
+[release audit](FOLLOW_UPS.md#release-audit-after-44) for fixes proposed after
+[`be96683c`](https://github.com/natural-transformation/avro4s/commit/be96683c7e7516e0fc60762647edac0d7fefb7fb)
+and verify their merge status before upgrading.
 Version 5.4.0 has not been tagged.
 
 ## Changes since 5.3.0
@@ -19,7 +20,8 @@ temporary byte array per UUID. The canonical 36-character representation
 and Avro string limits are unchanged. See the [UUID measurements](codec-experiments.md#write-uuids-into-the-stream-buffer).
 
 The [candidate benchmarks](../benchmarks/results/candidate-5.4.0/README.md)
-compare ten binary, Kafka and data-file operations with 5.3.0. In both
+compare ten binary, Kafka and data-file operations at `5298616c` with 5.3.0.
+They predate the release audit. In both
 run orders, the candidate allocated 94% less memory to serialize an
 example `Order` in Kafka and 92% less to deserialize it. The earlier
 [full comparison](../benchmarks/results/merged-2026-12/README.md) isolates
@@ -38,6 +40,17 @@ to use Avro resolution.
 
 ### Compatibility and migration
 
+- **Temporal values.** Regenerate reader schemas for `Instant` defaults in
+  microseconds or nanoseconds. Older defaults could contain milliseconds.
+  Out-of-range epoch days now fail on write. With `time-millis`, a generic
+  record contains a boxed int for a `LocalTime`. Check any casts and see
+  the [logical types guide](logical-types.md).
+- **Custom map ordering.** Distinct keys can encode to the same text. New
+  writers count the entries actually emitted. If an old map overstated its
+  length, regenerate affected messages from the original values.
+- **Prepared enums.** Rebuild any saved functions on upgrade. Within the
+  new version, Java deserialization recreates the lookup tables from the
+  codec and schema. See [enum compatibility](enum-safety.md).
 - **Optional numbers.** The default encoders for `Option[Byte]` and
   `Option[Short]` now write present values using the Avro `int` branch.
   The schema and the bytes for `None` are unchanged. The 5.3.0 reader

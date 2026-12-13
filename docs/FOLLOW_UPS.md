@@ -49,9 +49,12 @@ for any performance claim about the updated candidate.
 | [#47](https://github.com/natural-transformation/avro4s/pull/47) | A client compiled against 5.3.0 can fail on JSON stream copy or lose a field decoder method. | Exercise the old JVM signatures, two-field extractor and copies with explicit and inferred readers. |
 | [#48](https://github.com/natural-transformation/avro4s/pull/48) | An `Either` value can change sides, take a default or fail on a narrow integer write. | Compare generic and direct reads and writes to independent Avro union tags and payloads. |
 | [#49](https://github.com/natural-transformation/avro4s/pull/49) | A field mapper loses nested values and defaults, or schema copies lose metadata. | Resolve old records after schema JSON round trips. Check typed codecs, field order, aliases, logical types and recursive references. |
+| [#51](https://github.com/natural-transformation/avro4s/pull/51) | Prepared enum functions can fail Java serialization. | Copy derived and explicit functions and direct codecs before and after use. Verify ordinals and lazy custom subtype preparation. |
+| [#52](https://github.com/natural-transformation/avro4s/pull/52) | Derived schemas with small long or float defaults compare unequal to parsed schemas. | Check schema equality and decode old records with both schemas, including nested defaults and floating-point edge cases. |
 
 **Upstream issue.** [AVRO-4361](https://github.com/apache/avro/pull/4047)
-remains in Avro 1.12.2. The [writer-schema workaround](array-promotion.md)
+remains in Avro 1.12.2. [#50](https://github.com/natural-transformation/avro4s/pull/50)
+verifies that the [writer-schema workaround](array-promotion.md)
 also covers maps whose value records gain fields. Test both reader modes with
 compact data, preserve map keys and check that truncated inputs still fail.
 Do not disable collection size checks to make valid input pass.
