@@ -1,10 +1,10 @@
-# avro4s 5.4.0 release candidate
+# avro4s 5.4.0 release notes
 
-These notes describe the 5.4.0 candidate. The
-[release audit](FOLLOW_UPS.md#release-audit-after-44) distinguishes fixes
-merged through [`20a1e5f8`](https://github.com/natural-transformation/avro4s/commit/20a1e5f884202004ee76b2b06edd2ed0e7452703)
-from proposals under review at that revision.
-Version 5.4.0 has not been tagged.
+Version 5.4.0 brings direct binary codecs to Scala 3 applications using
+Java 21 or later. Before upgrading, review the [upgrade checks](#upgrade-checks)
+and the [known issue with schema evolution in arrays and maps](#known-issue-with-schema-evolution-in-arrays-and-maps).
+The [release audit](FOLLOW_UPS.md#release-audit-after-44) lists the fixes and
+their regression tests.
 
 ## Changes since 5.3.0
 
@@ -21,8 +21,8 @@ and Avro string limits are unchanged. See the [UUID measurements](codec-experime
 
 The [candidate benchmarks](../benchmarks/results/candidate-5.4.0/README.md)
 compare ten binary, Kafka and data-file operations at `5298616c` with 5.3.0.
-They predate the release audit. In both
-run orders, the candidate allocated 94% less memory to serialize an
+These measurements predate the release audit. In both run orders, that
+revision allocated 94% less memory to serialize an
 example `Order` in Kafka and 92% less to deserialize it. The earlier
 [full comparison](../benchmarks/results/merged-2026-12/README.md) isolates
 the direct codecs from #25 using a baseline that already includes the
@@ -51,13 +51,12 @@ to use Avro resolution.
 - **JSON stream compatibility.** The two-field pattern and `copy` method
   from 5.3.0 remain available. A copy retains an explicit reader schema.
   An inferred reader follows the writer. See [stream codecs](stream-codecs.md).
-- **Prepared enums.** Rebuild saved functions on upgrade.
-  [#51](https://github.com/natural-transformation/avro4s/pull/51) proposes
-  recreating the lookup tables from the codec and schema on deserialization.
-- **Numeric schema equality.** A schema with a small `Long` or `Float`
-  default can compare unequal to its own parsed JSON.
-  [#52](https://github.com/natural-transformation/avro4s/pull/52) addresses
-  the comparison without changing the encoded data.
+- **Prepared enums.** Rebuild saved functions on upgrade. Within 5.4.0,
+  [prepared enum codecs](enum-safety.md#java-serialization) rebuild their
+  lookup tables from the codec and schema after Java deserialization.
+- **Numeric schema equality.** Derived schemas with small `Long` or `Float`
+  defaults now compare equal to their parsed JSON. This also applies to
+  [nested defaults](composite-defaults.md). The encoded data is unchanged.
 - **Optional numbers.** The default encoders for `Option[Byte]` and
   `Option[Short]` now write present values using the Avro `int` branch.
   The schema and the bytes for `None` are unchanged. The 5.3.0 reader
@@ -180,14 +179,14 @@ to use Avro resolution.
 
 ## Known issue with schema evolution in arrays and maps
 
-avro4s 5.3.0 introduced Avro 1.12.2, which this candidate still uses.
+avro4s 5.3.0 and 5.4.0 both use Apache Avro 1.12.2.
 [AVRO-4361](https://issues.apache.org/jira/browse/AVRO-4361) can cause an
 `EOFException` on valid binary input or near the end of a data-file block.
 Adding a field with a default, even `note: Option[String] = None`, to records
 inside a `List` can trigger it. Both readers can reject arrays. Only the
 classic reader has this issue with maps.
 
-- **Added fields.** In this candidate, decode the new case class with the
+- **Added fields.** In 5.4.0, decode the new case class with the
   original writer schema. Use `build(writerSchema, writerSchema)` for binary
   input or `build` for data files. This uses Scala defaults and skips Avro
   reader-schema resolution. On 5.3.0, read the old class and convert it in Scala.
