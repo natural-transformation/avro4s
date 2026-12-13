@@ -4,6 +4,8 @@ import com.sksamuel.avro4s.{DirectWriter, Encoder, GenericFallbackWriter, NamedD
 import org.apache.avro.Schema
 import org.apache.avro.io.{Encoder => AvroEncoder}
 
+import scala.collection.immutable.{HashMap, ListMap, TreeSeqMap, VectorMap}
+
 /**
   * Writes a List or Vector as an ARRAY, following the generic writer's protocol:
   * `writeArrayStart`, `setItemCount`, `startItem` before each element, `writeArrayEnd`.
@@ -87,11 +89,19 @@ private[avro4s] final class MapDirectWriter[T](owner: Encoder[Map[String, T]], s
     writeWith(value, out, HashMapOrder.Check.emulationHolds)
 
   /** Writes with the emulated order when `emulate` allows it. Tests force either way. */
-  private[avro4s] def writeWith(value: Map[String, T], out: AvroEncoder, emulate: Boolean): Unit = {
-    val size = value.size
-    if (emulate && size <= HashMapOrder.SmallMap) writeSmall(value, size, out)
-    else writeLarge(value, size, out)
-  }
+  private[avro4s] def writeWith(value: Map[String, T], out: AvroEncoder, emulate: Boolean): Unit =
+    value match {
+      case _: (HashMap[?, ?] | Map.Map1[?, ?] | Map.Map2[?, ?] | Map.Map3[?, ?] | Map.Map4[?, ?] |
+               ListMap[?, ?] | VectorMap[?, ?] | TreeSeqMap[?, ?]) =>
+        val size = value.size
+        if (emulate && size <= HashMapOrder.SmallMap) writeSmall(value, size, out)
+        else writeLarge(value, out)
+      case _ if value eq Map.empty => writeSmall(value, 0, out)
+      // A custom ordering can distinguish keys that String.equals merges.
+      // The generic path encodes every value in source order before writing
+      // the surviving entries and their actual count.
+      case _ => fallback.write(value, out)
+    }
 
   private def writeSmall(value: Map[String, T], size: Int, out: AvroEncoder): Unit = {
     // Takes the keys and values in the Scala map's iteration order. The stream lends its
@@ -124,12 +134,12 @@ private[avro4s] final class MapDirectWriter[T](owner: Encoder[Map[String, T]], s
     } finally entries.release()
   }
 
-  private def writeLarge(value: Map[String, T], size: Int, out: AvroEncoder): Unit = {
+  private def writeLarge(value: Map[String, T], out: AvroEncoder): Unit = {
     val map = new java.util.HashMap[String, T]
     value.foreachEntry((k, v) => map.put(k, v))
     if (map.containsKey(null)) fallback.write(value, out)
     else {
-      start(size, out)
+      start(map.size(), out)
       val it = map.entrySet.iterator
       while (it.hasNext) {
         val entry = it.next()

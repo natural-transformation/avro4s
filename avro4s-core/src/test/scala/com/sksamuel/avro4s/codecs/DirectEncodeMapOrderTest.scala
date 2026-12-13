@@ -1,7 +1,7 @@
 package com.sksamuel.avro4s.codecs
 
 import com.sksamuel.avro4s.encoders.{HashMapOrder, MapDirectWriter, MapEntries}
-import com.sksamuel.avro4s.{AvroOutputStream, Encoder, ScratchEncoder}
+import com.sksamuel.avro4s.{AvroOutputStream, Decoder, Encoder, ScratchEncoder}
 import org.apache.avro.SchemaBuilder
 import org.apache.avro.generic.GenericDatumWriter
 import org.apache.avro.io.EncoderFactory
@@ -9,8 +9,23 @@ import org.scalatest.funsuite.AnyFunSuite
 import org.scalatest.matchers.should.Matchers
 
 import java.io.ByteArrayOutputStream
+import scala.collection.immutable.TreeMap
 import scala.collection.mutable.ArrayBuffer
 import scala.jdk.CollectionConverters.*
+
+object DirectEncodeMapOrderTest {
+  // Distinct instances of the same string can be different keys under a
+  // sorted map's Ordering. The generic writer compares them by String.equals.
+  def ordered[T](pairs: List[(String, T)]): Map[String, T] = {
+    val positions = new java.util.IdentityHashMap[String, Integer]()
+    val entries = pairs.zipWithIndex.map { case ((key, value), index) =>
+      val fresh = new String(key)
+      positions.put(fresh, index)
+      fresh -> value
+    }
+    TreeMap.from(entries)(using Ordering.by((s: String) => positions.get(s).intValue))
+  }
+}
 
 /**
   * Map entries must come out in the order of the java.util.HashMap the generic path
@@ -20,6 +35,7 @@ import scala.jdk.CollectionConverters.*
 class DirectEncodeMapOrderTest extends AnyFunSuite with Matchers {
 
   import DirectEncodeFixtures.*
+  import DirectEncodeMapOrderTest.ordered
 
   private val schema = SchemaBuilder.map.values.intType
   private val maps = Encoder[Map[String, Int]]
@@ -76,10 +92,33 @@ class DirectEncodeMapOrderTest extends AnyFunSuite with Matchers {
     }
   }
 
+  for (size <- List(2, 8, 9, 20)) {
+    test(s"the wire count and values follow string equality for $size custom-ordered entries") {
+      val pairs = List("Aa" -> 1) ++ List.tabulate(size - 2)(i => s"k$i" -> i) ++ List("Aa" -> 42)
+      val value = ordered(pairs)
+      value.size shouldBe size
+      val expected = genericBytes(maps, schema, value)
+      DirectDecodeSupport.generic(Decoder[Map[String, Int]], schema, expected) shouldBe pairs.toMap
+      written(value, emulate = true) shouldBe expected
+      written(value, emulate = false) shouldBe expected
+      directBufferedBytes(maps, schema, value) shouldBe expected
+    }
+  }
+
+  test("a duplicate key cannot hide the error of an overwritten value") {
+    val pairs = List("dup" -> (null: String)) ++ List.tabulate(7)(i => s"k$i" -> "ok") ++ List("dup" -> "valid")
+    val value = ordered(pairs)
+    val strings = Encoder[Map[String, String]]
+    val stringMap = SchemaBuilder.map.values.stringType
+    val expected = intercept[Exception](genericBytes(strings, stringMap, value))
+    intercept[Exception](directBytes(strings, stringMap, value)).getClass shouldBe expected.getClass
+  }
+
   test("binary streams encode custom map values in Scala iteration order before ordering entries") {
     val values = List(
       Map("z" -> 1, "a" -> 2, "m" -> 3),
-      (0 until 100).map(i => s"key-$i" -> i).toMap)
+      (0 until 100).map(i => s"key-$i" -> i).toMap,
+      ordered(List("dup" -> 1, "other" -> 2, "dup" -> 3)))
     for (value <- values) withClue(s"${value.size} entries: ") {
       val javaMap = new java.util.HashMap[String, Int]()
       value.foreach { case (key, entry) => javaMap.put(key, entry) }
