@@ -54,7 +54,7 @@ class RecordDecoder[T](ctx: magnolia1.CaseClass[Decoder, T]) extends Decoder[T] 
   // and a partial function.
   private def fieldDecoder(param: magnolia1.CaseClass.Param[Decoder, T], schema: Schema): FieldDecoder[T] =
     param.annotations.find(_.isInstanceOf[AvroTransient]) match {
-      case Some(transient: AvroTransient) => new TransientFieldDecoder(param, transient.useDefault)
+      case Some(transient: AvroTransient) => TransientFieldDecoder.prepare(ctx, param, transient.useDefault)
       case _ => new SchemaFieldDecoder(param, schema)
     }
 
@@ -87,8 +87,8 @@ class RecordDecoder[T](ctx: magnolia1.CaseClass[Decoder, T]) extends Decoder[T] 
 }
 
 /**
-  * A required field is missing, and the schema that the decoder was prepared with lacks it too. So
-  * the class does not fit the data. The default of a field around it must not hide that.
+  * A required parameter cannot be supplied by the schema or the transient configuration.
+  * The default of a field around it must not hide that.
   */
 private[decoders] final class MissingFieldException(message: String, fieldName: String)
   extends Avro4sDecodingException(message, fieldName)
@@ -106,11 +106,25 @@ class TransientFieldDecoder[T](param: magnolia1.CaseClass.Param[Decoder, T], use
   override def decode(record: IndexedRecord): Any =
     if (useDefault)
       default().getOrElse {
-        throw new Avro4sDecodingException(
+        throw new MissingFieldException(
           s"""@AvroTransient(useDefault = true) requires field "${param.label}" to define a default value""",
           param.label)
       }
     else None
+}
+
+object TransientFieldDecoder {
+  private[decoders] def prepare[T](ctx: magnolia1.CaseClass[Decoder, T], param: magnolia1.CaseClass.Param[Decoder, T],
+                                  useDefault: Boolean): FieldDecoder[Nothing] =
+    if (useDefault || RecordConstruction.acceptsNone(ctx, param)) new TransientFieldDecoder(param, useDefault)
+    else new FieldDecoder[Nothing] {
+      // Fail at this parameter's turn. A direct reader must finish the datum,
+      // and an earlier conversion error still takes precedence.
+      override def decode(record: IndexedRecord): Nothing =
+        throw new MissingFieldException(
+          s"""@AvroTransient field "${param.label}" cannot receive None. """ +
+            "Make it an Option or use @AvroTransient(useDefault = true) with a Scala default.", param.label)
+    }
 }
 
 /**

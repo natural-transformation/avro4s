@@ -1,9 +1,12 @@
 package com.sksamuel.avro4s.decoders
 
+import com.sksamuel.avro4s.Decoder
+import magnolia1.CaseClass
 import org.apache.avro.generic.IndexedRecord
 
-import java.lang.reflect.Field
+import java.lang.reflect.{Field, TypeVariable}
 import scala.deriving.Mirror
+import scala.reflect.NameTransformer
 import scala.util.control.NonFatal
 
 /**
@@ -71,6 +74,33 @@ private[avro4s] object RecordConstruction {
     } catch {
       case NonFatal(_) => null
     }
+
+  // Magnolia erases Param.PType. Check the actual accessor once at preparation
+  // for a bare transient. Checking absentValue would reject custom Option
+  // decoders and accept e.g. an Option decoder mapped to a String.
+  def acceptsNone[T](ctx: CaseClass[Decoder, T], param: CaseClass.Param[Decoder, T]): Boolean = {
+    if (productField != null && ctx.getClass.getName == productCaseClassName) {
+      try {
+        val mirror = productField.get(ctx)
+        val record = mirror.getClass.getMethod("fromProduct", classOf[Product]).getReturnType
+        val field = record.getDeclaredMethod(NameTransformer.encode(param.label))
+        if (!field.getReturnType.isInstance(None)) return false
+        field.getGenericReturnType match {
+          case variable: TypeVariable[?] =>
+            // A field declared as A can have Object as its erased return type.
+            val index = record.getTypeParameters.indexWhere(_ == variable)
+            if (index >= 0 && ctx.typeInfo.typeParams.iterator.drop(index).nextOption().exists(_.full == "scala.Option"))
+              return true
+          case _ => return true
+        }
+      } catch {
+        case NonFatal(_) | _: LinkageError => ()
+      }
+    }
+    // Unknown mirror or an unresolved type parameter. Never execute a
+    // user-supplied decoder or mapping to find out what it returns.
+    param.typeclass.isInstanceOf[OptionDecoder[?]]
+  }
 }
 
 /**
@@ -81,8 +111,8 @@ private[avro4s] object RecordConstruction {
   * as constructor arguments. Other mirrors never get this view, see [[RecordConstruction]].
   * So fields are decoded in the same order as by `RecordDecoder`'s array loop, and the first
   * failing field throws the same exception before anything is constructed. One exception
-  * differs: a value of the wrong class, for example None for a transient field that is not an
-  * Option, already fails in the constructor's cast, before later fields are decoded.
+  * differs: a value of the wrong class, for example from a custom decoder,
+  * already fails in the constructor's cast, before later fields are decoded.
   * The instance lives only for one decode call and is never shared, so it is thread-safe.
   */
 private[decoders] final class RecordFieldsProduct[T](record: IndexedRecord,

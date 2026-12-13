@@ -23,6 +23,26 @@ The policy covers nested records, options, collections, and custom synchronous
 composition on generic and direct reads. Direct reads still consume the complete
 failed record and expose the original conversion exception at the stream boundary.
 
+## Transient fields
+
+`@AvroTransient` omits a field from the schema. On reads the bare annotation
+supplies `None`, even when an optional field has a Scala default. To restore
+a non-optional value, request the default explicitly.
+
+```scala
+case class Entry(id: Int,
+                 @AvroTransient note: Option[String],
+                 @AvroTransient(useDefault = true) local: String = "fresh")
+```
+
+In both modes a transient parameter that cannot accept `None`, or that
+requests a missing default, now fails the record with an
+`Avro4sDecodingException` naming the field. Earlier versions could throw a
+`ClassCastException` or silently substitute a Scala default for the whole
+enclosing record, losing values that were present. Existing schemas and
+encoded bytes are unchanged. Direct reads consume the rest of the failed
+record before reporting the error.
+
 ## Implementation decisions
 
 A strict wrapper scopes the policy to one preparation or read on the calling
