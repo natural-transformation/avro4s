@@ -1,8 +1,8 @@
 # avro4s 5.4.0 release candidate
 
-These draft notes cover `master` through `8294c729` and the UUID writer in
-[#38](https://github.com/natural-transformation/avro4s/pull/38).
-The [review checklist](FOLLOW_UPS.md) tracks the remaining proposals.
+These draft notes cover `master` through `d5fab100` and composite defaults in
+[#31](https://github.com/natural-transformation/avro4s/pull/31).
+The [review checklist](FOLLOW_UPS.md) links to each change.
 Version 5.4.0 has not been tagged.
 
 ## Changes since 5.3.0
@@ -30,8 +30,23 @@ reads of recursive schemas now use a reader-owned resolver.
 Data files support `buildWithReaderSchema`. Fields absent from an older
 record can use a Scala default, `None` or an old name supplied by `@AvroAlias`.
 
+Binary and data-file readers can now read [ordered projections](direct-projection.md)
+of unchanged built-in scalar fields directly. Other projections continue
+to use Avro resolution.
+
 ### Compatibility and migration
 
+- **Upgrade warning for [composite defaults](composite-defaults.md#upgrading-from-530).**
+  Six default patterns accepted by 5.3.0 can now fail at startup, even when
+  writers always supply the field. Check renamed record defaults with
+  and without `Option`, nested `None` behind an array or enum, and `Right`
+  defaults behind an enum or another record. Those defaults failed or
+  returned the wrong value for missing fields. When every writer supplies
+  the field, `@AvroNoDefault` on the outer field preserves the 5.3.0 wire
+  bytes in all six cases. Otherwise choose a compatible reader default.
+  Derivation now converts narrow integers, dates, nested collections,
+  records and `Either` defaults recursively. `Option[Either[A, B]]` keeps
+  its null, left and right indices.
 - **Enums.** Derived 5.x codecs retain positional mapping. Use
   `EnumCodec(EnumMapping.ByName)` for name-based resolution. A reordered
   schema may already contain the wrong symbols. Check the original writer
@@ -131,13 +146,3 @@ classic reader has this issue with maps.
   the decoded values explicitly with `toFloat` or `toDouble`.
 
 See the [array and map migration examples](array-promotion.md).
-
-## Additional changes under review
-
-- [#31](https://github.com/natural-transformation/avro4s/pull/31) would extend
-  default conversion to narrow integers, dates, nested collections, records
-  and `Either`. Decimals inside record defaults still need this work in
-  addition to the merged decimal field fix in #27.
-- [#36](https://github.com/natural-transformation/avro4s/pull/36) would read
-  simple ordered projections of scalar fields directly. Other projections
-  would continue to use Avro resolution.

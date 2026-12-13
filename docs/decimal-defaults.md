@@ -8,9 +8,9 @@ its unscaled integer. For example, the default for zero at scale 2 is the byte
 For `BigDecimal` and `Option[BigDecimal]` fields, derived defaults use the
 decimal encoder's scale, half-up rounding, precision checks and fixed-width
 padding. String-backed decimals keep their text. Explicit default converters
-supplied through `SchemaFor` still take precedence. Decimals inside a default
-case class or sealed-trait value require the separate
-[composite default support](https://github.com/natural-transformation/avro4s/pull/31).
+supplied through `SchemaFor` still take precedence. The same rules apply to
+decimals in [composite defaults](composite-defaults.md), including records
+and sealed-trait values.
 
 **Upgrade warning.** A default that exceeds the declared precision after
 rounding now fails when deriving the schema, even if a writer always supplies

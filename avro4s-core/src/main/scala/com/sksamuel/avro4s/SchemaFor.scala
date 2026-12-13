@@ -59,6 +59,21 @@ trait SchemaFor[T] extends Serializable {
   // A renamed enum case needs its derived symbol, including inside an Option.
   private[avro4s] def enumDefault(value: T): Option[CustomUnionWithEnumDefault] = None
 
+  // Keep the derived type information when a value is part of a larger default.
+  // The target comes from the field being built, including any schema overrides.
+  private[avro4s] def resolveDefault(value: T, target: Schema): AnyRef =
+    enumDefault(value).getOrElse(DefaultResolver(value, target))
+
+  private[avro4s] final def nestedDefault(value: T, target: Schema): AnyRef =
+    DefaultResolver.checkedUnion(convertedDefault(value, target), target)
+
+  private[avro4s] final def convertedDefault(value: T, target: Schema): AnyRef =
+    if (value == null) org.apache.avro.JsonProperties.NULL_VALUE
+    else defaultValueConverter match {
+      case Some(convert) => convert(value)
+      case None => resolveDefault(value, target)
+    }
+
 }
 
 object SchemaFor

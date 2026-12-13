@@ -2,16 +2,15 @@
 
 This checklist records the candidate changes reviewed after #23–#26. Each
 link is the source of truth for merge status. Do not treat an open PR as part
-of a published release. The [release notes](RELEASE_NOTES_5.4.0.md) separate
-merged functionality from proposed changes.
+of a published release. The [release notes](RELEASE_NOTES_5.4.0.md) describe
+the candidate and its migration requirements.
 
 ## Review status
 
-At `master` commit `8294c729`, #27–#30, #32–#35, #37 and #39–#41 have merged.
+At `master` commit `d5fab100`, #27–#30 and #32–#41 have merged.
 The schema-resolution changes in #30 landed before #35, satisfying that
-dependency. This tree also includes the [UUID writer and benchmark
-fixtures](codec-experiments.md) from #38. The remaining library proposals
-are composite defaults (#31) and direct projections (#36).
+dependency. This tree also includes [composite defaults](composite-defaults.md)
+from #31.
 
 Check each PR's CI and approvals before merging. Recheck the combined tree
 after changes to common schema and stream code.
@@ -22,7 +21,7 @@ after changes to common schema and stream code.
 | [#28](https://github.com/natural-transformation/avro4s/pull/28) | Stream boundaries and ownership | Respect buffer views and caller positions. Use the actual scalar encoder and the Cats item schema, and close Kafka streams on failure. |
 | [#29](https://github.com/natural-transformation/avro4s/pull/29) | Strict decoding | Opt in at the root decoder. Keep 5.x missing-field and lenient behavior by default. Refresh transient defaults per record. |
 | [#30](https://github.com/natural-transformation/avro4s/pull/30) | Logical units and overflow | Reject ambiguous unit changes. Use the actual file header and check signed arithmetic at the limits. |
-| [#31](https://github.com/natural-transformation/avro4s/pull/31) | Composite defaults | Convert values recursively. Preserve left/right order for Either, which needs Avro 1.12 support for defaults on later branches. |
+| [#31](https://github.com/natural-transformation/avro4s/pull/31) | Composite defaults | Convert values recursively. Preserve `Either` indices, including under `Option`. Reject defaults that Avro would resolve to another branch. |
 | [#32](https://github.com/natural-transformation/avro4s/pull/32) | Enum safety | Fail before discarding case arguments. Use the derived symbol for renamed defaults. Keep the 5.x positional contract. |
 | [#33](https://github.com/natural-transformation/avro4s/pull/33) | Tuples and unions | Prepare tuple children by name and support a record union on the right of Either. Match legacy Java enums by full schema name. |
 | [#34](https://github.com/natural-transformation/avro4s/pull/34) | Data-file recovery | Report skipped records and resume at the next verified block. Detect partial counts where Avro's framing state is accessible. |

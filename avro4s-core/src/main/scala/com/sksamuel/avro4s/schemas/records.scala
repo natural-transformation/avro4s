@@ -2,8 +2,7 @@ package com.sksamuel.avro4s.schemas
 
 import com.sksamuel.avro4s.avroutils.SchemaHelper
 import com.sksamuel.avro4s.typeutils.{Annotations, Names}
-import com.sksamuel.avro4s.{DefaultResolver, FieldMapper, SchemaFor}
-import com.sksamuel.avro4s.{DefaultResolver, FieldMapper, SchemaFor}
+import com.sksamuel.avro4s.{CustomDefaults, DefaultResolver, SchemaFor}
 import magnolia1.CaseClass
 import org.apache.avro.{AvroTypeException, Schema, SchemaBuilder}
 import scala.jdk.CollectionConverters._
@@ -55,6 +54,23 @@ object Records:
 
     new SchemaFor[T] {
       override def schema: Schema = record
+
+      // Only a live derivation needs Magnolia and the field typeclasses.
+      // Serializing the completed schema also works for stateful converters.
+      private def writeReplace(): AnyRef = SchemaFor[T](record)
+
+      override private[avro4s] def resolveDefault(value: T, target: Schema): AnyRef = {
+        val entries = new java.util.LinkedHashMap[String, Any]()
+        for (param <- ctx.params) {
+          val annotations = Annotations(param.annotations)
+          if (!annotations.transient) {
+            val name = getOr(annotations.name, param.label)
+            val field = target.getField(name)
+            entries.put(name, param.typeclass.nestedDefault(param.deref(value), field.schema()))
+          }
+        }
+        CustomUnionDefault(target.getFullName, entries)
+      }
     }
   }
 
@@ -68,6 +84,20 @@ object Records:
     case _: BigDecimal | Some(_: BigDecimal) => true
     case _ => false
   }
+
+  private def isEitherDefault(value: Any): Boolean = value match {
+    case _: Either[?, ?] | Some(_: Either[?, ?]) => true
+    case _ => false
+  }
+
+  private inline def withDefaultContext[A](record: Schema, name: String)(inline body: A): A =
+    try body
+    catch {
+      case e: (AvroTypeException | ArithmeticException) =>
+        throw new AvroTypeException(
+          s"Invalid default for field '${record.getFullName}.$name'. ${e.getMessage}. " +
+            "Check the default against the field schema, or use @AvroNoDefault to omit the schema default.", e)
+    }
 
   private def buildSchemaField[T](param: CaseClass.Param[SchemaFor, T],
                                   //                                                        baseSchema: Schema,
@@ -114,19 +144,15 @@ object Records:
 
     // the default value may be none, in which case it was not defined, or Some(null), in which case it was defined
     // and set to null, or something else, in which case it's a non null value
-    val encodedDefault = try default match {
-      case None => null
-      case Some(None) => JsonProperties.NULL_VALUE
-      case Some(null) => JsonProperties.NULL_VALUE
-      case Some(UserConvertedValue(jsonNode)) => UserConvertedValue(jsonNode)
-      case Some(other) =>
-        schemaFor.enumDefault(other.asInstanceOf[param.PType]).getOrElse(DefaultResolver(other, baseSchema))
-    }
-    catch {
-      case e: AvroTypeException =>
-        throw new AvroTypeException(
-          s"Invalid default for field '${containingRecord.getFullName}.$name'. ${e.getMessage}. " +
-            "Check the default and schema precision, or use @AvroNoDefault to omit the schema default.", e)
+    val encodedDefault = withDefaultContext(containingRecord, name) {
+      default match {
+        case None => null
+        case Some(None) => JsonProperties.NULL_VALUE
+        case Some(null) => JsonProperties.NULL_VALUE
+        case Some(UserConvertedValue(jsonNode)) => UserConvertedValue(jsonNode)
+        case Some(other) =>
+          schemaFor.resolveDefault(other.asInstanceOf[param.PType], baseSchema)
+      }
     }
 
     // Put the matching branch first for readers that require first-branch defaults.
@@ -136,6 +162,9 @@ object Records:
     // which allocated a Tuple2 for every field.)
     val schemaWithOrderedUnion =
       if (schemaWithPossibleNull.getType != Schema.Type.UNION) schemaWithPossibleNull
+      // Either codecs prepare their children in left/right order. Avro 1.12
+      // accepts a matching default on a later branch.
+      else if (default.exists(isEitherDefault)) schemaWithPossibleNull
       else encodedDefault match {
         case null =>
           SchemaHelper.moveNullToHead(schemaWithPossibleNull)
@@ -145,6 +174,19 @@ object Records:
         // positions. Keep those wire indices. Avro 1.12 accepts a later matching branch.
         case _: Array[Byte] if default.exists(isDecimalDefault) =>
           schemaWithPossibleNull
+        case record: CustomUnionDefault =>
+          // 5.3.0 compared the Scala class name with each Avro name. In
+          // particular, a renamed optional record kept its null-first tags.
+          val marker = default match {
+            case Some(Some(p: Product)) => record.copy(className = CustomDefaults.trimmedClassName(p))
+            case Some(p: Product) => record.copy(className = CustomDefaults.trimmedClassName(p))
+            case _ => record
+          }
+          val ordered = SchemaHelper.moveDefaultToHead(schemaWithPossibleNull, marker)
+          withDefaultContext(containingRecord, name) {
+            DefaultResolver.checkedUnion(record, ordered)
+          }
+          ordered
         case defaultValue =>
           SchemaHelper.moveDefaultToHead(schemaWithPossibleNull, defaultValue)
       }

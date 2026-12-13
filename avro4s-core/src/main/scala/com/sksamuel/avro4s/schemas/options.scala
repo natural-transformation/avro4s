@@ -1,8 +1,8 @@
 package com.sksamuel.avro4s.schemas
 
-import com.sksamuel.avro4s.avroutils.SchemaHelper
-import com.sksamuel.avro4s.{Avro4sException, FieldMapper, SchemaFor}
-import org.apache.avro.{Schema, SchemaBuilder}
+import com.sksamuel.avro4s.encoders.DirectPreparation
+import com.sksamuel.avro4s.SchemaFor
+import org.apache.avro.{JsonProperties, Schema, SchemaBuilder}
 
 trait OptionSchemas {
 
@@ -11,6 +11,13 @@ trait OptionSchemas {
   given[T](using schemaFor: SchemaFor[T]): SchemaFor[Option[T]] = new SchemaFor[Option[T]] {
     override private[avro4s] def enumDefault(value: Option[T]): Option[com.sksamuel.avro4s.CustomUnionWithEnumDefault] =
       value.flatMap(schemaFor.enumDefault)
+
+    override private[avro4s] def resolveDefault(value: Option[T], target: Schema): AnyRef = value match {
+      case None => JsonProperties.NULL_VALUE
+      case Some(item) =>
+        // The enclosing option field can still put a record default first.
+        schemaFor.convertedDefault(item, DirectPreparation.optionElementSchema(target))
+    }
 
     override def schema: Schema = {
       val rhs: Schema = schemaFor.schema

@@ -4,7 +4,7 @@ import com.sksamuel.avro4s.SchemaFor
 import com.sksamuel.avro4s.avroutils.SchemaHelper
 import com.sksamuel.avro4s.typeutils.{Annotations, SubtypeOrdering}
 import magnolia1.SealedTrait
-import org.apache.avro.SchemaBuilder
+import org.apache.avro.Schema
 
 object TypeUnions {
 
@@ -23,8 +23,22 @@ object TypeUnions {
   def schema[T](ctx: SealedTrait[SchemaFor, T]): SchemaFor[T] = {
     // (An unused Seq of two SchemaBuilder-made schemas was removed here. Each
     // SchemaBuilder.builder() creates a name context with all primitive schemas.)
-    val sortedSubtypes = ctx.subtypes.sorted(SubtypeOrdering).map(_.typeclass.schema)
-    SchemaFor(SchemaHelper.createSafeUnion(sortedSubtypes: _*))
+    val sortedSubtypes = ctx.subtypes.sorted(SubtypeOrdering)
+    val branches = sortedSubtypes.map(_.typeclass.schema)
+    new SchemaFor[T] {
+      override val schema: Schema = SchemaHelper.createSafeUnion(branches: _*)
+
+      // Keep the derived schema without serializing subtype dispatch or converters.
+      private def writeReplace(): AnyRef = SchemaFor[T](schema)
+
+      override private[avro4s] def resolveDefault(value: T, target: Schema): AnyRef = {
+        val index = sortedSubtypes.indexWhere(_.cast.isDefinedAt(value))
+        if (index < 0) throw new org.apache.avro.AvroTypeException("No record branch matches the default")
+        val st = sortedSubtypes(index)
+        val child = SchemaHelper.extractTraitSubschema(branches(index).getFullName, target)
+        st.typeclass.nestedDefault(st.cast(value), child)
+      }
+    }
   }
 
   //
