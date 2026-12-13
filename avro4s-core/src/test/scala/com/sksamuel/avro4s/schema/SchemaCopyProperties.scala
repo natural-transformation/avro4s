@@ -2,6 +2,7 @@ package com.sksamuel.avro4s.schema
 
 import com.sksamuel.avro4s.*
 import com.sksamuel.avro4s.avroutils.SchemaHelper
+import com.sksamuel.avro4s.codecs.DirectDecodeSupport
 import org.apache.avro.Schema
 import org.apache.avro.generic.GenericRecord
 import org.scalacheck.{Gen, Properties}
@@ -28,6 +29,24 @@ object SchemaCopyProperties extends Properties("Schema copies") {
       val person = entry.getValue.asInstanceOf[JList[GenericRecord]].get(0)
       entry.getKey.toString == key && person.get("display_name").toString == display &&
         person.get("street_name").toString == street
+    }
+
+  property("mapped fields keep the supplied values on generic and direct reads and writes") =
+    forAll(text, text) { (display, street) =>
+      val value = User(display, street)
+      val expected = DirectDecodeSupport.rawBytes { out =>
+        out.writeString(display)
+        out.writeString(street)
+      }
+      List(SnakeCase, PascalCase).forall { mapper =>
+        val schema = new Schema.Parser().parse(SchemaFor[User].withFieldMapper(mapper).schema.toString)
+        val writer = Encoder[User]
+        val reader = Decoder[User].strict
+        DirectDecodeSupport.write(writer, schema, value).sameElements(expected) &&
+          DirectDecodeSupport.rawBytes(writer.directWriter(schema).write(value, _)).sameElements(expected) &&
+          DirectDecodeSupport.generic(reader, schema, expected) == value &&
+          DirectDecodeSupport.direct(reader, schema, expected) == value
+      }
     }
 
   property("binary defaults on later union branches survive every transformation") =

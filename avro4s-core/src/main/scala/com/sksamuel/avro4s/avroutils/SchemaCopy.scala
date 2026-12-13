@@ -12,6 +12,27 @@ import scala.jdk.CollectionConverters.*
 
 /** Copy the graph once per transformation. Named references can be shared or recursive. */
 private[avro4s] object SchemaCopy {
+  // Persist the mapping through schema JSON and data-file headers. An Avro
+  // alias would also change how Avro resolves unrelated writer schemas.
+  private val OriginalName = "avro4s.originalName"
+
+  def originalName(field: Schema.Field): String = field.getProp(OriginalName)
+
+  def fieldFor(schema: Schema, name: String): Schema.Field = {
+    val exact = schema.getField(name)
+    if (exact != null && originalName(exact) == null) return exact
+    // A custom mapper can exchange two names. Prefer the recorded source
+    // in that case, falling back to the wire name for an explicitly named field.
+    val fields = schema.getFields
+    var i = 0
+    while (i < fields.size) {
+      val field = fields.get(i)
+      if (name == originalName(field)) return field
+      i += 1
+    }
+    exact
+  }
+
   def apply(root: Schema, mapper: Option[FieldMapper] = None, namespace: Option[String] = None,
             error: Boolean = false): Schema = {
     val copies = new IdentityHashMap[Schema, Schema]()
@@ -30,6 +51,8 @@ private[avro4s] object SchemaCopy {
         val result = Accessor.createField(name(field), child, field.doc(), json, true, field.order())
         field.aliases().asScala.foreach(result.addAlias)
         result.addAllProps(field)
+        if (result.name() != field.name() && originalName(field) == null)
+          result.addProp(OriginalName, field.name())
         result
       }
     }

@@ -31,6 +31,8 @@ trait SchemaFor[T] extends Serializable {
   /**
     * Applies a [[FieldMapper]] to Avro field names, including names from `@AvroName`.
     * Nested record defaults follow the renamed fields. Map keys stay unchanged.
+    * Renamed fields carry the original Avro name in the `avro4s.originalName`
+    * property so derived record codecs can read and write the mapped schema.
     */
   final def withFieldMapper(mapper: FieldMapper): SchemaFor[T] = new SchemaFor[T] {
     private lazy val source = self.schema

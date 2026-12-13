@@ -53,6 +53,39 @@ class SchemaCopyTest extends AnyFunSuite with Matchers {
     checkFields(oldRecord(AvroSchema[Event]), "byName")
   }
 
+  test("a typed decoder reads mapped record defaults after Avro resolves an older writer") {
+    val schema = SchemaFor[Event].withFieldMapper(SnakeCase).schema
+    val row = oldRecord(schema)
+    Decoder[Event].decode(schema)(row) shouldBe Event(1)
+    Decoder[Event].strict.decode(row.getSchema)(row) shouldBe Event(1)
+  }
+
+  test("an old mapped writer with no metadata can be decoded with an explicit mapped reader") {
+    val schema = SchemaFor[User].withFieldMapper(SnakeCase).schema
+    val old = SchemaBuilder.record("User").fields().requiredString("street_name").requiredString("display_name").endRecord()
+    val row = new org.apache.avro.generic.GenericData.Record(old)
+    row.put("display_name", "Ada")
+    row.put("street_name", "Broadway")
+    Decoder[User].decode(schema)(row) shouldBe User("Ada", "Broadway")
+    val bytes = com.sksamuel.avro4s.codecs.DirectDecodeSupport.binaryOf(old, row)
+    val input = AvroInputStream.binary[User].from(bytes).build(old, schema)
+    scala.util.Using.resource(input)(_.iterator.toList) shouldBe List(User("Ada", "Broadway"))
+  }
+
+  test("a custom mapper can exchange two names and survive a second transformation") {
+    val swap = new FieldMapper {
+      override def to(name: String): String = if (name == "displayName") "streetName" else "displayName"
+    }
+    val mapped = SchemaFor[User].withFieldMapper(swap)
+    val user = User("Ada", "Main")
+    for (schema <- List(mapped.schema, mapped.withFieldMapper(SnakeCase).schema)) {
+      val row = Encoder[User].encode(schema)(user).asInstanceOf[GenericRecord]
+      row.get(0).toString shouldBe "Ada"
+      row.get(1).toString shouldBe "Main"
+      Decoder[User].strict.decode(schema)(row) shouldBe user
+    }
+  }
+
   test("a custom converter can supply a default in a different order from the schema") {
     val user = SchemaBuilder.record("User").fields().requiredString("streetName").requiredString("displayName").endRecord()
     given SchemaFor[User] = SchemaFor[User](user, value => {
