@@ -54,6 +54,11 @@ that resolution, decode the original model and migrate those changes explicitly.
 For an `array<null>` writer, the current `Option` decoder can also read
 `List[Option[String]]` with one `None` per element using the writer schema.
 
+For a map of records, use `Map[String, Item]` in both examples and supply
+the original **map** schema for binary input. Each key and written `id`
+is preserved. A new field such as `weight: Double = 0.25` receives its Scala
+default for every value. This also works with the classic reader.
+
 **On avro4s 5.3.0**, the record decoder requires `note` in the schema and the
 `Option` decoder requires a union. Read the old model and convert each list
 in Scala. The same conversion works for data files with `.build`.

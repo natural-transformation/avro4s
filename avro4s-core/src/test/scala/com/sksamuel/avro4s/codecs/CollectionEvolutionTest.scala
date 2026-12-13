@@ -16,6 +16,9 @@ object CollectionEvolutionTest {
   @AvroName("Item") @AvroNamespace("evolution")
   case class ItemV2(id: Int, note: Option[String] = None)
 
+  @AvroName("Item") @AvroNamespace("evolution")
+  case class WithWeight(id: Int, weight: Double = 0.25)
+
   val writer = AvroSchema[List[ItemV1]]
   val reader = AvroSchema[List[ItemV2]]
   val nulls = Schema.createArray(Schema.create(Schema.Type.NULL))
@@ -101,6 +104,28 @@ class CollectionEvolutionTest extends AnyFunSuite with Matchers {
         Using.resource(stream)(_.iterator.next().map((key, value) => key -> value.toDouble))
       widen(AvroInputStream.binary[Map[String, Int]].from(bytes).build(ints, ints)) shouldBe expected
       widen(AvroInputStream.data[Map[String, Int]].from(file).build) shouldBe expected
+    }
+  }
+
+  test("the writer schema reads compact maps of records with an added field in both reader modes") {
+    val values = Map("a" -> ItemV1(1), "b" -> ItemV1(2), "c" -> ItemV1(3))
+    val expected = values.map((key, item) => key -> WithWeight(item.id, 0.25))
+    val oldSchema = AvroSchema[Map[String, ItemV1]]
+    val newSchema = AvroSchema[Map[String, WithWeight]]
+    val bytes = binary(values)
+    val file = data(values)
+    bothReaders { fast =>
+      def resolved(stream: AvroInputStream[Map[String, WithWeight]]): Unit = Using.resource(stream) { s =>
+        if (fast) s.iterator.toList shouldBe List(expected)
+        else expectGuard("Map claims 3")(s.iterator.next())
+      }
+
+      val input = AvroInputStream.binary[Map[String, WithWeight]]
+      val records = AvroInputStream.data[Map[String, WithWeight]]
+      resolved(input.from(bytes).build(oldSchema, newSchema))
+      resolved(records.from(file).buildWithReaderSchema(newSchema))
+      Using.resource(input.from(bytes).build(oldSchema, oldSchema))(_.iterator.toList) shouldBe List(expected)
+      Using.resource(records.from(file).build)(_.iterator.toList) shouldBe List(expected)
     }
   }
 

@@ -4,6 +4,7 @@ import com.sksamuel.avro4s.*
 import org.scalacheck.{Gen, Properties}
 import org.scalacheck.Prop.forAll
 
+import scala.jdk.CollectionConverters.*
 import scala.util.Using
 
 object CollectionEvolutionProperties extends Properties("Collection schema evolution") {
@@ -36,6 +37,22 @@ object CollectionEvolutionProperties extends Properties("Collection schema evolu
 
       widened(AvroInputStream.binary[Map[String, Int]].from(binary(values)).build(schema, schema)) == List(expected) &&
         widened(AvroInputStream.data[Map[String, Int]].from(data(values)).build) == List(expected)
+    }
+
+  property("map entries keep their keys and ids and each old record receives the added default") =
+    forAll { (entries: Map[Int, Int]) =>
+      val schema = AvroSchema[Map[String, ItemV1]]
+      val values = entries.map((key, id) => s"商品$key" -> ItemV1(id))
+      val expected = entries.map((key, id) => s"商品$key" -> WithWeight(id, 0.25))
+      val records = values.map { (key, item) =>
+        key -> DirectDecodeSupport.recordOf(schema.getValueType, "id" -> item.id)
+      }
+      val bytes = DirectDecodeSupport.binaryOf(schema, records.asJava)
+      val input = AvroInputStream.binary[Map[String, WithWeight]].from(bytes).build(schema, schema)
+      val file = data(values, values)
+      Using.resource(input)(_.iterator.toList) == List(expected) &&
+        Using.resource(AvroInputStream.data[Map[String, WithWeight]].from(file).build)(_.iterator.toList) ==
+          List(expected, expected)
     }
 
   property("the writer schema reads each zero-byte null as None without a union tag") =

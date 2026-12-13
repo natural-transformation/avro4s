@@ -7,11 +7,13 @@ the candidate and its migration requirements.
 
 ## Review status
 
-At `master` commit `5298616c`, #27–#43 have merged.
+At `master` commit [`20a1e5f8`](https://github.com/natural-transformation/avro4s/commit/20a1e5f884202004ee76b2b06edd2ed0e7452703),
+#27–#47 have merged.
 The schema-resolution changes in #30 landed before #35, satisfying that
 dependency. The [composite defaults](composite-defaults.md) review uncovered
 two pre-existing codec issues. The [candidate comparison](../benchmarks/results/candidate-5.4.0/README.md)
-measures the merged code, including both fixes, against 5.3.0.
+measures `5298616c`, including both fixes, against 5.3.0. It predates the
+additional changes in the [release audit](#release-audit-after-44).
 
 | PR | Area | Decision |
 | --- | --- | --- |
@@ -28,9 +30,38 @@ measures the merged code, including both fixes, against 5.3.0.
 | [#37](https://github.com/natural-transformation/avro4s/pull/37) | Test compilation | Share repeated test derivations, preserving all inputs and assertions. Retain the 3 GB heap allowance. |
 | [#38](https://github.com/natural-transformation/avro4s/pull/38) | UUIDs and benchmark fixtures | Write into the reserved byte array. Keep the unboxed writer macro experimental. Measure repeated references and restore legacy JMH fixtures. |
 | [#39](https://github.com/natural-transformation/avro4s/pull/39) | Array and map schema evolution | Until Avro fixes [AVRO-4361](https://issues.apache.org/jira/browse/AVRO-4361), use the writer schema for affected records, nullable elements and floating-point promotions. Widen numbers explicitly. Keep bounds checks enabled. |
+| [#40](https://github.com/natural-transformation/avro4s/pull/40) | Release notes | Link each compatibility change to its migration guidance. |
 | [#41](https://github.com/natural-transformation/avro4s/pull/41) | Post-merge measurements | Compare #25 with #26 already included. Keep Java 21 as the build baseline. The 11-case comparison does not justify switching JDKs for speed. |
 | [#42](https://github.com/natural-transformation/avro4s/pull/42) | Optional narrow numbers | Use Avro ints for present optional bytes and shorts. Preserve scalar representations and custom encoders. |
 | [#43](https://github.com/natural-transformation/avro4s/pull/43) | Transient fields | Report invalid transient parameters in both decoding modes. Keep explicit defaults opt-in. |
+| [#44](https://github.com/natural-transformation/avro4s/pull/44) | Release checks | Read 5.3.0 data and measure the merged candidate in both benchmark orders. |
+
+## Release audit after #44
+
+The fixes in #45–#47 landed by `20a1e5f8`. At that revision, #48, #49,
+#51 and #52 were still under review. Merge #50 last and check the linked
+PRs against the release commit before tagging. Recheck the merged build
+with 5.3.0 clients and data. Benchmark smoke tests check that fixtures run.
+Use new measurements for any performance claim about the updated candidate.
+
+| PR | Symptom | Regression check |
+| --- | --- | --- |
+| [#45](https://github.com/natural-transformation/avro4s/pull/45) | A map with distinct keys that encode to identical text can overstate its block length. | Compare against the generic writer and read the following value across the eight-entry boundary. |
+| [#46](https://github.com/natural-transformation/avro4s/pull/46) | A missing timestamp receives the wrong unit, dates wrap, or a present optional millisecond time fails to write. | Resolve old records with microsecond and nanosecond defaults, check day limits and read both optional branches. |
+| [#47](https://github.com/natural-transformation/avro4s/pull/47) | A client compiled against 5.3.0 can fail on JSON stream copy or lose a field decoder method. | Exercise the old JVM signatures, two-field extractor and copies with explicit and inferred readers. |
+| [#48](https://github.com/natural-transformation/avro4s/pull/48) | An `Either` value can change sides, take a default or fail on a narrow integer write. | Check boxed narrow numbers and raw byte arrays. Compare generic and direct codecs to independent union tags, including dates beside a custom long schema. |
+| [#49](https://github.com/natural-transformation/avro4s/pull/49) | A field mapper loses nested values and defaults, or schema copies lose metadata. | Resolve old records with overlapping union alternatives and mapped float defaults. Check typed codecs, field order, aliases, logical types and recursive references. |
+| [#51](https://github.com/natural-transformation/avro4s/pull/51) | Prepared enum functions can fail Java serialization. | Copy derived and explicit functions and direct codecs before and after use. Verify ordinals and lazy custom subtype preparation. |
+| [#52](https://github.com/natural-transformation/avro4s/pull/52) | Derived schemas with small long or float defaults compare unequal to parsed schemas. | Check schema equality and decode old records with both schemas, including nested defaults and floating-point edge cases. |
+
+**Upstream issue.** [AVRO-4361](https://issues.apache.org/jira/browse/AVRO-4361)
+affects Avro 1.12.2. Track the proposed fix in
+[apache/avro#4047](https://github.com/apache/avro/pull/4047).
+[#50](https://github.com/natural-transformation/avro4s/pull/50)
+verifies that the [writer-schema workaround](array-promotion.md)
+also covers maps whose value records gain fields. Test both reader modes with
+compact data, preserve map keys and check that truncated inputs still fail.
+Do not disable collection size checks to make valid input pass.
 
 ## Property tests
 
@@ -86,9 +117,9 @@ exclude changes from #27 onward.
 - Keep the original experimental worktree and its local handoff archive.
   They contain uncommitted source, patches and measurements. Only reviewed
   code, decision records and reproducible evidence belong in the repository.
-- The [master workflow after #43](https://github.com/natural-transformation/avro4s/actions/runs/49096363248)
+- The [master workflow after #44](https://github.com/natural-transformation/avro4s/actions/runs/49099046346)
   passed Java 21 and 25 validation and published the signed 5.4.0 snapshot
-  for `5298616c`. Verify final release publication separately on Maven Central.
+  for `be96683c`. Verify final release publication separately on Maven Central.
 - Keep upstream-dependent build replacements and the compatibility work
   reserved for a future major version on the [maintenance list](PENDING_WORK.md).
   They are outside this release's codec changes.
