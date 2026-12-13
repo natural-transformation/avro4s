@@ -49,6 +49,30 @@ object SchemaCopyProperties extends Properties("Schema copies") {
       }
     }
 
+  private val payment = SchemaFor[Payment].withFieldMapper(SnakeCase)
+  property("mapped sealed defaults choose their named sibling regardless of its position") =
+    forAll(text) { number =>
+      List[Payment](GiftCard(number), RequiredCard(number)).forall { value =>
+        val default = payment.convertedDefault(value, payment.schema).asInstanceOf[CustomUnionDefault]
+        default.value.get("card_number") == number && !default.value.containsKey("cardNumber")
+      }
+    }
+
+  private val readings = SchemaFor[Map[String, List[Option[Reading]]]].withFieldMapper(SnakeCase)
+  property("mapped child defaults preserve typed records and numeric leaves through maps, lists and options") =
+    forAll(text, Gen.choose(Int.MinValue, Int.MaxValue), Gen.choose(Int.MinValue, Int.MaxValue)) { (key, n, bits) =>
+      val ratio = java.lang.Float.intBitsToFloat(bits)
+      val entries = Map(key -> List(Some(Reading(n.toLong, ratio)), None))
+      val result = readings.convertedDefault(entries, readings.schema).asInstanceOf[JMap[String, JList[AnyRef]]]
+      val row = result.get(key)
+      val record = row.get(0).asInstanceOf[CustomUnionDefault]
+      val count = record.value.get("sample_count")
+      val sample = record.value.get("sample_ratio")
+      count.isInstanceOf[Long] && count == n.toLong && sample.isInstanceOf[Float] &&
+        java.lang.Float.floatToRawIntBits(sample.asInstanceOf[Float]) == bits &&
+        row.get(1) == org.apache.avro.JsonProperties.NULL_VALUE
+    }
+
   property("binary defaults on later union branches survive every transformation") =
     forAll { (bytes: Array[Byte]) =>
       val union = Schema.createUnion(Schema.create(Schema.Type.NULL), Schema.create(Schema.Type.BYTES))

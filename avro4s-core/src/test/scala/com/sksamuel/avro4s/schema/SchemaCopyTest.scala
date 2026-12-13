@@ -16,6 +16,16 @@ object SchemaCopyTest {
                    users: List[User] = List(User("Grace", "B")),
                    byName: Map[String, Option[User]] = Map("mapKey" -> Some(User("Lin", "C")), "nullKey" -> None))
 
+  sealed trait Payment
+  case class Cash(note: String = "") extends Payment
+  case class GiftCard(cardNumber: String = "0000") extends Payment
+  case class RequiredCard(cardNumber: String) extends Payment
+  case class Order(id: Int, payment: Payment = GiftCard("4111"))
+  case class RequiredOrder(id: Int, payment: Payment = RequiredCard("4111"))
+
+  case class Reading(sampleCount: Long, sampleRatio: Float)
+  case class Batch(id: Int, reading: Reading = Reading(1L, 123.458f))
+
   // Resolve the schema's actual defaults with Avro after a JSON round trip.
   // Scala-level defaults could otherwise hide a missing or misnamed field.
   def oldRecord(schema: Schema): GenericRecord = {
@@ -51,6 +61,41 @@ class SchemaCopyTest extends AnyFunSuite with Matchers {
   test("a mapped child used while deriving a parent keeps typed defaults and Avro names") {
     given SchemaFor[User] = SchemaFor.derived[User].withFieldMapper(SnakeCase)
     checkFields(oldRecord(AvroSchema[Event]), "byName")
+  }
+
+  test("a mapped union default keeps its supplied field when an earlier sibling accepts any object") {
+    given SchemaFor[Payment] = SchemaFor.derived[Payment].withFieldMapper(SnakeCase)
+    val payment = oldRecord(AvroSchema[Order]).get("payment").asInstanceOf[GenericRecord]
+    payment.getSchema.getName shouldBe "GiftCard"
+    payment.get("card_number").toString shouldBe "4111"
+  }
+
+  test("a mapped union default supplies a required field even when an earlier sibling has only defaults") {
+    given SchemaFor[Payment] = SchemaFor.derived[Payment].withFieldMapper(SnakeCase)
+    val payment = oldRecord(AvroSchema[RequiredOrder]).get("payment").asInstanceOf[GenericRecord]
+    payment.getSchema.getName shouldBe "RequiredCard"
+    payment.get("card_number").toString shouldBe "4111"
+  }
+
+  test("a mapped child keeps the printed float default without binary widening") {
+    given SchemaFor[Reading] = SchemaFor.derived[Reading].withFieldMapper(SnakeCase)
+    val schema = AvroSchema[Batch]
+    val json = org.apache.avro.util.internal.Accessor.defaultValue(schema.getField("reading"))
+    json.get("sample_ratio").asText() shouldBe "123.458"
+    val reading = oldRecord(schema).get("reading").asInstanceOf[GenericRecord]
+    reading.get("sample_ratio") shouldBe Float.box(123.458f)
+    reading.get("sample_count") shouldBe Long.box(1L)
+  }
+
+  test("a mapped untagged converter under a union leaves its source map and values intact") {
+    val schema = Schema.createUnion(Schema.create(Schema.Type.NULL), AvroSchema[Reading])
+    val original = java.util.Map.of("sampleCount", Long.box(3L), "sampleRatio", Float.box(123.458f))
+    val converter = SchemaFor[Reading](schema, _ => original).withFieldMapper(SnakeCase).defaultValueConverter.get
+    val mapped = converter(Reading(3L, 123.458f)).asInstanceOf[java.util.Map[String, Any]]
+    mapped.get("sample_ratio") shouldBe a [java.lang.Float]
+    mapped.get("sample_count") shouldBe a [java.lang.Long]
+    original.containsKey("sampleRatio") shouldBe true
+    original.containsKey("sample_ratio") shouldBe false
   }
 
   test("a typed decoder reads mapped record defaults after Avro resolves an older writer") {

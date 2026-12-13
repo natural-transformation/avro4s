@@ -3,11 +3,11 @@ package com.sksamuel.avro4s.avroutils
 import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.databind.node.JsonNodeFactory
 import com.sksamuel.avro4s.{CustomUnionDefault, FieldMapper}
-import org.apache.avro.Schema
+import org.apache.avro.{AvroTypeException, Schema}
 import org.apache.avro.Schema.Type
 import org.apache.avro.util.internal.{Accessor, JacksonUtils}
 
-import java.util.IdentityHashMap
+import java.util.{ArrayList, IdentityHashMap, LinkedHashMap}
 import scala.jdk.CollectionConverters.*
 
 /** Copy the graph once per transformation. Named references can be shared or recursive. */
@@ -91,17 +91,45 @@ private[avro4s] object SchemaCopy {
     copy(root)
   }
 
-  // A mapped SchemaFor can be used as a child of a derived field. Keep the
-  // union marker for branch ordering while remapping its record contents.
-  def mapValue(source: Schema, value: AnyRef, mapper: FieldMapper): AnyRef = {
-    def mapped(v: AnyRef): AnyRef =
-      JacksonUtils.toObject(mapDefault(source, JacksonUtils.toJsonNode(v), f => mapper.to(f.name())))
+  // A mapped child supplies typed defaults before Avro stores the field JSON.
+  // Copy the containers directly so Float, bytes and nested union markers survive.
+  def mapValue(source: Schema, value: AnyRef, mapper: FieldMapper): AnyRef =
     value match {
       case record: CustomUnionDefault =>
-        record.copy(value = mapped(record.value).asInstanceOf[java.util.Map[String, Any]])
-      case _: java.util.Map[?, ?] | _: java.util.Collection[?] => mapped(value)
+        // A sibling with defaults on every field accepts any JSON object.
+        // The Scala value already identifies the intended record.
+        val branch = if (!source.isUnion) source else {
+          val records = source.getTypes.asScala.filter(_.getType == Type.RECORD)
+          records.find(_.getFullName == record.className).orElse(records.find(_.getName == record.className))
+            .getOrElse(throw new AvroTypeException(s"No record branch matches default ${record.className}"))
+        }
+        record.copy(value = mapEntries(branch, record.value, mapper))
+      case _: java.util.Map[?, ?] | _: java.util.Collection[?] if source.isUnion =>
+        // Untagged custom converters still use Avro's default matching rules.
+        val json = JacksonUtils.toJsonNode(value)
+        source.getTypes.asScala.find(_.isValidDefault(json)).map(mapValue(_, value, mapper)).getOrElse(value)
+      case entries: java.util.Map[?, ?] if source.getType == Type.MAP || source.getType == Type.RECORD =>
+        mapEntries(source, entries, mapper)
+      case items: java.util.Collection[?] if source.getType == Type.ARRAY =>
+        val result = new ArrayList[AnyRef](items.size())
+        items.asScala.foreach(item => result.add(mapValue(source.getElementType, item.asInstanceOf[AnyRef], mapper)))
+        result
       case _ => value
     }
+
+  private def mapEntries(source: Schema, entries: java.util.Map[?, ?], mapper: FieldMapper): java.util.Map[String, Any] = {
+    val result = new LinkedHashMap[String, Any]()
+    entries.entrySet().asScala.foreach { entry =>
+      val key = entry.getKey.toString
+      val value = entry.getValue.asInstanceOf[AnyRef]
+      if (source.getType == Type.MAP) result.put(key, mapValue(source.getValueType, value, mapper))
+      else {
+        val field = source.getField(key)
+        if (field == null) result.put(key, value)
+        else result.put(mapper.to(key), mapValue(field.schema(), value, mapper))
+      }
+    }
+    result
   }
 
   private def mapDefault(schema: Schema, node: JsonNode, name: Schema.Field => String): JsonNode =
