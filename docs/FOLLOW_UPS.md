@@ -7,15 +7,11 @@ the candidate and its migration requirements.
 
 ## Review status
 
-At `master` commit `71053b77`, #27–#42 have merged.
+At `master` commit `5298616c`, #27–#43 have merged.
 The schema-resolution changes in #30 landed before #35, satisfying that
 dependency. The [composite defaults](composite-defaults.md) review uncovered
 two pre-existing codec issues. The [candidate comparison](../benchmarks/results/candidate-5.4.0/README.md)
-uses the #43 revision based on that commit. Check the measured tree
-against the merge result before release.
-
-Check each PR's CI and approvals before merging. Recheck the combined tree
-after changes to common schema and stream code.
+measures the merged code, including both fixes, against 5.3.0.
 
 | PR | Area | Decision |
 | --- | --- | --- |
@@ -90,13 +86,9 @@ exclude changes from #27 onward.
 - Keep the original experimental worktree and its local handoff archive.
   They contain uncommitted source, patches and measurements. Only reviewed
   code, decision records and reproducible evidence belong in the repository.
-- The [master workflow after #31](https://github.com/natural-transformation/avro4s/actions/runs/49083302006)
-  completed validation, signing and snapshot publishing. The
-  [post-#42 run](https://github.com/natural-transformation/avro4s/actions/runs/49089100376)
-  skipped publication after Maven Central rate-limited the Java 21 job.
-  Verify the [master workflow](https://github.com/natural-transformation/avro4s/actions/workflows/master.yml)
-  on the merged release commit. Snapshot publication is separate from
-  a final release.
+- The [master workflow after #43](https://github.com/natural-transformation/avro4s/actions/runs/49096363248)
+  passed Java 21 and 25 validation and published the signed 5.4.0 snapshot
+  for `5298616c`. Verify final release publication separately on Maven Central.
 - Keep upstream-dependent build replacements and the compatibility work
   reserved for a future major version on the [maintenance list](PENDING_WORK.md).
   They are outside this release's codec changes.

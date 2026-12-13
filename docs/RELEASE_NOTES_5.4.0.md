@@ -1,8 +1,7 @@
 # avro4s 5.4.0 release candidate
 
-These draft notes cover `master` through `71053b77`, including
-[#42](https://github.com/natural-transformation/avro4s/pull/42), and the
-transient-field fix in [#43](https://github.com/natural-transformation/avro4s/pull/43).
+These notes cover the changes merged into `master` through
+[`5298616c`](https://github.com/natural-transformation/avro4s/commit/5298616c841a29d34195a08a007eec8055531f3b).
 The [review checklist](FOLLOW_UPS.md) links to each change.
 Version 5.4.0 has not been tagged.
 
@@ -53,7 +52,7 @@ to use Avro resolution.
   from hiding a written record. Recompile derived decoders to check the
   declared Scala field type. For required fields, declare a Scala default
   and use `@AvroTransient(useDefault = true)`. See the
-  [transient field guide](https://github.com/natural-transformation/avro4s/blob/3ac1498796c0df64e56805cf8c4a7ad70f259f51/docs/strict-decoding.md#transient-fields).
+  [transient field guide](strict-decoding.md#transient-fields).
 - **Upgrade warning for [composite defaults](composite-defaults.md#upgrading-from-530).**
   Six default patterns accepted by 5.3.0 can now fail at startup, even when
   writers always supply the field. Check renamed record defaults with
