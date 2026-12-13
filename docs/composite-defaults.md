@@ -13,6 +13,13 @@ Nested values respect explicit `SchemaFor` default converters, derived enum
 symbols and [decimal storage](decimal-defaults.md). An enum case with fields
 cannot be represented by a symbol.
 
+A derived schema with a small `Long` or a `Float` default could compare
+unequal to a schema parsed from its own JSON. That made binary readers
+take the schema resolution path even when the fields matched. Derived
+record fields now use the same numeric representation as Avro's JSON
+parser, including inside collection defaults. Union selection still uses
+the original Scala type. No data migration is needed.
+
 ## Upgrading from 5.3.0
 
 **Schema derivation can now fail at startup even if every writer supplies
