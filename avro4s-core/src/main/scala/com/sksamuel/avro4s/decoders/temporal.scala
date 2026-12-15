@@ -2,7 +2,7 @@ package com.sksamuel.avro4s.decoders
 
 import com.sksamuel.avro4s.avroutils.IsoOffsetDateTime
 import com.sksamuel.avro4s.schemas.{NanosOfTheDayLogicalType, TimestampNanosLogicalType}
-import com.sksamuel.avro4s.{Avro4sConfigurationException, Decoder, SchemaFor}
+import com.sksamuel.avro4s.{Avro4sConfigurationException, Avro4sDecodingException, Decoder, SchemaFor}
 import com.sksamuel.avro4s.DirectReader
 import org.apache.avro.LogicalTypes.{TimeMicros, TimeMillis, TimestampMicros, TimestampMillis}
 import org.apache.avro.Schema
@@ -111,7 +111,7 @@ private abstract class TemporalWithLogicalTypeDecoder[T] extends Decoder[T] {
       case _ if TimestampNanosLogicalType.matches(schema) => {
         case l: Long => ofEpochSeconds(l / 1000000000, l % 1000000000)
         case other =>
-          throw new Avro4sConfigurationException(s"Unsupported type for timestamp nanos ${other.getClass.getName}")
+          throw new Avro4sDecodingException(s"Expected a long for timestamp nanos, received $other", other)
       }
 
       case _ => throw new Avro4sConfigurationException(s"Unsupported logical type for temporal: ${schema}")

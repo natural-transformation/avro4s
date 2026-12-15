@@ -158,10 +158,9 @@ object SchemaHelper {
   // Narrow values normally use their own int branch. A reversed pair of
   // plain built-in numbers still uses Avro's box-based branch selection.
   // Never borrow a logical int (for example date) from the other side.
-  private[avro4s] def narrowEitherSchema(own: Schema, other: Schema, otherIsLong: Boolean): Schema =
-    if (otherIsLong && own.getType == Schema.Type.LONG && other.getType == Schema.Type.INT &&
-        own.getProp("logicalType") == null && other.getProp("logicalType") == null) other
-    else own
+  private[avro4s] def reversedIntLong(int: Schema, long: Schema): Boolean =
+    int.getType == Schema.Type.LONG && long.getType == Schema.Type.INT &&
+      int.getProp("logicalType") == null && long.getProp("logicalType") == null
 
   /**
     * Requires a UNION schema and will attempt to find a subschema that

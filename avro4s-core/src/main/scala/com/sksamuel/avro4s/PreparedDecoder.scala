@@ -2,6 +2,14 @@ package com.sksamuel.avro4s
 
 import org.apache.avro.Schema
 
+/** Rebuild non-serializable state as in [[PreparedEncodeFunction]]. */
+private[avro4s] final class PreparedDecodeFunction[T](owner: Decoder[T], schema: Schema,
+                                                     @transient private val decode: Any => T)
+  extends (Any => T) with Serializable {
+  override def apply(value: Any): T = decode(value)
+  private def readResolve(): AnyRef = owner.decode(schema)
+}
+
 /**
   * A [[Decoder]] that prepares `decoder` once per policy for one schema instance, and returns
   * that function whenever it is asked for exactly this instance. Any other schema is prepared
@@ -17,18 +25,29 @@ import org.apache.avro.Schema
   */
 private[avro4s] final class PreparedDecoder[T](decoder: Decoder[T], schema: Schema) extends Decoder[T] {
   @transient private lazy val prepared: Any => T = decoder.decode(schema)
+  @transient private lazy val preparedChecked: Any => T = decoder.decode(schema)
   @transient private lazy val preparedStrict: Any => T = decoder.decode(schema)
   @transient private lazy val preparedDirect: DirectReader[T] = decoder.directReader(schema)
+  @transient private lazy val preparedDirectChecked: DirectReader[T] = decoder.directReader(schema)
   @transient private lazy val preparedDirectStrict: DirectReader[T] = decoder.directReader(schema)
 
   override def decode(other: Schema): Any => T =
     if (other ne schema) decoder.decode(other)
-    else if (StrictDecoding.enabled) preparedStrict else prepared
+    else StrictDecoding.current match {
+      case DecodingPolicy.Strict => preparedStrict
+      case DecodingPolicy.RejectConfigurationErrors => preparedChecked
+      case DecodingPolicy.Compatible => prepared
+    }
 
   override def directReader(other: Schema): DirectReader[T] =
     if (other ne schema) decoder.directReader(other)
-    else if (StrictDecoding.enabled) preparedDirectStrict else preparedDirect
+    else StrictDecoding.current match {
+      case DecodingPolicy.Strict => preparedDirectStrict
+      case DecodingPolicy.RejectConfigurationErrors => preparedDirectChecked
+      case DecodingPolicy.Compatible => preparedDirect
+    }
 
   override private[avro4s] def absentValue: Option[() => T] = decoder.absentValue
+  override private[avro4s] def isUnionDecoder: Boolean = decoder.isUnionDecoder
   override private[avro4s] def isOptionDecoder: Boolean = decoder.isOptionDecoder
 }

@@ -6,6 +6,9 @@ import org.apache.avro.Schema
 
 trait PrimitiveDecoders {
 
+  private def numberType(schema: Schema): Schema.Type =
+    if (schema.isUnion) FieldSchemas.withoutNulls(schema).getType else schema.getType
+
   given Decoder[Byte] = new StrictNullCheckingDecoder[Byte]("BYTE") {
     override def decode(value: Any): Byte = value match {
       case b: Byte => b
@@ -60,6 +63,15 @@ trait PrimitiveDecoders {
   }
 
   given Decoder[Double] = new BoxReusingDecoder[Double](classOf[java.lang.Double]) {
+    // With no resolving reader Avro returns the writer's numeric box. Only
+    // widen a value of the declared type, keeping malformed data detectable.
+    override def decode(schema: Schema): Any => Double = numberType(schema) match {
+      case Schema.Type.INT => { case n: Int => n.toDouble; case value => decode(value) }
+      case Schema.Type.LONG => { case n: Long => n.toDouble; case value => decode(value) }
+      case Schema.Type.FLOAT => { case n: Float => n.toDouble; case value => decode(value) }
+      case _ => super.decode(schema)
+    }
+
     override def decode(value: Any): Double = value match {
       case d: Double => d
       case d: java.lang.Double => d
@@ -71,6 +83,12 @@ trait PrimitiveDecoders {
   }
 
   given Decoder[Float] = new BoxReusingDecoder[Float](classOf[java.lang.Float]) {
+    override def decode(schema: Schema): Any => Float = numberType(schema) match {
+      case Schema.Type.INT => { case n: Int => n.toFloat; case value => decode(value) }
+      case Schema.Type.LONG => { case n: Long => n.toFloat; case value => decode(value) }
+      case _ => super.decode(schema)
+    }
+
     override def decode(value: Any): Float = value match {
       case f: Float => f
       case f: java.lang.Float => f

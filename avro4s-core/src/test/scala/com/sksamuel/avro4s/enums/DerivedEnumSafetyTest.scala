@@ -18,6 +18,10 @@ object DerivedEnumSafetyTest {
     case Circle(radius: Int)
     case Square(side: Int)
   }
+  @AvroUnion enum Geometry {
+    case Circle(radius: Int)
+    case Square(side: Int)
+  }
   enum Planet(val mass: Double) {
     case Earth extends Planet(1.0)
     case Mars extends Planet(0.107)
@@ -39,6 +43,18 @@ object DerivedEnumSafetyTest {
 
 class DerivedEnumSafetyTest extends AnyFunSuite with Matchers {
   import DerivedEnumSafetyTest.*
+
+  test("an opt-in union of records carries the fields of every enum case") {
+    val schema = AvroSchema[Geometry]
+    schema.isUnion shouldBe true
+    val shapes = List(Geometry.Circle(9), Geometry.Square(7))
+    val bytes = new ByteArrayOutputStream()
+    Using.resource(AvroOutputStream.data[Geometry].to(bytes).build())(_.write(shapes))
+    Using.resource(AvroInputStream.data[Geometry].from(bytes.toByteArray).build)(_.iterator.toList) shouldBe shapes
+    val read = Decoder[Geometry].strict.decode(schema)
+    val write = Encoder[Geometry].encode(schema)
+    shapes.foreach(shape => read(write(shape)) shouldBe shape)
+  }
 
   test("a derived symbol cannot silently discard a case argument") {
     val schema = AvroSchema[Shape]

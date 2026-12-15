@@ -77,6 +77,14 @@ class NumericArrayPromotionTest extends AnyFunSuite with Matchers {
     writerValues[List[Float]](floats, floatValues).foreach(_.map(_.toDouble) shouldBe List(1.0, 2.0, 3.0))
   }
 
+  test("a wider Scala target accepts all five floating-point promotions using the actual writer schema") {
+    for ((schema, values) <- List(ints -> intValues, longs -> longValues)) {
+      writerValues[List[Float]](schema, values).foreach(_ shouldBe List(1.0f, 2.0f, 3.0f))
+      writerValues[List[Double]](schema, values).foreach(_ shouldBe List(1.0, 2.0, 3.0))
+    }
+    writerValues[List[Double]](floats, floatValues).foreach(_ shouldBe List(1.0, 2.0, 3.0))
+  }
+
   test("explicit widening runs after the caller's existing decoder transformations") {
     val transformed = Decoder[List[Int]].map(_.map(_ + 10))
     writerValues[List[Int]](ints, intValues)(using transformed).foreach(

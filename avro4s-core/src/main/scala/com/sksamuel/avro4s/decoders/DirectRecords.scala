@@ -16,8 +16,8 @@ import scala.util.control.NonFatal
   *
   * Failure rules, the same as [[RecordDecoder]] on a generic record:
   *  - a field whose conversion fails takes the parameter default when there is one, unless a
-  *    record inside it lacks a required field (see [[MissingFieldException]]), or an enum inside it
-  *    does not fit the data (see [[UnfitEnumException]]);
+  *    record inside it lacks a required field (see [[MissingFieldException]]), an enum
+  *    does not fit the data, or the selected policy rejects the failure;
   *  - a parameter without a field in the schema takes its default, or what its type has for an
   *    absent value. Without those, that is a failure;
   *  - otherwise the failure of the first failing parameter (in parameter order) is thrown,
@@ -201,7 +201,7 @@ private[decoders] object DirectRecords {
 
 /** What the record reader does after the value of a field failed to convert. */
 private[decoders] final class RecordFailures[T](ctx: CaseClass[Decoder, T], schema: Schema) extends Serializable {
-  private val strict = StrictDecoding.enabled
+  private val policy = StrictDecoding.current
 
   /**
     * The default that replaces the failed value of parameter `i`. Without a default, the
@@ -214,7 +214,7 @@ private[decoders] final class RecordFailures[T](ctx: CaseClass[Decoder, T], sche
       // A default must not hide these, see SchemaFieldDecoder.tryDecode.
       case _: (MissingFieldException | UnfitEnumException) => throw failure
       case error if !NonFatal(error) => throw failure
-      case _ if strict || StrictDecoding.enabled => throw failure
+      case error if policy.rejects(error) || StrictDecoding.current.rejects(error) => throw failure
       case _ => DirectReader.guard(defaults(i).evaluate()).getOrElse(throw failure)
     }
 

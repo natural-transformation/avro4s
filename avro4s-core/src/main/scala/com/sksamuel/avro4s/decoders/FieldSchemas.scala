@@ -27,13 +27,89 @@ private[avro4s] object FieldSchemas {
     * True when both schemas give the numbers in a value a meaning, and not the same one: timestamps
     * in milliseconds and in microseconds, or decimals with different scales.
     */
-  def unitsDiffer(a: Schema, b: Schema): Boolean = differ(a, b) { (x, y) =>
+  private def unitsDiffer(x: Schema, y: Schema): Boolean =
     logicalTypeName(x) != null && logicalTypeName(y) != null &&
       (unit(x) != unit(y) || scale(x) != scale(y))
+
+  /**
+    * A raw datum still has the writer's scale, time unit or numeric type, but the prepared
+    * schema determines the Scala side of an Either and the order of enum cases.
+    * Keep that layout, replacing only the affected leaves. Nested records
+    * carry their own schemas and apply this rule to their fields in turn.
+    */
+  final class RawField(written: Schema, prepared: Schema) {
+    private var changedUnits = false
+    private val adjusted = adaptSchema(written, prepared)
+    val schema: Schema = if ((adjusted eq prepared) && typesDiffer(written, prepared)) written else adjusted
+    def requiresWriterUnits: Boolean = changedUnits
+
+    private def adaptSchema(written: Schema, prepared: Schema): Schema = {
+      def copyProps(result: Schema): Schema = {
+        result.addAllProps(prepared)
+        result
+      }
+
+      if (written eq prepared) prepared
+      else if (written.isUnion || prepared.isUnion) {
+        val sources = notNull(written)
+        val targets = notNull(prepared)
+        lazy val unmatchedSources = sources.filterNot(s => targets.exists(_.getFullName == s.getFullName))
+        lazy val unmatchedTargets = targets.filterNot(t => sources.exists(_.getFullName == t.getFullName))
+
+        def adapt(target: Schema): Schema = {
+          if (target.getType == Schema.Type.NULL) return target
+          val source = if (sources.size == 1 && targets.size == 1) sources.headOption
+          else sources.find(_.getFullName == target.getFullName).orElse {
+            // A decimal can change storage, or time-millis can become time-micros.
+            // Never borrow a branch that already matches another alternative.
+            unmatchedSources.filter(compatibleAlternative(_, target)) match {
+              case Nil => None
+              case List(s) if unmatchedTargets.count(compatibleAlternative(s, _)) == 1 => Some(s)
+              case _ => throw new Avro4sConfigurationException(s"Ambiguous union branches in $written for $prepared")
+            }
+          }
+          source.fold(target)(adaptSchema(_, target))
+        }
+
+        if (!prepared.isUnion) adapt(prepared)
+        else {
+          val branches = prepared.getTypes.asScala
+          val updated = branches.map(adapt)
+          if (branches.indices.forall(i => branches(i) eq updated(i))) prepared
+          else copyProps(Schema.createUnion(updated.asJava))
+        }
+      } else if (bothAre(Schema.Type.ARRAY, written, prepared)) {
+        val element = adaptSchema(written.getElementType, prepared.getElementType)
+        if (element eq prepared.getElementType) prepared else copyProps(Schema.createArray(element))
+      } else if (bothAre(Schema.Type.MAP, written, prepared)) {
+        val value = adaptSchema(written.getValueType, prepared.getValueType)
+        if (value eq prepared.getValueType) prepared else copyProps(Schema.createMap(value))
+      } else if (unitsDiffer(written, prepared)) {
+        changedUnits = true
+        written
+      } else if (written.getFullName != prepared.getFullName && compatibleAlternative(written, prepared)) written
+      else prepared
+    }
   }
 
-  /** True when the values have different types: decimals as bytes and as fixed, for example. */
-  def typesDiffer(a: Schema, b: Schema): Boolean = differ(a, b)(_.getType != _.getType)
+  private def compatibleAlternative(a: Schema, b: Schema): Boolean = {
+    def family(s: Schema): String = logicalTypeName(s) match {
+      case "time-millis" | "time-micros" | "nanos-of-the-day" => "time"
+      case name => name
+    }
+    // Decimal text is safe only when the target explicitly requests a decimal.
+    // Binding arbitrary decimal bytes to a String could silently produce UTF-8.
+    if (a.getType == Schema.Type.STRING && b.getLogicalType.isInstanceOf[LogicalTypes.Decimal]) true
+    else if (logicalTypeName(a) != null || logicalTypeName(b) != null)
+      family(a) == family(b)
+    else {
+      import Schema.Type.*
+      (a.getType, b.getType) match {
+        case (INT, LONG | FLOAT | DOUBLE) | (LONG, FLOAT | DOUBLE) | (FLOAT, DOUBLE) => true
+        case _ => false
+      }
+    }
+  }
 
   /** `schema` without its null branch, also in the elements of arrays and the values of maps. */
   def withoutNulls(schema: Schema): Schema = schema.getType match {
@@ -136,10 +212,10 @@ private[avro4s] object FieldSchemas {
 
   // Compares two schemas, or the elements of two arrays, or the values of two maps. Records are not
   // taken apart, because their fields are compared when they are decoded.
-  private def differ(a: Schema, b: Schema)(test: (Schema, Schema) => Boolean): Boolean = (notNull(a), notNull(b)) match {
-    case (List(x), List(y)) if bothAre(Schema.Type.ARRAY, x, y) => differ(x.getElementType, y.getElementType)(test)
-    case (List(x), List(y)) if bothAre(Schema.Type.MAP, x, y) => differ(x.getValueType, y.getValueType)(test)
-    case (List(x), List(y)) => test(x, y)
+  private def typesDiffer(a: Schema, b: Schema): Boolean = (notNull(a), notNull(b)) match {
+    case (List(x), List(y)) if bothAre(Schema.Type.ARRAY, x, y) => typesDiffer(x.getElementType, y.getElementType)
+    case (List(x), List(y)) if bothAre(Schema.Type.MAP, x, y) => typesDiffer(x.getValueType, y.getValueType)
+    case (List(x), List(y)) => x.getType != y.getType
     case _ => false
   }
 

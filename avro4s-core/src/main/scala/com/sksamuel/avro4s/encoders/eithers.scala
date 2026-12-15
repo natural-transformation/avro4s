@@ -5,20 +5,24 @@ import com.sksamuel.avro4s.avroutils.SchemaHelper
 import org.apache.avro.Schema
 
 trait EitherEncoders:
-  private def element[T](encoder: Encoder[T], own: Schema, other: Schema, peer: Encoder[?]): Encoder[T] =
-    peer match {
-      case box: BoxEncoder[?] => UnionElement(encoder, SchemaHelper.narrowEitherSchema(own, other, box.isLong))
-      case _ => UnionElement(encoder, own)
+  given eitherEncoder[A, B] (using a: Encoder[A], b: Encoder[B]): Encoder[Either[A, B]] with
+    private def branches(schema: Schema): (Schema, Schema) = {
+      val (left, right) = SchemaHelper.eitherSchemas(schema, a.isUnionEncoder, b.isUnionEncoder)
+      // Built-in plain numbers use the branch of their Avro box in either order.
+      // Prepare both against that branch as well, including checked Long writes.
+      if (a.unionNumber.usesInt && b.unionNumber == Encoder.UnionNumber.Long && SchemaHelper.reversedIntLong(left, right) ||
+          b.unionNumber.usesInt && a.unionNumber == Encoder.UnionNumber.Long && SchemaHelper.reversedIntLong(right, left))
+        (right, left)
+      else (left, right)
     }
 
-  given eitherEncoder[A, B] (using a: Encoder[A], b: Encoder[B]): Encoder[Either[A, B]] with
     override def encode(schema: Schema): Either[A, B] => AnyRef = {
       require(schema.isUnion)
 
-      val (leftSchema, rightSchema) = SchemaHelper.eitherSchemas(schema, a.isUnionEncoder, b.isUnionEncoder)
+      val (leftSchema, rightSchema) = branches(schema)
 
-      val encodeA = element(a, leftSchema, rightSchema, b).encode(leftSchema)
-      val encodeB = element(b, rightSchema, leftSchema, a).encode(rightSchema)
+      val encodeA = UnionElement(a, leftSchema).encode(leftSchema)
+      val encodeB = UnionElement(b, rightSchema).encode(rightSchema)
 
       { value =>
         value match {
@@ -31,8 +35,8 @@ trait EitherEncoders:
     // The same checks and preparation order as encode.
     override def directWriter(schema: Schema): DirectWriter[Either[A, B]] = {
       require(schema.isUnion)
-      val (leftSchema, rightSchema) = SchemaHelper.eitherSchemas(schema, a.isUnionEncoder, b.isUnionEncoder)
-      val left = element(a, leftSchema, rightSchema, b).directWriter(leftSchema)
-      val right = element(b, rightSchema, leftSchema, a).directWriter(rightSchema)
+      val (leftSchema, rightSchema) = branches(schema)
+      val left = UnionElement(a, leftSchema).directWriter(leftSchema)
+      val right = UnionElement(b, rightSchema).directWriter(rightSchema)
       new EitherDirectWriter(this, schema, left, right)
     }

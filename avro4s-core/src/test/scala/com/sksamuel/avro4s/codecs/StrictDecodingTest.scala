@@ -10,6 +10,8 @@ import java.util.UUID
 import java.util.concurrent.{Callable, CyclicBarrier, Executors, TimeUnit}
 
 object StrictDecodingTest {
+  case class Timed(time: java.time.LocalDateTime = java.time.LocalDateTime.MIN)
+  case class Number(value: Double = -1.0)
   val defaultId: UUID = UUID.fromString("00000000-0000-0000-0000-000000000001")
   case class Value(id: UUID = defaultId)
   case class Nested(values: List[Value] = Nil)
@@ -27,6 +29,32 @@ object StrictDecodingTest {
 class StrictDecodingTest extends AnyFunSuite with Matchers {
   import StrictDecodingTest.*
   import DirectDecodeSupport.*
+
+  test("invalid values remain recoverable, while codec configuration errors propagate on both paths") {
+    val time = AvroSchema[java.time.LocalDateTime]
+    val schema = Schema.createRecord("Timed", null, null, false, java.util.List.of(new Schema.Field("time", time)))
+    val row = new GenericData.Record(schema)
+    row.put(0, "bad datum")
+    val decoder = Decoder[Timed]
+    decoder.decode(schema)(row) shouldBe Timed()
+    decoder.withPolicy(DecodingPolicy.RejectConfigurationErrors).decode(schema)(row) shouldBe Timed()
+    intercept[Avro4sDecodingException](decoder.withPolicy(DecodingPolicy.RejectConfigurationErrors).strict.decode(schema)(row))
+    intercept[Avro4sDecodingException](decoder.strict.decode(schema)(row))
+
+    given Decoder[Double] = new Decoder[Double] {
+      def decode(schema: Schema): Any => Double = _ => throw new Avro4sConfigurationException("invalid configuration")
+    }
+    val s = AvroSchema[StrictDecodingTest.Number]
+    val number = new PreparedDecoder(Decoder[StrictDecodingTest.Number], s)
+    val data = rawBytes(_.writeDouble(42.0))
+    val checked = number.withPolicy(DecodingPolicy.RejectConfigurationErrors)
+    for (_ <- 1 to 2) {
+      generic(number, s, data) shouldBe StrictDecodingTest.Number()
+      direct(number, s, data) shouldBe StrictDecodingTest.Number()
+      intercept[Avro4sConfigurationException](generic(checked, s, data))
+      intercept[Avro4sConfigurationException](direct(checked, s, data))
+    }
+  }
 
   private val schema = AvroSchema[Value]
   private val compatible = Decoder[Value]

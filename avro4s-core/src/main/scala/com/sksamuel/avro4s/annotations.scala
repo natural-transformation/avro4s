@@ -11,6 +11,11 @@ trait AvroAliasable extends AvroFieldReflection {
 
 case class AvroNoDefault() extends StaticAnnotation
 
+/** Represent a Scala enum as a union of records so that case parameters survive.
+  * This changes its Avro schema and requires a separate migration for old symbols.
+  */
+case class AvroUnion() extends StaticAnnotation
+
 case class AvroDoc(override val doc: String) extends AvroDocumentable
 
 trait AvroDocumentable extends AvroFieldReflection {
@@ -58,12 +63,9 @@ trait AvroFixable extends AvroFieldReflection {
   * with @AvroName then the name used in the record schema
   * will not be the classname but the annotated value.
   *
-  * This will also have an effect on serialization.
-  * For example, when decoding records into an Either, the
-  * decoder must decide if the value is a Left or a Right.
-  * It usually does this by comparing the name in the record
-  * to the classnames of the either types, but when annotated,
-  * it will compare the name in the record to the annotated value.
+  * For two named alternatives, [[EitherCodec.byName]] uses these schema
+  * names to bind Left and Right. The default 5.x Either codec assigns its
+  * two branch schemas by position, even when their names are reversed.
   *
   */
 case class AvroName(override val name: String) extends AvroNameable

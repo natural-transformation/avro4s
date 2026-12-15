@@ -45,6 +45,7 @@ trait Encoder[T] extends Serializable {
 
   // Only derived sealed-record unions opt into the expanded right side of Either.
   private[avro4s] def isUnionEncoder: Boolean = false
+  private[avro4s] def unionNumber: Encoder.UnionNumber = Encoder.UnionNumber.Other
 
   /**
     * Returns a [[DirectWriter]] that writes values of T straight to an Avro binary
@@ -69,6 +70,7 @@ trait Encoder[T] extends Serializable {
     */
   final def contramap[U](f: U => T): Encoder[U] = new Encoder[U] {
     override private[avro4s] def isUnionEncoder: Boolean = self.isUnionEncoder
+    override private[avro4s] def unionNumber: Encoder.UnionNumber = self.unionNumber
 
     override def encode(schema: Schema): U => AnyRef = {
       val encodeT = self.encode(schema)
@@ -91,6 +93,22 @@ object Encoder
     with TemporalEncoders
     with TupleEncoders
     with MagnoliaDerivedEncoder {
+
+  private[avro4s] enum UnionNumber {
+    case Other, Narrow, Int, Long
+    def usesInt: Boolean = this == Int || this == Narrow
+  }
+
+  /**
+    * Base for a decorator that preserves the delegate's Avro representation.
+    * Override encode and call super.encode to add behavior. The default direct
+    * writer calls the decorated encode function too.
+    */
+  class Delegating[T](underlying: Encoder[T]) extends Encoder[T] {
+    override def encode(schema: Schema): T => AnyRef = underlying.encode(schema)
+    override private[avro4s] def isUnionEncoder: Boolean = underlying.isUnionEncoder
+    override private[avro4s] def unionNumber: UnionNumber = underlying.unionNumber
+  }
 
   /**
     * Returns an [Encoder] that encodes using the supplied function.

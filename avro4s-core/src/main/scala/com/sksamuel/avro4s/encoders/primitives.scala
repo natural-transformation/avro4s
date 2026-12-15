@@ -9,17 +9,36 @@ import java.nio.ByteBuffer
 // See PrimitiveBoxes for why this saves one allocation per value and why it is safe.
 trait PrimitiveEncoders {
   given LongEncoder: Encoder[Long] = new BoxEncoder[Long](PrimitiveBoxes.LongBox, Schema.Type.LONG)
+  /** Reject overflow when a supplied legacy schema stores a Scala Long as an Avro int. */
+  def checkedLong: Encoder[Long] = new Encoder.Delegating[Long](LongEncoder) {
+    override def encode(schema: Schema): Long => AnyRef =
+      if (schema.getType == Schema.Type.INT) value => Int.box(Math.toIntExact(value))
+      else super.encode(schema)
+  }
   given Encoder[Int] = IntEncoder
   // GenericData has no union name for these boxes. Option and Either adapt
   // them to Avro ints without changing the box returned for scalar fields.
   given ShortEncoder: Encoder[Short] = new BoxEncoder[Short](PrimitiveBoxes.ShortBox, null)
   given ByteEncoder: Encoder[Byte] = new BoxEncoder[Byte](PrimitiveBoxes.ByteBox, null)
+  /** Opt in to Avro's boxed Integer representation for scalar int schemas as well as unions. */
+  def shortAsInt: Encoder[Short] = asInt(ShortEncoder)
+  def byteAsInt: Encoder[Byte] = asInt(ByteEncoder)
+
+  // Keep the normal checks for custom schemas. In particular a Short with a
+  // long schema must never write an Integer into a neighboring date branch.
+  private def asInt[T](encoder: Encoder[T]): Encoder[T] = new Encoder[T] {
+    override private[avro4s] def unionNumber: Encoder.UnionNumber = Encoder.UnionNumber.Int
+    override def encode(schema: Schema): T => AnyRef = UnionElement(encoder, schema).encode(schema)
+    override def directWriter(schema: Schema): DirectWriter[T] = UnionElement(encoder, schema).directWriter(schema)
+  }
   given DoubleEncoder: Encoder[Double] = new BoxEncoder[Double](PrimitiveBoxes.DoubleBox, Schema.Type.DOUBLE)
   given FloatEncoder: Encoder[Float] = new BoxEncoder[Float](PrimitiveBoxes.FloatBox, Schema.Type.FLOAT)
   given BooleanEncoder: Encoder[Boolean] = BooleanBoxEncoder
 }
 
 object IntEncoder extends Encoder[Int] {
+  override private[avro4s] def unionNumber: Encoder.UnionNumber = Encoder.UnionNumber.Int
+
   override def encode(schema: Schema): Int => AnyRef = PrimitiveBoxes.IntBox
 
   override def directWriter(schema: Schema): DirectWriter[Int] =
@@ -36,25 +55,25 @@ object IntEncoder extends Encoder[Int] {
 private[avro4s] final class BoxEncoder[T](box: Any => AnyRef, branchType: Schema.Type) extends Encoder[T] {
   private[encoders] def isLong: Boolean = branchType == Schema.Type.LONG
 
-  override def encode(schema: Schema): T => AnyRef = box
+  override private[avro4s] def unionNumber: Encoder.UnionNumber =
+    if (branchType == null) Encoder.UnionNumber.Narrow
+    else if (isLong) Encoder.UnionNumber.Long
+    else Encoder.UnionNumber.Other
 
-  // Only Byte and Short lack a branch name. Keep the existing unboxing
-  // checks, including for unexpected values received through type erasure.
-  private[encoders] def forUnion(element: Schema): Encoder[T] =
-    if (branchType == null && (element.getType == Schema.Type.INT ||
-        (element.isUnion && element.getIndexNamed("int") != null)))
-      new IntValueEncoder[T](value => box(value).asInstanceOf[java.lang.Number].intValue())
-    else this
+  override def encode(schema: Schema): T => AnyRef = box
 
   override def directWriter(schema: Schema): DirectWriter[T] =
     NumberDirectWriter.forSchema(this, box, branchType, schema)
 }
 
 private[encoders] object UnionElement {
-  def apply[T](encoder: Encoder[T], schema: Schema): Encoder[T] = encoder match {
-    case boxed: BoxEncoder[T] => boxed.forUnion(schema)
-    case _ => encoder
-  }
+  // Adapt the result, so contramap and transparent decorators still run.
+  def apply[T](encoder: Encoder[T], schema: Schema): Encoder[T] =
+    if (encoder.unionNumber == Encoder.UnionNumber.Narrow && (schema.getType == Schema.Type.INT ||
+        (schema.isUnion && schema.getIndexNamed("int") != null))) {
+      val encode = encoder.encode(schema)
+      new IntValueEncoder[T](value => encode(value).asInstanceOf[java.lang.Number].intValue())
+    } else encoder
 }
 
 private[avro4s] object BooleanBoxEncoder extends Encoder[Boolean] {

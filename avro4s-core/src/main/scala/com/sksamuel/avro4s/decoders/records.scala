@@ -1,6 +1,6 @@
 package com.sksamuel.avro4s.decoders
 
-import com.sksamuel.avro4s.{StrictDecoding, UnfitEnumException}
+import com.sksamuel.avro4s.{Avro4sConfigurationException, StrictDecoding, UnfitEnumException}
 
 import com.sksamuel.avro4s.avroutils.SchemaCopy
 import com.sksamuel.avro4s.encoders.FieldEncoder
@@ -155,7 +155,7 @@ class SchemaFieldDecoder[T](param: magnolia1.CaseClass.Param[Decoder, T], schema
   require(schema.getType == Schema.Type.RECORD)
 
   // A lazy collection can invoke this prepared decoder after the outer call returns.
-  private val strict = StrictDecoding.enabled
+  private val policy = StrictDecoding.current
 
   private val fieldName = SchemaFieldDecoder.fieldName(param)
   private val field: Schema.Field = SchemaFieldDecoder.findField(schema, fieldName, param.annotations)
@@ -232,7 +232,7 @@ class SchemaFieldDecoder[T](param: magnolia1.CaseClass.Param[Decoder, T], schema
       else {
         // A lazy element can be forced after its strict scope ends, or a compatible
         // decoder can first see this writer under a strict caller. Cache our own policy.
-        val decode = StrictDecoding.withPolicy(strict)(prepareOther(other))
+        val decode = StrictDecoding.withPolicy(policy)(prepareOther(other))
         otherDecoders = ((other, decode) :: known).take(SchemaFieldDecoder.MaxOtherDecoders)
         decode
       }
@@ -243,9 +243,16 @@ class SchemaFieldDecoder[T](param: magnolia1.CaseClass.Param[Decoder, T], schema
   // type. A unit the decoder does not know is an error, because the value would be read wrong. For
   // another type there is the prepared decoder, which takes or rejects the value as it always did.
   private def prepareOther(other: Schema): Any => Any =
-    if (fieldSchema == null || FieldSchemas.unitsDiffer(other, fieldSchema)) prepare(other)
-    else if (FieldSchemas.typesDiffer(other, fieldSchema)) try prepare(other) catch { case NonFatal(_) => decoder }
-    else decoder
+    if (fieldSchema == null) prepare(other)
+    else {
+      val raw = new FieldSchemas.RawField(other, fieldSchema)
+      if (raw.schema eq fieldSchema) decoder
+      else if (raw.requiresWriterUnits) prepare(raw.schema)
+      else try prepare(raw.schema) catch {
+        case ex: Avro4sConfigurationException if policy.rejects(ex) => throw ex
+        case NonFatal(_) => decoder
+      }
+    }
 
   /** The value for a record whose schema does not have the field. */
   private[decoders] def missingValue(recordSchema: Schema): Any = scalaDefault() match {
@@ -280,7 +287,7 @@ class SchemaFieldDecoder[T](param: magnolia1.CaseClass.Param[Decoder, T], schema
     } catch {
       case ex: (MissingFieldException | UnfitEnumException) => throw ex
       case NonFatal(ex) =>
-        if (strict || StrictDecoding.enabled) throw ex
+        if (policy.rejects(ex) || StrictDecoding.current.rejects(ex)) throw ex
         else scalaDefault().getOrElse(throw ex)
     }
 
