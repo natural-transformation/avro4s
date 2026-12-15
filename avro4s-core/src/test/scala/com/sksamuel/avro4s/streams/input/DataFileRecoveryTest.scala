@@ -174,6 +174,23 @@ class DataFileRecoveryTest extends AnyFunSuite with Matchers {
     }
   }
 
+  test("a missing Avro manifest still detects a truncated count, while an unknown version uses the fallback") {
+    val complete = file(CodecFactory.nullCodec(), Seq(row("first")))
+    val cut = complete ++ Array[Byte](0x80.toByte)
+    for (version <- List(null, "", "1.12.2", "1.13.0"); bytes <- List(complete, cut)) {
+      val access = CheckedDataFileStream.accessFor(version)
+      Using.resource(new CheckedDataFileStream[Any](new ByteArrayInputStream(bytes),
+        new GenericDatumReader[Any](), access)) { reader =>
+        reader.hasNext shouldBe true
+        reader.nextBlock()
+        reader.getBlockCount shouldBe 1L
+        if ((bytes eq cut) && version != "1.13.0")
+          intercept[AvroRuntimeException](reader.hasNext).getMessage should include("corrupted or truncated")
+        else reader.hasNext shouldBe false
+      }
+    }
+  }
+
   test("an empty block is skipped but cannot hide a following truncated count") {
     val bytes = file(CodecFactory.nullCodec(), Seq(row("next")))
     val marker = bytes.takeRight(16)
