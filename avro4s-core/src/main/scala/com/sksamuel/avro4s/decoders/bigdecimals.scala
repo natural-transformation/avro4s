@@ -41,7 +41,7 @@ object BigDecimalBytesDecoder extends Decoder[BigDecimal] {
     val converter = new Conversions.DecimalConversion()
     val rm = java.math.RoundingMode.HALF_UP
 
-    { value =>
+    new PreparedDecodeFunction[BigDecimal](this, schema, value => {
       value match {
         // Up to 8 bytes fit in a Long. Reading them directly skips the copied array
         // and the BigInteger that Avro's converter builds. The buffer's position does
@@ -54,7 +54,7 @@ object BigDecimalBytesDecoder extends Decoder[BigDecimal] {
         case bytes: Array[Byte] => converter.fromBytes(ByteBuffer.wrap(bytes), schema, logical)
         case _ => throw new Avro4sDecodingException(s"Unable to decode '$value' to BigDecimal via ByteBuffer", value)
       }
-    }
+    })
   }
 
   /**
@@ -110,7 +110,7 @@ object BigDecimalFixedDecoder extends Decoder[BigDecimal] {
     val converter = new Conversions.DecimalConversion()
     val rm = java.math.RoundingMode.HALF_UP
 
-    { value =>
+    new PreparedDecodeFunction[BigDecimal](this, schema, value => {
       value match {
         // Same fast path as BigDecimalBytesDecoder, for fixed sizes up to 8 bytes.
         case f: GenericFixed =>
@@ -119,7 +119,7 @@ object BigDecimalFixedDecoder extends Decoder[BigDecimal] {
           else converter.fromFixed(f, schema, logical)
         case _ => throw new Avro4sDecodingException(s"Unable to decode $value to BigDecimal via GenericFixed", value)
       }
-    }
+    })
   }
 
   /**
