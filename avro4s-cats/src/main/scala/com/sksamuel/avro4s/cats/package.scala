@@ -2,10 +2,9 @@ package com.sksamuel.avro4s
 
 import _root_.cats.data.{NonEmptyList, NonEmptyVector, NonEmptyChain, Validated, ValidatedNel}
 import org.apache.avro.Schema
-import com.sksamuel.avro4s.avroutils.SchemaHelper
+import com.sksamuel.avro4s.avroutils.{SchemaCopy, SchemaHelper}
 import com.sksamuel.avro4s.ImmutableRecord
 import scala.language.implicitConversions
-import org.apache.avro.generic.GenericContainer
 import scala.reflect.ClassTag
 import org.apache.avro.generic.GenericData
 import org.apache.avro.generic.GenericRecord
@@ -14,9 +13,19 @@ package object cats:
 
   import scala.collection.JavaConverters._
 
-  given[T](using schemaFor: SchemaFor[T]): SchemaFor[NonEmptyList[T]] = SchemaFor(Schema.createArray(schemaFor.schema))
-  given[T](using schemaFor: SchemaFor[T]): SchemaFor[NonEmptyVector[T]] = SchemaFor(Schema.createArray(schemaFor.schema))
-  given[T](using schemaFor: SchemaFor[T]): SchemaFor[NonEmptyChain[T]] = SchemaFor(Schema.createArray(schemaFor.schema))
+  private def nonEmptySchema[C, T](item: SchemaFor[T])(elements: C => Iterator[T]): SchemaFor[C] =
+    new SchemaFor[C] {
+      override val schema: Schema = Schema.createArray(item.schema)
+      override private[avro4s] def resolveDefault(value: C, target: Schema): AnyRef =
+        elements(value).map(item.nestedDefault(_, target.getElementType)).toList.asJava
+    }
+
+  given[T](using schemaFor: SchemaFor[T]): SchemaFor[NonEmptyList[T]] =
+    nonEmptySchema[NonEmptyList[T], T](schemaFor)(_.toList.iterator)
+  given[T](using schemaFor: SchemaFor[T]): SchemaFor[NonEmptyVector[T]] =
+    nonEmptySchema[NonEmptyVector[T], T](schemaFor)(_.toVector.iterator)
+  given[T](using schemaFor: SchemaFor[T]): SchemaFor[NonEmptyChain[T]] =
+    nonEmptySchema[NonEmptyChain[T], T](schemaFor)(_.toChain.iterator)
 
   // Keep the SchemaFor parameters for binary compatibility. The supplied array
   // schema can override the derived item type or namespace.
@@ -100,24 +109,44 @@ package object cats:
       )
     )
 
-  given [E, T] (using eEncoder: Encoder[E], eSchemaFor: SchemaFor[E], tEncoder: Encoder[T], tSchemaFor: SchemaFor[T]): Encoder[Validated[E, T]] = 
+  // The wrapper name identifies the side even when the two payloads have identical schemas.
+  private def validatedBranches(union: Schema): (Schema, Schema) = {
+    SchemaHelper.validateUnionOfTwoSchema(union, "Validated")
+    val first = union.getTypes.get(0)
+    val second = union.getTypes.get(1)
+    def wrapper(s: Schema, prefix: String) = s.getType == Schema.Type.RECORD && s.getName.startsWith(prefix)
+    if (wrapper(first, "InvalidWrapper") && wrapper(second, "ValidWrapper")) (first, second)
+    else if (wrapper(second, "InvalidWrapper") && wrapper(first, "ValidWrapper")) (second, first)
+    else throw new Avro4sConfigurationException("Validated requires one InvalidWrapper and one ValidWrapper record")
+  }
+
+  private def valueField(wrapper: Schema): Schema.Field = {
+    val field = SchemaCopy.fieldFor(wrapper, "value")
+    if (field == null)
+      throw new Avro4sConfigurationException(s"Missing value field in Validated wrapper ${wrapper.getFullName}")
+    field
+  }
+
+  private def wrap[A](wrapper: Schema, encoder: Encoder[A], value: A): GenericRecord = {
+    val field = valueField(wrapper)
+    val record = new GenericData.Record(wrapper)
+    record.put(field.pos(), encoder.encode(field.schema())(value))
+    record
+  }
+
+  private def unwrap[A](record: GenericRecord, decoder: Decoder[A]): A = {
+    // A raw record can have another schema than the one the decoder was prepared with.
+    val field = valueField(record.getSchema)
+    decoder.decode(field.schema())(record.get(field.pos()))
+  }
+
+  given [E, T] (using eEncoder: Encoder[E], eSchemaFor: SchemaFor[E], tEncoder: Encoder[T], tSchemaFor: SchemaFor[T]): Encoder[Validated[E, T]] =
     new Encoder[Validated[E, T]] {
       override def encode(schema: Schema): Validated[E, T] => AnyRef = {
-        require(schema.getType == Schema.Type.UNION)
-        val invalidSchema = SchemaHelper.getFirstFromUnionOfTwo(schema, "InvalidWrapper")
-        val validSchema = SchemaHelper.getSecondFromUnionOfTwo(schema, "ValidWrapper")
-        
-        {
-          case Validated.Invalid(e) => 
-            val recordForInvalid = GenericData.Record(invalidSchema)
-            val encodeE = eEncoder.encode(eSchemaFor.schema)
-            recordForInvalid.put("value", encodeE.apply(e))
-            recordForInvalid
-          case Validated.Valid(t) => 
-            val recordForValid = GenericData.Record(validSchema)
-            val encodeT = tEncoder.encode(tSchemaFor.schema)
-            recordForValid.put("value", encodeT.apply(t))
-            recordForValid
+        val (invalidSchema, validSchema) = validatedBranches(schema)
+        value => value match {
+          case Validated.Invalid(e) => wrap(invalidSchema, eEncoder, e)
+          case Validated.Valid(t) => wrap(validSchema, tEncoder, t)
         }
       }
     }
@@ -129,12 +158,10 @@ package object cats:
 
         value => {
           value match {
-            case v: GenericContainer if v.getSchema.getName.startsWith("InvalidWrapper") => 
-              val invalidValue = v.asInstanceOf[GenericRecord].get("value")
-              Validated.Invalid(eDecoder.decode(eSchemaFor.schema)(invalidValue))
-            case v: GenericContainer if v.getSchema.getName.startsWith("ValidWrapper") =>  
-              val validValue = v.asInstanceOf[GenericRecord].get("value")
-              Validated.Valid(tDecoder.decode(tSchemaFor.schema)(validValue))
+            case v: GenericRecord if v.getSchema.getName.startsWith("InvalidWrapper") =>
+              Validated.Invalid(unwrap(v, eDecoder))
+            case v: GenericRecord if v.getSchema.getName.startsWith("ValidWrapper") =>
+              Validated.Valid(unwrap(v, tDecoder))
             case _ =>
               throw new Avro4sDecodingException(
                 s"Could not decode $value into cats.data.Validated[${eClassTag}, ${tClassTag}]",

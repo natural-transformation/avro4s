@@ -1,7 +1,7 @@
 package com.sksamuel.avro4s.kafka
 
-import com.sksamuel.avro4s.{AvroFormat, AvroOutputStream, Decoder, Encoder, SchemaFor}
-import org.apache.avro.Schema
+import com.sksamuel.avro4s.{AvroFormat, AvroName, AvroOutputStream, Decoder, Encoder, SchemaFor}
+import org.apache.avro.{Schema, SchemaBuilder}
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
@@ -11,6 +11,10 @@ import java.util.concurrent.atomic.AtomicInteger
 case class SerdeEvent(name: String, count: Long)
 
 object GenericSerdeSchemaTest {
+  @AvroName("Message")
+  final case class OldMessage(id: Int, amount: Option[Int] = None, tail: Int)
+  final case class Message(id: Int, amount: Option[Int] = Some(1), tail: Int)
+
   val encoder: Encoder[SerdeEvent] = Encoder[SerdeEvent]
   val decoder: Decoder[SerdeEvent] = Decoder[SerdeEvent]
 
@@ -69,6 +73,37 @@ class GenericSerdeSchemaTest extends AnyFlatSpec with Matchers {
     current = countFirst
     serde.serialize("t", event) shouldBe nameFirstBytes
     new GenericSerde[SerdeEvent]()(using changing, encoder, decoder).serialize("t", event) shouldBe countFirstBytes
+  }
+
+  it should "use the known writer's union tags after an optional default changes" in {
+    val serde = new GenericSerde[Message]()
+    val old = SchemaFor[OldMessage].schema
+    old.getField("amount").schema().getIndexNamed("null") shouldBe 0
+    serde.schema.getField("amount").schema().getIndexNamed("null") shouldBe 1
+
+    // Independent wire examples. The last int must still be 7 after consuming either branch.
+    val historical = serde.deserializerFor(old)
+    for (reader <- List(historical, GenericSerdeStreamsTest.roundTrip(historical))) {
+      reader.deserialize("t", Array[Byte](2, 2, 100, 14)) shouldBe Message(1, Some(50), 7)
+      reader.deserialize("t", Array[Byte](2, 0, 14)) shouldBe Message(1, None, 7)
+      reader.deserialize("t", null) shouldBe null
+    }
+
+    val current = Message(1, Some(50), 7)
+    val bytes = serde.serialize("t", current)
+    bytes shouldBe Array[Byte](2, 0, 100, 14)
+    serde.deserialize("t", bytes) shouldBe current
+  }
+
+  it should "resolve JSON with a supplied writer schema and prefer the header of a data file" in {
+    val json = new GenericSerde[Message](AvroFormat.Json)
+    val old = SchemaBuilder.record(json.schema.getFullName).fields().requiredInt("id").requiredInt("tail").endRecord()
+    val input = """{"id":1,"tail":7}""".getBytes("UTF-8")
+    json.deserializerFor(old).deserialize("t", input) shouldBe Message(1, Some(1), 7)
+
+    val data = new GenericSerde[SerdeEvent](AvroFormat.Data)
+    val wrong = Schema.create(Schema.Type.STRING)
+    data.deserializerFor(wrong).deserialize("t", data.serialize("t", event)) shouldBe event
   }
 
   it should "stay usable after a message that cannot be written" in {
