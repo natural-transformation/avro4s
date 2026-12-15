@@ -11,6 +11,19 @@ Use a sealed trait of case classes encoded as a union of records for that data.
 Already discarded payloads cannot be reconstructed. Singleton cases, including
 those with constant arguments to their parent enum, keep their symbols.
 
+In the next 5.x release, an explicit `@AvroUnion` on a Scala enum lets the
+derived schema and codecs represent the cases as records. This changes the
+wire format. Use a distinct writer schema and migrate the old records separately.
+
+```scala
+import com.sksamuel.avro4s.*
+
+@AvroUnion enum Geometry {
+  case Circle(radius: Int)
+  case Square(side: Int)
+}
+```
+
 For derived Scala enum schemas the field default, optional field default and
 `@AvroEnumDefault` now follow the derived symbol after renaming and ordering.
 For example, a case named `Dark` with `@AvroName("DARK")` now supplies

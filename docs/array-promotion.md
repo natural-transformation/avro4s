@@ -73,8 +73,15 @@ val converted = Using.resource(
 
 ## Promoting numbers
 
-The floating-point promotions above need an explicit conversion. Read the
-original numeric type and widen after decoding. This example converts an
+In the next 5.x release, the built-in decoders can widen numbers directly
+when you supply the original writer schema on both sides. For example,
+`AvroInputStream.binary[List[Double]].from(binaryBytes).build(writerSchema, writerSchema)`
+accepts an array of ints, longs or floats. This bypasses Avro's reader-schema
+resolution. Keep the original schema for each version.
+
+On 5.4.0 and earlier, read the original numeric type and widen after decoding.
+Decoding directly to the new type on those versions can cause a failed
+conversion to silently take a Scala field default. This example converts an
 `array<int>` to a list of doubles.
 
 ```scala

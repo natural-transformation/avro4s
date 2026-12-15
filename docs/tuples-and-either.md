@@ -57,6 +57,12 @@ and branch one prepares Right. Existing public two-branch schema helpers keep
 that validation. Custom left guards retain precedence. Built-in numeric
 guards prefer an exact match as described above.
 
+With two records of the same shape, a reversed schema can silently exchange
+Left and Right. Strict decoding cannot infer which side the writer intended.
+For external unions with distinct named branches, the next 5.x release offers
+[`EitherCodec.byName`](codec-migration.md#either-and-existing-data).
+Check the producer of historical messages before switching.
+
 For more than two branches, branch zero must be a single non-null Left.
 A derived sealed-record union on the right consumes the remaining record
 branches. Their order may change because alternatives are matched by full Avro

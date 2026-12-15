@@ -19,6 +19,15 @@ it to `false` or zero, including through `map` and nested records. Compatible
 It does not add general schema validation or change custom decoders that deliberately
 accept a value, including their own error recovery.
 
+In the next 5.x release, use
+`Decoder[Event].withPolicy(DecodingPolicy.RejectConfigurationErrors)` to
+propagate `Avro4sConfigurationException` even through an enclosing default.
+Ordinary conversion failures can still take defaults. A custom decoder should
+signal malformed values with `Avro4sDecodingException` and reserve
+`Avro4sConfigurationException` for an incompatible schema or setup.
+The default remains `DecodingPolicy.Compatible`. A stricter enclosing policy
+still applies to nested decoders.
+
 The policy covers nested records, options, collections, and custom synchronous
 composition on generic and direct reads. Direct reads still consume the complete
 failed record and expose the original conversion exception at the stream boundary.
@@ -76,7 +85,7 @@ lazy element prepare its fields after the original call has returned.
 `FromRecord` and the prepared decoders used by Kafka can be called from both
 policies. They prepare separate functions lazily for each policy in use.
 The thread-local marker restores its previous value, including after an
-exception. Only a Boolean or null can remain in the thread-local entry.
+exception. Only a policy enum value or null can remain in the thread-local entry.
 
 Two record fixes apply in both modes. `@AvroTransient(useDefault = true)` now uses
 the same default evaluator as ordinary missing fields, so a supported Scala default

@@ -18,6 +18,9 @@ These updates may introduce breaking changes for projects using older Java or Sc
 Upgrading from 5.3.0? Check the [5.4.0 release notes](docs/RELEASE_NOTES_5.4.0.md)
 for changes to schema defaults, mapped fields, timestamps and buffer handling.
 
+For the **next 5.x release**, see the [codec migration guide](docs/codec-migration.md)
+before changing union order, decimal scales or field defaults.
+
 To integrate Avro4s Fork into your Scala project, add the following dependency to your build.sbt:
 
 ```scala
@@ -146,6 +149,12 @@ class AvroUtilSpec extends AnyWordSpecLike with Matchers {
 
 ```
 ### Schema evolution
+
+**Keep the writer schema for raw binary and Kafka messages.** Changing a Scala
+default from `None` to `Some(1)` can reverse an optional field's union indices.
+Reading old bytes with only the new schema can silently change that field and
+the fields after it. Use [the historical writer schema](docs/codec-migration.md#kafka-and-raw-binary)
+for each version, including when both Scala types are identical.
 
 To read data written with an older or newer version of a case class, give the input stream the
 reader schema. Values are then resolved with Avro's own schema resolution rules: added fields take

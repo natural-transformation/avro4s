@@ -5,13 +5,18 @@ reader schema. Schema derivation now converts values at each level of a
 record, array or map. For example, a `LocalDate` becomes a signed 32-bit
 epoch day, `Byte` and `Short` become Avro ints, and byte collections with
 a bytes schema stay binary. Dates outside that range fail during derivation.
-The built-in `java.time` default conversions cover `LocalDate` and `Instant`.
-`LocalTime` and `LocalDateTime` still need a custom default converter.
+Temporal defaults include `LocalDate`, `Instant`, `LocalTime`, `LocalDateTime`,
+`OffsetDateTime`, `java.sql.Date` and `java.sql.Timestamp`. Check the
+[field units and range limits](logical-types.md) before registering a reader schema.
 
 Derived record defaults use the Avro field names and skip transient fields.
 Nested values respect explicit `SchemaFor` default converters, derived enum
 symbols and [decimal storage](decimal-defaults.md). An enum case with fields
 cannot be represented by a symbol.
+
+Tuple elements and Cats non-empty collections use their child converters too.
+For wrapper types and stable optional union order, see the
+[5.x migration guide](codec-migration.md#defaults-and-custom-codecs).
 
 A derived schema with a small `Long` or a `Float` default could compare
 unequal to a schema parsed from its own JSON. That made binary readers
