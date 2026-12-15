@@ -2,7 +2,7 @@ package com.sksamuel.avro4s.schemas
 
 import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.databind.node.{ArrayNode, DoubleNode, FloatNode, IntNode, LongNode, ObjectNode}
-import com.sksamuel.avro4s.avroutils.SchemaHelper
+import com.sksamuel.avro4s.avroutils.{SchemaCopy, SchemaHelper}
 import com.sksamuel.avro4s.typeutils.{Annotations, Names}
 import com.sksamuel.avro4s.{CustomDefaults, DefaultResolver, SchemaFor}
 import magnolia1.CaseClass
@@ -68,8 +68,10 @@ object Records:
           val annotations = Annotations(param.annotations)
           if (!annotations.transient) {
             val name = getOr(annotations.name, param.label)
-            val field = target.getField(name)
-            entries.put(name, param.typeclass.nestedDefault(param.deref(value), field.schema()))
+            val field = SchemaCopy.fieldFor(target, name)
+            if (field == null)
+              throw new AvroTypeException(s"No field '$name' in default for ${target.getFullName}")
+            entries.put(field.name(), param.typeclass.nestedDefault(param.deref(value), field.schema()))
           }
         }
         CustomUnionDefault(target.getFullName, entries)
@@ -154,7 +156,7 @@ object Records:
         case Some(null) => JsonProperties.NULL_VALUE
         case Some(UserConvertedValue(jsonNode)) => UserConvertedValue(jsonNode)
         case Some(other) =>
-          schemaFor.resolveDefault(other.asInstanceOf[param.PType], baseSchema)
+          schemaFor.resolveDefault(other.asInstanceOf[param.PType], schema)
       }
     }
 
@@ -169,6 +171,7 @@ object Records:
       // accepts a matching default on a later branch.
       else if (default.exists(isEitherDefault)) schemaWithPossibleNull
       else encodedDefault match {
+        case _: UserConvertedValue => schemaWithPossibleNull
         case null =>
           SchemaHelper.moveNullToHead(schemaWithPossibleNull)
         case JsonProperties.NULL_VALUE =>
@@ -235,7 +238,7 @@ object Records:
   // Schema.Field equality includes the Jackson node type. Parsing the same
   // JSON produces IntNodes for small integers and DoubleNodes for floats.
   // Work on the fresh JSON tree, leaving caller-owned defaults untouched.
-  private def normalizeNumbers(node: JsonNode): JsonNode = node match {
+  private[avro4s] def normalizeNumbers(node: JsonNode): JsonNode = node match {
     case n: LongNode if n.canConvertToInt => IntNode.valueOf(n.intValue())
     // Widening the binary float directly would change the printed decimal.
     case n: FloatNode => DoubleNode.valueOf(java.lang.Double.parseDouble(n.asText()))

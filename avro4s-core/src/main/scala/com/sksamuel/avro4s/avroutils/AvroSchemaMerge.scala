@@ -1,7 +1,8 @@
 package com.sksamuel.avro4s.avroutils
 
-import org.apache.avro.Schema.Field
-import org.apache.avro.{JsonProperties, Schema}
+import com.sksamuel.avro4s.schemas.Records
+import org.apache.avro.Schema
+import org.apache.avro.util.internal.Accessor
 
 object AvroSchemaMerge {
 
@@ -16,7 +17,9 @@ object AvroSchemaMerge {
     val fields = schemas.flatMap(_.getFields.asScala).groupBy(_.name).map { case (name, fields) =>
 
       val doc = fields.flatMap(x => Option(x.doc)).mkString("; ")
-      val default = fields.find(_.defaultVal != null).map(_.defaultVal).orNull
+      // defaultVal converts JSON to a JVM value using the first branch. This
+      // loses later-branch defaults and reintroduces LongNodes and FloatNodes.
+      val default = fields.find(_.hasDefaultValue).map(Accessor.defaultValue).orNull
 
       // if we have two schemas with the same type, then just keep the first one
       val union = {
@@ -32,9 +35,9 @@ object AvroSchemaMerge {
           .toList
           .sortBy(_.getName)
 
-        // if default value was not specified or equal to JsonProperties.NULL_VALUE then null schema should be the first in union
+        // Absent and explicit null defaults both keep null first.
         Schema.createUnion({
-          if (default == null || default == JsonProperties.NULL_VALUE) {
+          if (default == null || default.isNull) {
             (Schema.create(Schema.Type.NULL) :: schemas).asJava
           } else {
             (schemas :+ Schema.create(Schema.Type.NULL)).asJava
@@ -42,7 +45,8 @@ object AvroSchemaMerge {
         })
       }
 
-      new Field(name, union, if (doc.isEmpty) null else doc, default)
+      val normalized = if (default == null) null else Records.normalizeNumbers(default.deepCopy())
+      Accessor.createField(name, union, if (doc.isEmpty) null else doc, normalized, true, Schema.Field.Order.ASCENDING)
     }
 
     val schema = Schema.createRecord(name, if (doc.isEmpty) null else doc, namespace, false)

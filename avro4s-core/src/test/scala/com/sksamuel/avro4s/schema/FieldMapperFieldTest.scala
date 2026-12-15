@@ -1,13 +1,23 @@
 package com.sksamuel.avro4s.schema
 
-import com.sksamuel.avro4s.{AvroSchema, FieldMapper, PascalCase, SchemaFor, SnakeCase}
-import org.apache.avro.SchemaNormalization
+import com.sksamuel.avro4s.{AvroSchema, Decoder, FieldMapper, PascalCase, SchemaFor, SnakeCase}
+import org.apache.avro.{Schema, SchemaNormalization}
+import org.apache.avro.generic.GenericData
 import org.scalatest.matchers.should.Matchers
 import org.scalatest.wordspec.AnyWordSpec
 
 class FieldMapperFieldTest extends AnyWordSpec with Matchers {
 
   "fieldMapper" should {
+    "use a mapped reader when the writer lost original names in canonical form" in {
+      val reader = SchemaFor[MappedPerson].withFieldMapper(SnakeCase).schema
+      val writer = new Schema.Parser().parse(SchemaNormalization.toParsingForm(reader))
+      val row = new GenericData.Record(writer)
+      row.put("first_name", "Ada")
+      row.put("birth_year", 1815)
+      Decoder[MappedPerson].decode(reader)(row) shouldBe MappedPerson("Ada", 1815)
+    }
+
     "defaultNoChange" in {
       val expected = new org.apache.avro.Schema.Parser().parse(getClass.getResourceAsStream("/field_mapper_default.json"))
       val schema = SchemaFor[NamingStrategyTest].schema
@@ -39,3 +49,4 @@ class FieldMapperFieldTest extends AnyWordSpec with Matchers {
 
 case class NamingStrategyTest(camelCase: String, lower: String, multipleWordsInThis: String, StartsWithUpper: String, nested: NamingStrategy2)
 case class NamingStrategy2(camelCase: String)
+case class MappedPerson(firstName: String = "unknown", birthYear: Int = 0)
