@@ -70,15 +70,16 @@ private[avro4s] final class CheckedDataFileStream[T](in: InputStream, reader: Da
 }
 
 private[avro4s] object CheckedDataFileStream {
-  val access: Option[FrameAccess] = accessFor(classOf[DataFileStream[?]].getPackage.getImplementationVersion)
+  private val avro = classOf[DataFileStream[?]].getPackage
+  val access: Option[FrameAccess] = accessFor(avro.getImplementationTitle, avro.getImplementationVersion)
 
   // Package fields in Avro 1.12.2. A different layout or denied reflective access
   // must not prevent ordinary files from being read (including on the module path).
-  // An assembly can omit the version. In that case check the layout, but never
-  // override an explicit version mismatch.
-  def accessFor(version: => String): Option[FrameAccess] = try {
+  // An assembly can replace both manifest attributes with the application's.
+  // Only an Avro manifest can identify a different Avro version.
+  def accessFor(title: => String, version: => String): Option[FrameAccess] = try {
     val cls = classOf[DataFileStream[?]]
-    val reported = version
+    val reported = if (title == "Apache Avro") version else null
     if (reported != null && !reported.isBlank && reported != "1.12.2") None
     else {
       def field(name: String, expected: Class[?]): Field = {
