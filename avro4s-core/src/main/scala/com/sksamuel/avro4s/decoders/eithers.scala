@@ -86,6 +86,11 @@ trait EitherDecoders:
       case _ => decode(field.schema)
     }
 
+    // Custom guards and opaque floating-point pairs go straight to the guards.
+    // Otherwise prefer the writer index, then a matched raw branch over an
+    // unmatched one. Finally try the guards left to right. A widening guard
+    // yields to a more specific match, but Long wins an unresolved int over
+    // Float or Double. An int without an int branch can skip the index lookup.
     private def dispatch(schema: Schema, leftSchema: Schema, rightSchema: Schema, leftIndex: Int, rightIndex: Int,
                          leftDecode: Any => A, rightDecode: Any => B): Any => Either[A, B] = {
       val leftP = leftGuard.guard(if (exactOnly(leftDecoder, rightDecoder, rightSchema)) rightSchema else leftSchema)

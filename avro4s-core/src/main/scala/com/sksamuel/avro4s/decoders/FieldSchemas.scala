@@ -1,7 +1,8 @@
 package com.sksamuel.avro4s.decoders
 
 import com.sksamuel.avro4s.{Avro4sConfigurationException, ReleasingData}
-import com.sksamuel.avro4s.schemas.{NanosOfTheDayLogicalType, TimestampNanosLogicalType}
+import com.sksamuel.avro4s.avroutils.SchemaHelper.promotes
+import com.sksamuel.avro4s.schemas.{NanosOfTheDayLogicalType, TemporalLogicalTypes, TimestampNanosLogicalType}
 import org.apache.avro.{LogicalTypes, Resolver, Schema}
 import org.apache.avro.Resolver.{Action, Container, ReaderUnion, RecordAdjust, WriterUnion}
 
@@ -99,6 +100,13 @@ private[avro4s] object FieldSchemas {
       lazy val remaining = sources.filterNot(s => targets.exists(exact(s, _)))
       lazy val unmatched = targets.filterNot(t => sources.exists(exact(_, t)))
 
+      // When one side lacks a unit, reserve its physical match before
+      // widening. A stronger logical match can still move a time or
+      // decimal to another storage type, freeing this branch for promotion.
+      def physical(s: Schema, t: Schema): Boolean =
+        s.getFullName == t.getFullName &&
+          !unmatched.exists(sameLogicalFamily(s, _)) && !remaining.exists(sameLogicalFamily(_, t))
+
       def choose(target: Schema): Option[Schema] = {
         if (sources.size == 1 && targets.size == 1) sources.headOption
         else sources.find(exact(_, target)).orElse {
@@ -107,13 +115,13 @@ private[avro4s] object FieldSchemas {
             case Nil =>
               // An unannotated writer may rely on the reader's unit. Keep
               // incompatible annotations visible to the selected decoder too.
-              remaining.find(s => s.getFullName == target.getFullName &&
-                !unmatched.exists(sameLogicalFamily(s, _)))
+              remaining.find(physical(_, target))
             case numbers if numbers.forall(isPlainNumber) =>
               // A single int could feed either Long or Double. Retain the
               // existing 5.x guard priority even when Long also has an exact match.
               numbers match {
-                case List(s) if targets.count(compatibleAlternative(s, _)) == 1 => Some(s)
+                case List(s) if !unmatched.exists(physical(s, _)) &&
+                    targets.count(compatibleAlternative(s, _)) == 1 => Some(s)
                 case _ => None
               }
             case List(s) if unmatched.count(compatibleAlternative(s, _)) == 1 => Some(s)
@@ -122,9 +130,21 @@ private[avro4s] object FieldSchemas {
         }
       }
 
-      def adapt(target: Schema): RawField = choose(target) match {
-        case Some(source) => apply(source, target)
-        case None => RawField(target, target, target, requiresWriterUnits = false, matched = false)
+      def adapt(target: Schema): RawField = {
+        // A single decimal reader can consume both text and its binary storage.
+        // Keep the whole writer union so the decoder can distinguish the two
+        // at read time. Unannotated bytes inherit the prepared scale.
+        if (targets.size == 1 && target.getLogicalType.isInstanceOf[LogicalTypes.Decimal] &&
+            sources.exists(_.getType == Schema.Type.STRING)) {
+          sources.find(_.getFullName == target.getFullName) match {
+            case Some(binary) => return apply(binary, target).copy(written = written, requiresWriterUnits = true)
+            case None => // The ordinary text-only conversion still applies.
+          }
+        }
+        choose(target) match {
+          case Some(source) => apply(source, target)
+          case None => RawField(target, target, target, requiresWriterUnits = false, matched = false)
+        }
       }
 
       if (!prepared.isUnion) adapt(prepared).copy(written = written)
@@ -149,27 +169,16 @@ private[avro4s] object FieldSchemas {
     case _ => false
   })
 
-  private def sameLogicalFamily(a: Schema, b: Schema): Boolean = {
-    def family(s: Schema): String = logicalTypeName(s) match {
-      case "time-millis" | "time-micros" | "nanos-of-the-day" => "time"
-      case "timestamp-millis" | "timestamp-micros" | "timestamp-nanos" => "timestamp"
-      case name => name
-    }
-    logicalTypeName(a) != null && family(a) == family(b)
-  }
+  private def sameLogicalFamily(a: Schema, b: Schema): Boolean =
+    logicalTypeName(a) != null && logicalTypeName(b) != null &&
+      (logicalTypeName(a) == logicalTypeName(b) ||
+        TemporalLogicalTypes.isTime(a) && TemporalLogicalTypes.isTime(b) ||
+        TemporalLogicalTypes.isTimestamp(a) && TemporalLogicalTypes.isTimestamp(b))
 
   private def compatibleAlternative(a: Schema, b: Schema): Boolean =
     if (a.getType == Schema.Type.STRING && b.getLogicalType.isInstanceOf[LogicalTypes.Decimal]) true
     else if (logicalTypeName(a) != null || logicalTypeName(b) != null) sameLogicalFamily(a, b)
     else promotes(a.getType, b.getType)
-
-  private def promotes(from: Schema.Type, to: Schema.Type): Boolean = {
-    import Schema.Type.*
-    (from, to) match {
-      case (INT, LONG | FLOAT | DOUBLE) | (LONG, FLOAT | DOUBLE) | (FLOAT, DOUBLE) => true
-      case _ => false
-    }
-  }
 
   // Consult only after a conversion fails. A user decoder can legitimately
   // accept other representations. A union can have an unreadable alternative.
@@ -287,9 +296,11 @@ private[avro4s] object FieldSchemas {
   private def bothAre(expected: Schema.Type, a: Schema, b: Schema): Boolean = a.getType == expected && b.getType == expected
 
   // The branches of a schema without null: several for a union, otherwise one.
-  private def notNull(schema: Schema): List[Schema] =
-    if (schema.getType == Schema.Type.UNION) schema.getTypes.asScala.toList.filter(_.getType != Schema.Type.NULL)
-    else List(schema)
+  private def notNull(schema: Schema): List[Schema] = schema.getType match {
+    case Schema.Type.NULL => Nil
+    case Schema.Type.UNION => schema.getTypes.asScala.toList.filterNot(_.getType == Schema.Type.NULL)
+    case _ => List(schema)
+  }
 
   // A local timestamp has the unit of the other timestamp of its name.
   private def unit(schema: Schema): String = logicalTypeName(schema).stripPrefix("local-")

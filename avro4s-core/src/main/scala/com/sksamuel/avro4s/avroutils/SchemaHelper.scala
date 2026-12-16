@@ -1,6 +1,7 @@
 package com.sksamuel.avro4s.avroutils
 
 import com.sksamuel.avro4s.{Avro4sConfigurationException, CustomUnionDefault, CustomUnionWithEnumDefault, FieldMapper}
+import com.sksamuel.avro4s.Encoder.UnionType
 import org.apache.avro.generic.GenericData
 import org.apache.avro.util.Utf8
 import org.apache.avro.{JsonProperties, Schema, SchemaBuilder}
@@ -171,14 +172,36 @@ object SchemaHelper {
 
   private[avro4s] final case class EitherBranches(left: Schema, right: Schema, leftIndex: Int)
 
-  // Both sides must independently identify the opposite branch. One match
-  // alone can also mean a legitimate widening or a custom representation.
+  private[avro4s] def promotes(from: Schema.Type, to: Schema.Type): Boolean = {
+    import Schema.Type.*
+    (from, to) match {
+      case (INT, LONG | FLOAT | DOUBLE) | (LONG, FLOAT | DOUBLE) | (FLOAT, DOUBLE) => true
+      case _ => false
+    }
+  }
+
+  private def widens(source: Schema, target: UnionType): Boolean =
+    if (source.getProp("logicalType") != null) false
+    else target match {
+      case UnionType.Long => promotes(source.getType, Schema.Type.LONG)
+      case UnionType.Float => promotes(source.getType, Schema.Type.FLOAT)
+      case UnionType.Double => promotes(source.getType, Schema.Type.DOUBLE)
+      case _ => false
+    }
+
+  // Keep a valid positional assignment, including two promotions. Otherwise
+  // reverse only if both sides fit and at least one match is exact. For
+  // [int, double] and Either[Double, Long], only the Long can take the int
+  // while keeping the double on its exact side.
   private[avro4s] def bindEither(schema: Schema, leftIsUnion: Boolean, rightIsUnion: Boolean,
-                                 left: com.sksamuel.avro4s.Encoder.UnionType,
-                                 right: com.sksamuel.avro4s.Encoder.UnionType): EitherBranches = {
+                                 left: UnionType, right: UnionType): EitherBranches = {
     val (first, second) = eitherSchemas(schema, leftIsUnion, rightIsUnion)
-    if (left.matches(second) && right.matches(first) && !left.matches(first) && !right.matches(second))
-      EitherBranches(second, first, 1)
+    val reverse =
+      if (left.matches(first) || right.matches(second)) false
+      else if (left.matches(second) && right.matches(first)) true
+      else if (widens(first, left) && widens(second, right)) false
+      else (left.matches(second) && widens(first, right)) || (right.matches(first) && widens(second, left))
+    if (reverse) EitherBranches(second, first, 1)
     else EitherBranches(first, second, 0)
   }
 

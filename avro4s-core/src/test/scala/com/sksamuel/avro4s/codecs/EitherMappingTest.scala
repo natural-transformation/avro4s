@@ -111,6 +111,45 @@ class EitherMappingTest extends AnyFunSuite with Matchers {
     check(Encoder[Choice], Decoder[Choice], schema, Left(2.5), amount)
   }
 
+  test("a reversed int widens to a mapped Long while a double keeps its exact side") {
+    given Decoder[UserId] = Decoder[Long].map(UserId.apply)
+    given Encoder[UserId] = Encoder.checkedLong.contramap(_.value)
+    type Choice = Either[Double, UserId]
+    val schema = Schema.createUnion(AvroSchema[Int], AvroSchema[Double])
+    val reader = Decoder[Choice].strict
+    val amount = rawBytes { out => out.writeIndex(1); out.writeDouble(2.5) }
+    check(Encoder[Choice], reader, schema, Right(UserId(7)), Array[Byte](0, 14))
+    check(Encoder[Choice], reader, schema, Left(2.5), amount)
+
+    val file = new ByteArrayOutputStream()
+    val history = List[Either[Int, Double]](Left(7), Right(2.5))
+    Using.resource(AvroOutputStream.data[Either[Int, Double]].to(file).build())(_.write(history))
+    val stream = AvroInputStream.data[Choice].from(file.toByteArray).build
+    Using.resource(stream)(_.iterator.toList) shouldBe List(Right(UserId(7)), Left(2.5))
+
+    type Mirror = Either[UserId, Double]
+    val reversed = Schema.createUnion(AvroSchema[Double], AvroSchema[Int])
+    val second = rawBytes { out => out.writeIndex(0); out.writeDouble(2.5) }
+    check(Encoder[Mirror], Decoder[Mirror], reversed, Left(UserId(7)), Array[Byte](2, 14))
+    check(Encoder[Mirror], Decoder[Mirror], reversed, Right(2.5), second)
+  }
+
+  test("reversed widening requires a plain source and an impossible positional assignment") {
+    given Decoder[UserId] = Decoder[Long].map(UserId.apply)
+    val reader = Decoder[Either[Double, UserId]]
+    val bothWiden = Schema.createUnion(AvroSchema[Long], AvroSchema[Int])
+    val first = Array[Byte](0, 14)
+    val second = Array[Byte](2, 18)
+    generic(reader, bothWiden, first) shouldBe Left(7.0)
+    direct(reader, bothWiden, first) shouldBe Left(7.0)
+    generic(reader, bothWiden, second) shouldBe Right(UserId(9))
+    direct(reader, bothWiden, second) shouldBe Right(UserId(9))
+
+    val logical = Schema.createUnion(AvroSchema[LocalDate], AvroSchema[Double])
+    intercept[Avro4sDecodingException](generic(reader, logical, first))
+    intercept[Avro4sDecodingException](direct(reader, logical, first))
+  }
+
   test("an opaque decoder cannot make the floating side claim its long payload") {
     given Encoder[UserId] = Encoder[Long].contramap(_.value)
     given Decoder[UserId] = new Decoder[UserId] {

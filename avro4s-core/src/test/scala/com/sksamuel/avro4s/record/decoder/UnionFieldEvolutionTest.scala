@@ -8,7 +8,7 @@ import org.scalatest.funsuite.AnyFunSuite
 import org.scalatest.matchers.should.Matchers
 
 import java.nio.ByteBuffer
-import java.time.{Instant, LocalTime}
+import java.time.{Instant, LocalDate, LocalTime}
 
 object UnionFieldEvolutionTest {
   type Amount = Either[String, BigDecimal]
@@ -30,6 +30,14 @@ object UnionFieldEvolutionTest {
   case class NumberOrTime(value: Either[Long, LocalTime])
   case class Text(value: String)
   case class Texts(value: Map[String, List[Option[String]]])
+  case class OptionalInt(value: Option[Int] = Some(42))
+  case class OptionalInts(value: List[Option[Int]])
+  case class OptionalMap(value: Map[String, Option[Int]])
+  case class DateOrLong(value: Either[LocalDate, Long])
+  case class LongOrDate(value: Either[Long, LocalDate])
+  case class FloatOrDate(value: Either[Float, LocalDate])
+  case class DoubleOrInstant(value: Either[Double, Instant])
+  case class DoubleOrTime(value: Either[Double, LocalTime])
 }
 
 class UnionFieldEvolutionTest extends AnyFunSuite with Matchers {
@@ -45,6 +53,57 @@ class UnionFieldEvolutionTest extends AnyFunSuite with Matchers {
     val row = new GenericData.Record(schema)
     row.put(0, value)
     row
+  }
+
+  test("a null-only writer supplies None, including in arrays and maps") {
+    val empty = Schema.create(Schema.Type.NULL)
+    val row = record(empty, null)
+    FromRecord[OptionalInt](AvroSchema[OptionalInt]).from(row) shouldBe OptionalInt(None)
+    Decoder[OptionalInt].strict.decode(AvroSchema[OptionalInt])(row) shouldBe OptionalInt(None)
+    val read = Decoder[OptionalInts].strict.decode(AvroSchema[OptionalInts])
+    val array = Schema.createArray(empty)
+    read(record(array, java.util.Arrays.asList[AnyRef](null, null))) shouldBe OptionalInts(List(None, None))
+    read(record(array, java.util.List.of[AnyRef]())) shouldBe OptionalInts(Nil)
+    val items = java.util.Collections.singletonMap[String, AnyRef]("k", null)
+    Decoder[OptionalMap].strict.decode(AvroSchema[OptionalMap])(record(Schema.createMap(empty), items)) shouldBe
+      OptionalMap(Map("k" -> None))
+  }
+
+  test("an unannotated physical match takes priority over numeric widening on either side") {
+    val day = LocalDate.ofEpochDay(7)
+    val longFirst = FromRecord[LongOrDate](AvroSchema[LongOrDate])
+    val dateFirst = Decoder[DateOrLong].strict.decode(AvroSchema[DateOrLong])
+    val floatFirst = Decoder[FloatOrDate].strict.decode(AvroSchema[FloatOrDate])
+    for (schema <- List(AvroSchema[Int], AvroSchema[Option[Int]], AvroSchema[Either[Double, Int]])) {
+      val row = record(schema, 7)
+      longFirst.from(row) shouldBe LongOrDate(Right(day))
+      dateFirst(row) shouldBe DateOrLong(Left(day))
+      floatFirst(row) shouldBe FloatOrDate(Right(day))
+    }
+    val instant = Instant.parse("2026-12-13T10:00:00Z")
+    val read = Decoder[DoubleOrInstant].strict.decode(AvroSchema[DoubleOrInstant])
+    read(record(AvroSchema[Long], instant.toEpochMilli)) shouldBe DoubleOrInstant(Right(instant))
+  }
+
+  test("a time that changed storage leaves the unannotated int available for widening") {
+    val millis = LogicalTypes.timeMillis().addToSchema(Schema.create(Schema.Type.INT))
+    val micros = LogicalTypes.timeMicros().addToSchema(Schema.create(Schema.Type.LONG))
+    val prepared = record(Schema.createUnion(AvroSchema[Double], millis), null).getSchema
+    val read = Decoder[DoubleOrTime].strict.decode(prepared)
+    for (writer <- List(Schema.createUnion(AvroSchema[Int], micros), Schema.createUnion(micros, AvroSchema[Int]))) {
+      read(record(writer, 7)) shouldBe DoubleOrTime(Left(7.0))
+      read(record(writer, 42000L)) shouldBe DoubleOrTime(Right(LocalTime.ofNanoOfDay(42000000L)))
+    }
+  }
+
+  test("decimal bytes keep their scale beside a textual writer alternative") {
+    val read = Decoder[Price].strict.decode(AvroSchema[Price])
+    val bytes = Schema.create(Schema.Type.BYTES)
+    // The byte for '1' is the unscaled integer 49.
+    for (union <- List(Schema.createUnion(text, bytes), Schema.createUnion(bytes, text))) {
+      read(record(union, ByteBuffer.wrap(Array[Byte](49)))) shouldBe Price(BigDecimal("0.49"))
+      read(record(union, new Utf8("1.25"))) shouldBe Price(BigDecimal("1.25"))
+    }
   }
 
   test("a changed scale never reassigns the decimal or its text alternative, including under strict decoding") {

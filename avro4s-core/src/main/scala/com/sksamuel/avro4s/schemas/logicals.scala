@@ -2,6 +2,21 @@ package com.sksamuel.avro4s.schemas
 
 import org.apache.avro.{LogicalType, Schema}
 
+/** Storage recognized by both raw field adaptation and Either branch selection. */
+private[avro4s] object TemporalLogicalTypes {
+  def isTime(schema: Schema): Boolean = schema.getProp("logicalType") match {
+    case "time-millis" => schema.getType == Schema.Type.INT
+    case "time-micros" | "nanos-of-the-day" => schema.getType == Schema.Type.LONG
+    case _ => false
+  }
+
+  def isTimestamp(schema: Schema): Boolean = schema.getType == Schema.Type.LONG &&
+    (schema.getProp("logicalType") match {
+      case "timestamp-millis" | "timestamp-micros" | "timestamp-nanos" => true
+      case _ => false
+    })
+}
+
 object OffsetDateTimeLogicalType extends LogicalType("datetime-with-offset") {
   override def validate(schema: Schema): Unit = {
     super.validate(schema)

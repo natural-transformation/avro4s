@@ -95,8 +95,13 @@ the two histories.
 * Built-in scalar alternatives use the same branch assignment on read
   and write when both representations identify the opposite branch. With
   `Either[Double, LocalDate]` and `[date, double]`, a date stays on the right.
-  When an older int could widen to either a long or a
-  floating-point value in a raw record, the 5.x long preference is retained.
+  An unannotated int still selects a date ahead of a widening conversion
+  to long. When an older int could widen to either a long or a floating-point
+  value in a raw record, the 5.x long preference is retained.
+* With only a data-file header, an `[int, long]` union read as
+  `Either[Long, Double]` widens the two branches in place. A long value
+  of 8 on the second branch now gives `Right(8.0)`. Version 5.4.0 could
+  return `Left(8L)`. Review code that depends on the side of historical values.
 * `Decoder[T].withPolicy(DecodingPolicy.RejectConfigurationErrors)` reports
   configuration exceptions and failed conversions between incompatible
   field types when a raw record and a separate reader schema are available.

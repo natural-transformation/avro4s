@@ -1,6 +1,7 @@
 package com.sksamuel.avro4s
 
 import com.sksamuel.avro4s.{DefaultFieldMapper, FieldMapper}
+import com.sksamuel.avro4s.schemas.TemporalLogicalTypes
 import com.sksamuel.avro4s.encoders.{BigDecimalEncoders, ByteIterableEncoders, CollectionEncoders, EitherEncoders, MagnoliaDerivedEncoder, OptionEncoders, PrimitiveEncoders, StringEncoders, TemporalEncoders, TupleEncoders}
 import org.apache.avro.Schema
 import org.apache.avro.generic.GenericRecord
@@ -107,15 +108,8 @@ object Encoder
       case Double => schema.getType == Schema.Type.DOUBLE
       case Bool => schema.getType == Schema.Type.BOOLEAN
       case Text => schema.getType == Schema.Type.STRING
-      case Time => schema.getProp("logicalType") match {
-        case "time-millis" => schema.getType == Schema.Type.INT
-        case "time-micros" | "nanos-of-the-day" => schema.getType == Schema.Type.LONG
-        case _ => false
-      }
-      case Timestamp => schema.getType == Schema.Type.LONG && (schema.getProp("logicalType") match {
-        case "timestamp-millis" | "timestamp-micros" | "timestamp-nanos" => true
-        case _ => false
-      })
+      case Time => TemporalLogicalTypes.isTime(schema)
+      case Timestamp => TemporalLogicalTypes.isTimestamp(schema)
       case Other => false
     }
   }

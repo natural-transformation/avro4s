@@ -54,10 +54,13 @@ Schema defaults still have no union tag. See [composite defaults](composite-defa
 
 Two named alternatives retain the 5.x positional contract. Branch zero
 prepares Left and branch one prepares Right. For scalar alternatives,
-including numbers, times, booleans and text, the built-in codecs recognize a reversed order when
-both representations identify the opposite branch. For example, a date
-uses the int branch beside a double. Widening alone does not establish a
-reversal. Custom left guards retain precedence.
+including numbers, times, booleans and text, the built-in codecs recognize
+a reversed order when both representations identify the opposite branch.
+For example, a date uses the int branch beside a double. One exact match
+and a plain numeric promotion can also identify the sides when the original
+order cannot work. For `Either[Double, Long]` with `[int, double]`, the
+double goes to Left and the int widens to Right. If both sides can widen
+in the supplied order, that order wins. Custom left guards retain precedence.
 
 With two records of the same shape, a reversed schema can silently exchange
 Left and Right. Strict decoding cannot infer which side the writer intended.
