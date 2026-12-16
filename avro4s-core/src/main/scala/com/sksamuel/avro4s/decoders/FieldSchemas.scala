@@ -1,10 +1,11 @@
 package com.sksamuel.avro4s.decoders
 
-import com.sksamuel.avro4s.{Avro4sConfigurationException, ReleasingData}
+import com.sksamuel.avro4s.{Avro4sConfigurationException, Avro4sDecodingException, ReleasingData}
 import com.sksamuel.avro4s.avroutils.SchemaHelper.promotes
 import com.sksamuel.avro4s.schemas.{NanosOfTheDayLogicalType, TemporalLogicalTypes, TimestampNanosLogicalType}
 import org.apache.avro.{LogicalTypes, Resolver, Schema}
 import org.apache.avro.Resolver.{Action, Container, ReaderUnion, RecordAdjust, WriterUnion}
+import org.apache.avro.generic.GenericFixed
 
 import scala.collection.mutable
 import scala.jdk.CollectionConverters.*
@@ -40,7 +41,27 @@ private[avro4s] object FieldSchemas {
     */
   final case class RawField private (written: Schema, prepared: Schema, schema: Schema,
                                      requiresWriterUnits: Boolean, matched: Boolean = true,
-                                     branches: List[RawField] = Nil, private val element: Option[RawField] = None) {
+                                     branches: List[RawField] = Nil, private val element: Option[RawField] = None,
+                                     private val alternatives: List[Schema] = Nil) {
+
+    // Several writer branches can feed one logical scalar. Only the datum
+    // identifies its unit, including the full name of a fixed decimal.
+    def decodeAlternatives[T](prepare: Schema => Any => T): Any => T =
+      if (alternatives.isEmpty) prepare(schema)
+      else {
+        val readers = alternatives.map(s => s.getFullName -> prepare(s)).toMap
+        value => {
+          val name = value match {
+            case fixed: GenericFixed => fixed.getSchema.getFullName
+            case _: java.nio.ByteBuffer | _: Array[Byte] => "bytes"
+            case _: CharSequence => "string"
+            case _: Int => "int"
+            case _: Long => "long"
+            case _ => throw new Avro4sDecodingException(s"Cannot identify a branch of $written", value)
+          }
+          readers.getOrElse(name, throw new Avro4sDecodingException(s"Cannot read $name as $prepared", value))(value)
+        }
+      }
 
     /** Remove the enclosing Option only. Element nulls belong to the child decoder. */
     def withoutNulls: RawField = branches match {
@@ -74,7 +95,7 @@ private[avro4s] object FieldSchemas {
         RawField(written, prepared, result, child.requiresWriterUnits, element = Some(child))
       }
 
-      if (written.isUnion || prepared.isUnion) union(written, prepared)
+      if (written.isUnion || prepared.isUnion) union(written, prepared, writing = false)
       else if (bothAre(Schema.Type.ARRAY, written, prepared))
         container(apply(written.getElementType, prepared.getElementType), prepared.getElementType, Schema.createArray)
       else if (bothAre(Schema.Type.MAP, written, prepared))
@@ -87,7 +108,12 @@ private[avro4s] object FieldSchemas {
       }
     }
 
-    private def union(written: Schema, prepared: Schema): RawField = {
+    // A writer must bind each Scala alternative to one wire branch before
+    // it has a datum. Only a reader can dispatch on the stored value.
+    def unionForWrite(wire: Schema, derived: Schema): Schema =
+      union(wire, derived, writing = true).schema
+
+    private def union(written: Schema, prepared: Schema, writing: Boolean): RawField = {
       val sources = notNull(written)
       val targets = notNull(prepared)
 
@@ -131,14 +157,27 @@ private[avro4s] object FieldSchemas {
       }
 
       def adapt(target: Schema): RawField = {
-        // A single decimal reader can consume both text and its binary storage.
-        // Keep the whole writer union so the decoder can distinguish the two
-        // at read time. Unannotated bytes inherit the prepared scale.
-        if (targets.size == 1 && target.getLogicalType.isInstanceOf[LogicalTypes.Decimal] &&
-            sources.exists(_.getType == Schema.Type.STRING)) {
-          sources.find(_.getFullName == target.getFullName) match {
-            case Some(binary) => return apply(binary, target).copy(written = written, requiresWriterUnits = true)
-            case None => // The ordinary text-only conversion still applies.
+        // Keep separate units when multiple representations feed a single
+        // reader. An Either still needs a unique assignment to each side.
+        if (targets.size == 1 && sources.size > 1) {
+          val candidates =
+            if (target.getLogicalType.isInstanceOf[LogicalTypes.Decimal])
+              sources.filter(s => compatibleAlternative(s, target) || s.getFullName == target.getFullName)
+            else if (TemporalLogicalTypes.isTime(target)) sources.filter(TemporalLogicalTypes.isTime)
+            else Nil
+          if (candidates.size > 1 && !writing) {
+            val alternatives = candidates.map(s => apply(s, target).schema)
+            val primary = alternatives.find(_.getFullName == target.getFullName).getOrElse(target)
+            return RawField(written, target, primary, requiresWriterUnits = true, alternatives = alternatives)
+          }
+          // A text alternative does not displace an unannotated binary
+          // representation that inherits the Scala decimal's scale.
+          if (writing && candidates.exists(_.getType == Schema.Type.STRING) &&
+              !candidates.exists(sameLogicalFamily(_, target))) {
+            candidates.find(_.getFullName == target.getFullName) match {
+              case Some(binary) => return apply(binary, target)
+              case None =>
+            }
           }
         }
         choose(target) match {

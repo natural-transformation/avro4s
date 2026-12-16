@@ -13,7 +13,11 @@ object TemporalValueTest {
   val micros = LogicalTypes.timestampMicros().addToSchema(Schema.create(Schema.Type.LONG))
   val nanos = new Schema.Parser().parse("""{"type":"long","logicalType":"timestamp-nanos"}""")
   val timeMillis = LogicalTypes.timeMillis().addToSchema(Schema.create(Schema.Type.INT))
+  val timeMicros = LogicalTypes.timeMicros().addToSchema(Schema.create(Schema.Type.LONG))
+  val timeNanos = new Schema.Parser().parse("""{"type":"long","logicalType":"nanos-of-the-day"}""")
 
+  case class Clock(at: LocalTime)
+  case class Schedule(times: List[Option[LocalTime]])
   case class Detail(at: Instant)
   case class Timeline(id: Int,
                       at: Instant = Instant.ofEpochSecond(1, 234567890),
@@ -76,6 +80,33 @@ class TemporalValueTest extends AnyFunSuite with Matchers {
     write(encoder, timeMillis, value) shouldBe expected
     rawBytes(encoder.directWriter(timeMillis).write(value, _)) shouldBe expected
     Decoder[LocalTime].decode(timeMillis)(Long.box(86399999L)) shouldBe LocalTime.of(23, 59, 59, 999000000)
+  }
+
+  test("raw times use the selected writer branch even when the reader already matches one unit") {
+    def clock(field: Schema): Schema =
+      SchemaBuilder.record("Clock").fields().name("at").`type`(field).noDefault().endRecord()
+    for (prepared <- List(timeMillis, timeMicros, timeNanos)) {
+      val read = Decoder[Clock].strict.decode(clock(prepared))
+      for ((fine, factor) <- List(timeMicros -> 1000L, timeNanos -> 1L);
+           union <- List(Schema.createUnion(timeMillis, fine), Schema.createUnion(fine, timeMillis))) {
+        val writer = clock(union)
+        read(recordOf(writer, "at" -> 42)) shouldBe Clock(LocalTime.ofNanoOfDay(42000000L))
+        read(recordOf(writer, "at" -> 42L)) shouldBe Clock(LocalTime.ofNanoOfDay(42L * factor))
+        // A whole day is invalid in milliseconds, but would fit in either finer unit.
+        intercept[java.time.DateTimeException](read(recordOf(writer, "at" -> 86400000)))
+      }
+    }
+  }
+
+  test("mixed time units and nulls retain their meaning in one raw array") {
+    val read = FromRecord[Schedule](AvroSchema[Schedule])
+    val items = java.util.Arrays.asList[AnyRef](Long.box(42L), null, Int.box(42))
+    for ((fine, factor) <- List(timeMicros -> 1000L, timeNanos -> 1L)) {
+      val union = Schema.createUnion(fine, AvroSchema[None.type], timeMillis)
+      val writer = SchemaBuilder.record("Schedule").fields().name("times").`type`(Schema.createArray(union)).noDefault().endRecord()
+      read.from(recordOf(writer, "times" -> items)) shouldBe Schedule(List(
+        Some(LocalTime.ofNanoOfDay(42L * factor)), None, Some(LocalTime.ofNanoOfDay(42000000L))))
+    }
   }
 
   test("optional millisecond times write the int union tag") {

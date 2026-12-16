@@ -16,9 +16,15 @@ import scala.util.Using
 
 object ValidatedPayloadTest {
   enum Size { case Small, Large }
+  enum OtherSize { case Large, Small }
+  case class Billing(kind: Size)
+  case class Shipping(kind: OtherSize)
+  case class Order(billing: Billing, shipping: Shipping)
+  case class User(id: Int, name: String)
   case class Item(id: Int, size: Size, amount: BigDecimal)
   case class Renamed(id: Int, @AvroAlias("old") size: Size)
   case class Shared(@AvroAlias("old") first: Size, @AvroAlias("old") second: Size)
+  case class OptionalCopy(@AvroAlias("old") first: Size, @AvroAlias("old") second: Option[Size])
   case class Ambiguous(@AvroAlias("old") size: Size, @AvroAlias("old") count: Int)
   case class Accepted(id: Int)
   case class Rejected(id: Int)
@@ -47,6 +53,11 @@ class ValidatedPayloadTest extends AnyFunSuite with Matchers {
     val out = new ByteArrayOutputStream()
     Using.resource(AvroOutputStream.binary(wire, Encoder[T]).to(out).build())(_.write(value))
     out.toByteArray shouldBe bytes
+    checkReads(wire, value, bytes, resolve)
+  }
+
+  private def checkReads[T: SchemaFor: Decoder](wire: Schema, value: T, bytes: Array[Byte],
+                                               resolve: Boolean = true): Unit = {
     val raw = new GenericDatumReader[AnyRef](wire).read(null, DecoderFactory.get().binaryDecoder(bytes, null))
     for (decoder <- List(Decoder[T], Decoder[T].strict)) {
       decoder.decode(AvroSchema[T])(raw) shouldBe value
@@ -64,6 +75,29 @@ class ValidatedPayloadTest extends AnyFunSuite with Matchers {
       val resolved = AvroInputStream.data[T].from(file.toByteArray).buildWithReaderSchema(AvroSchema[T])
       Using.resource(resolved)(_.iterator.toList shouldBe List(value))
     }
+  }
+
+  test("a written null default does not invalidate a present field that is required today") {
+    type Result = Validated[String, User]
+    val user = Schema.createRecord(AvroSchema[User].getFullName, null, null, false, java.util.List.of(
+      new Schema.Field("id", AvroSchema[Int]),
+      new Schema.Field("name", AvroSchema[Option[String]], null, Schema.Field.NULL_DEFAULT_VALUE)))
+    val wire = payload[Result](user)
+    val value: Result = Validated.Valid(User(7, "ann"))
+    val bytes = Array[Byte](2, 14, 2, 6, 97, 110, 110)
+    checkReads(wire, value, bytes)
+    checkReads(Schema.createArray(wire), List(value), Array[Byte](2) ++ bytes ++ Array[Byte](0), resolve = false)
+  }
+
+  test("a reused wire record preserves the enum order of each Scala type on both paths") {
+    type Result = Validated[String, Order]
+    val address = Schema.createRecord("Address", null, "wire", false,
+      java.util.List.of(new Schema.Field("kind", reversedSize)))
+    val order = Schema.createRecord(AvroSchema[Order].getFullName, null, null, false,
+      java.util.List.of(new Schema.Field("billing", address), new Schema.Field("shipping", address)))
+    // Both values are Small at wire index 1, despite opposite Scala ordinals.
+    val value: Result = Validated.Valid(Order(Billing(Size.Small), Shipping(OtherSize.Small)))
+    check(payload[Result](order), value, Array(2, 2, 2), resolve = false)
   }
 
   test("an external enum retains its symbol on both sides, including a non-empty error list") {
@@ -123,11 +157,60 @@ class ValidatedPayloadTest extends AnyFunSuite with Matchers {
     }
   }
 
-  test("a shared alias keeps matching schema interpretations and rejects conflicting ones") {
-    val bytes = oldItemFile()
-    fromHeader[Validated[String, Shared]](bytes) shouldBe Validated.Valid(Shared(Size.Small, Size.Small))
-    val error = intercept[Avro4sConfigurationException](fromHeader[Validated[String, Ambiguous]](bytes))
+  test("each parameter independently decodes a shared old name, including mapped names") {
+    for (mapped <- List(false, true)) {
+      val bytes = oldItemFile(mapped)
+      fromHeader[Validated[String, Shared]](bytes) shouldBe Validated.Valid(Shared(Size.Small, Size.Small))
+      fromHeader[Validated[String, OptionalCopy]](bytes) shouldBe Validated.Valid(OptionalCopy(Size.Small, Some(Size.Small)))
+      val error = intercept[Avro4sDecodingException](fromHeader[Validated[String, Ambiguous]](bytes))
+      error.getMessage should include("INT")
+    }
+  }
+
+  test("writing can use a single alias but cannot choose between two source values") {
+    type Result = Validated[String, Renamed]
+    val old = Schema.createRecord("Item", null, "wire", false, java.util.List.of(
+      new Schema.Field("old", reversedSize), new Schema.Field("id", AvroSchema[Int])))
+    check[Result](payload[Result](old), Validated.Valid(Renamed(7, Size.Small)), Array(2, 2, 14), resolve = false)
+
+    type Conflict = Validated[String, Shared]
+    val single = Schema.createRecord("Single", null, "wire", false, java.util.List.of(new Schema.Field("old", reversedSize)))
+    val error = intercept[Avro4sConfigurationException] {
+      Encoder[Conflict].encode(payload[Conflict](single))(Validated.Valid(Shared(Size.Small, Size.Large)))
+    }
     error.getMessage should include("old")
+  }
+
+  test("writes nullable payloads in either order and present optional values to required fields") {
+    type Required = Validated[String, String]
+    type Optional = Validated[String, Option[String]]
+    val text = AvroSchema[String]
+    val nil = Schema.create(Schema.Type.NULL)
+    check[Required](payload[Required](Schema.createUnion(nil, text)), Validated.Valid("a"), Array(2, 2, 2, 97))
+    check[Required](payload[Required](Schema.createUnion(text, nil)), Validated.Valid("a"), Array(2, 0, 2, 97))
+    val wire = payload[Optional](text)
+    check[Optional](wire, Validated.Valid(Some("a")), Array(2, 2, 97))
+    intercept[Avro4sEncodingException](Encoder[Optional].encode(wire)(Validated.Valid(None)))
+  }
+
+  test("nullable decimal writes use the supplied scale and never guess between binary branches") {
+    type Result = Validated[String, BigDecimal]
+    val nil = Schema.create(Schema.Type.NULL)
+    val decimal = LogicalTypes.decimal(8, 4).addToSchema(Schema.create(Schema.Type.BYTES))
+    val value: Result = Validated.Valid(BigDecimal("12.3456"))
+    check(payload[Result](Schema.createUnion(nil, decimal)), value, Array(2, 2, 6, 1, 0xe2.toByte, 0x40), resolve = false)
+    val fixed = LogicalTypes.decimal(8, 4).addToSchema(Schema.createFixed("Amount", null, "wire", 4))
+    val ambiguous = Schema.createUnion(nil, Schema.create(Schema.Type.BYTES), fixed)
+    intercept[Avro4sConfigurationException](Encoder[Result].encode(payload[Result](ambiguous))(value))
+
+    // An optional decimal already binds to the annotated fixed branch.
+    // Reading both binary representations must not change its writer tag.
+    type Optional = Validated[String, Option[BigDecimal]]
+    check[Optional](payload[Optional](ambiguous), Validated.Valid(Some(BigDecimal("12.3456"))),
+      Array(2, 4, 0, 1, 0xe2.toByte, 0x40), resolve = false)
+    val plain = Schema.createUnion(nil, AvroSchema[String], Schema.create(Schema.Type.BYTES))
+    check[Optional](payload[Optional](plain), Validated.Valid(Some(BigDecimal("1.23"))),
+      Array(2, 4, 2, 123), resolve = false)
   }
 
   test("an inner Either keeps its record name when supplied in reverse order") {

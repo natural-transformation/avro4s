@@ -17,6 +17,7 @@ object UnionFieldEvolutionTest {
   case class Balance(value: Either[Boolean, BigDecimal])
   case class Label(value: Either[String, Int])
   case class Price(value: BigDecimal = BigDecimal("1.00"))
+  case class OptionalPrice(value: Option[BigDecimal])
   case class Time(value: Either[String, Instant])
   case class Clock(value: Either[String, LocalTime])
   case class Envelope(value: Time = Time(Left("default")))
@@ -103,6 +104,39 @@ class UnionFieldEvolutionTest extends AnyFunSuite with Matchers {
     for (union <- List(Schema.createUnion(text, bytes), Schema.createUnion(bytes, text))) {
       read(record(union, ByteBuffer.wrap(Array[Byte](49)))) shouldBe Price(BigDecimal("0.49"))
       read(record(union, new Utf8("1.25"))) shouldBe Price(BigDecimal("1.25"))
+    }
+  }
+
+  test("a nullable fixed decimal beside text keeps the writer scale") {
+    val fixed = LogicalTypes.decimal(8, 4).addToSchema(Schema.createFixed("Amount", null, "test", 4))
+    val value = new GenericData.Fixed(fixed, ByteBuffer.allocate(4).putInt(125000).array())
+    val empty = Schema.create(Schema.Type.NULL)
+    val read = FromRecord[OptionalPrice](AvroSchema[OptionalPrice])
+    for (writer <- List(Schema.createUnion(empty, text, fixed), Schema.createUnion(fixed, text, empty))) {
+      read.from(record(writer, null)) shouldBe OptionalPrice(None)
+      read.from(record(writer, new Utf8("1.25"))) shouldBe OptionalPrice(Some(BigDecimal("1.25")))
+      read.from(record(writer, value)) shouldBe OptionalPrice(Some(BigDecimal("12.5000")))
+    }
+  }
+
+  test("each named fixed decimal, bytes and text use their own representation in one writer union") {
+    val cents = LogicalTypes.decimal(8, 2).addToSchema(Schema.createFixed("Price", null, "a", 4))
+    val mills = LogicalTypes.decimal(8, 3).addToSchema(Schema.createFixed("Price", null, "b", 4))
+    val bytes = ByteBuffer.allocate(4).putInt(125000).array()
+    val read = Decoder[Price].strict.decode(AvroSchema[Price])
+    for (writer <- List(Schema.createUnion(text, cents, mills, decimal), Schema.createUnion(decimal, mills, cents, text))) {
+      val row = record(writer, null)
+      def check(value: AnyRef, expected: String): Unit = {
+        row.put(0, value)
+        read(row) shouldBe Price(BigDecimal(expected))
+      }
+      check(new GenericData.Fixed(cents, bytes), "1250.00")
+      check(new GenericData.Fixed(mills, bytes), "125.000")
+      check(ByteBuffer.wrap(bytes), "12.5000")
+      check(bytes, "12.5000")
+      check("0.125", "0.125")
+      row.put(0, new GenericData.Fixed(Schema.createFixed("Price", null, "other", 4), bytes))
+      intercept[Avro4sDecodingException](read(row))
     }
   }
 

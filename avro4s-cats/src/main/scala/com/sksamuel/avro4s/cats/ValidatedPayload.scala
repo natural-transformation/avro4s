@@ -13,18 +13,24 @@ private[cats] object ValidatedPayload {
   private def originalName(field: Schema.Field): String =
     Option(SchemaCopy.originalName(field)).getOrElse(field.name())
 
-  // Follow the record decoder's name-before-alias lookup, including mapped fields.
-  // Multiple parameters may read one old field when they agree on its schema.
-  private def byAlias(wire: Schema, expected: Schema, field: Schema.Field): Schema.Field = {
-    val matches = expected.getFields.asScala.iterator.filter { candidate =>
-      candidate.aliases().asScala.exists(name => SchemaCopy.fieldFor(wire, name) eq field) &&
-        SchemaCopy.fieldFor(wire, originalName(candidate)) == null
-    }
-    val first = matches.nextOption().orNull
-    if (first != null && matches.exists(_.schema() != first.schema()))
-      throw new Avro4sConfigurationException(s"Ambiguous field alias '${field.name()}' in ${expected.getFullName}")
-    first
+  // An old default need not fit the codec's type, e.g. null for a now required string.
+  // Avro still uses the original wire schema for resolution and serialization.
+  private def codecField(field: Schema.Field, schema: Schema): Schema.Field = {
+    val copy = new Schema.Field(field.name(), schema, field.doc(), null, field.order())
+    field.aliases().asScala.foreach(copy.addAlias)
+    copy.addAllProps(field)
+    copy
   }
+
+  private def renamedFields(wire: Schema, expected: Schema): List[(Schema.Field, Schema.Field)] =
+    for {
+      param <- expected.getFields.asScala.toList
+      if SchemaCopy.fieldFor(wire, originalName(param)) == null && wire.getField(param.name()) == null
+      old <- param.aliases().asScala.iterator.map(SchemaCopy.fieldFor(wire, _)).find(_ != null)
+    } yield param -> old
+
+  private def optional(union: Schema): Boolean =
+    union.getTypes.size() == 2 && union.isNullable
 
   /**
     * Avro writes wrapper payloads by record position but selects a union or enum
@@ -34,7 +40,8 @@ private[cats] object ValidatedPayload {
     */
   def codecSchema(supplied: Schema, derived: Schema, writing: Boolean): Schema = {
     if (supplied == derived) return supplied
-    val records = new IdentityHashMap[Schema, Schema]()
+    // The same Avro record may be projected into different Scala types.
+    val records = new IdentityHashMap[Schema, IdentityHashMap[Schema, Schema]]()
 
     def align(wire: Schema, expected: Schema): Schema = {
       if (wire eq expected) return wire
@@ -45,28 +52,50 @@ private[cats] object ValidatedPayload {
 
       (wire.getType, expected.getType) match {
         case (RECORD, RECORD) =>
-          val seen = records.get(wire)
+          val copies = records.computeIfAbsent(wire, _ => new IdentityHashMap[Schema, Schema]())
+          val seen = copies.get(expected)
           if (seen != null) return seen
           val record = Schema.createRecord(wire.getName, wire.getDoc, wire.getNamespace, wire.isError)
-          records.put(wire, record)
+          copies.put(expected, record)
           wire.getAliases.asScala.foreach(record.addAlias(_, ""))
-          record.setFields(wire.getFields.asScala.map { field =>
+          val renamed = renamedFields(wire, expected)
+          val fields = wire.getFields.asScala.map { field =>
             val named = SchemaCopy.fieldFor(expected, originalName(field))
-            val child = if (named != null || writing) named else byAlias(wire, expected, field)
-            new Schema.Field(field, if (child == null) field.schema() else align(field.schema(), child.schema()))
-          }.asJava)
+            if (named != null) codecField(field, align(field.schema(), named.schema()))
+            else if (!writing) codecField(field, field.schema())
+            else renamed.collect { case (param, old) if old eq field => param } match {
+              case Nil => codecField(field, field.schema())
+              case List(param) => codecField(param, align(field.schema(), param.schema()))
+              case _ => throw new Avro4sConfigurationException(
+                s"Multiple parameters would write field '${field.name()}' in ${expected.getFullName}")
+            }
+          }
+          // On reads every parameter can interpret the same old value independently.
+          // These additional fields are never part of a writer's positional layout.
+          val aliases = if (writing) Nil else renamed.map { (param, old) =>
+            codecField(param, align(old.schema(), param.schema()))
+          }
+          record.setFields((fields ++ aliases).asJava)
           withProps(record)
         case (ARRAY, ARRAY) =>
           withProps(Schema.createArray(align(wire.getElementType, expected.getElementType)))
         case (MAP, MAP) =>
           withProps(Schema.createMap(align(wire.getValueType, expected.getValueType)))
         case (UNION, UNION) =>
-          val ordered = if (writing) FieldSchemas.RawField(wire, expected).schema else expected
+          val ordered = if (writing) FieldSchemas.RawField.unionForWrite(wire, expected) else expected
           val branches = ordered.getTypes.asScala.map { branch =>
             val index = wire.getIndexNamed(branch.getFullName)
             if (index == null) branch else align(wire.getTypes.get(index), branch)
           }
           withProps(Schema.createUnion(branches.asJava))
+        // Adapt only a single nullable alternative. A wider union may hold
+        // several representations of the same logical type.
+        case (UNION, _) if writing && optional(wire) =>
+          align(wire.getTypes.asScala.find(_.getType != NULL).get, expected)
+        case (_, UNION) if writing && wire.getType != NULL && optional(expected) =>
+          Schema.createUnion(expected.getTypes.asScala.map { branch =>
+            if (branch.getType == NULL) branch else align(wire, branch)
+          }.asJava)
         // On reads decodeRaw still needs both original units, including
         // those of a branch whose codec is incompatible with the writer.
         case _ if !writing => expected

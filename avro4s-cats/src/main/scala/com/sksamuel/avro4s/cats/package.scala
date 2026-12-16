@@ -116,10 +116,14 @@ package object cats:
     val field = valueField(wrapper)
     val pos = field.pos()
     val supplied = field.schema()
+    val nullable = FieldSchemas.isNullable(supplied)
     lazy val encode = encoder.encode(ValidatedPayload.codecSchema(supplied, derived.schema, writing = true))
     value => {
+      val payload = encode(value)
+      if (payload == null && !nullable)
+        throw new Avro4sEncodingException(s"Validated wrapper ${wrapper.getFullName} requires a non-null value")
       val record = new GenericData.Record(wrapper)
-      record.put(pos, encode(value))
+      record.put(pos, payload)
       record
     }
   }

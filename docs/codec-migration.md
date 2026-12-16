@@ -82,6 +82,10 @@ the two histories.
   writer and reader schemas still reject incompatible [units](logical-types.md).
   Decimal bytes and fixed values cannot be interpreted as UTF-8 by a raw
   string field. A decimal value needs a scale from the writer or reader.
+  When one decimal field accepts text, bytes or several fixed types, keep
+  the full Avro name on each fixed value so the reader can find its scale.
+  For a union of `time-millis` and `time-micros`, preserve the raw `Int` and
+  `Long` values. Widening both to `Long` loses the distinction between units.
 * Cats `Validated` uses each wrapper's `value` schema for units and preserves
   the derived enum symbols and `Either` sides. Use the generated
   `InvalidWrapper` and `ValidWrapper` name prefixes. Earlier versions could
@@ -89,6 +93,12 @@ the two histories.
   them. These layouts now fail preparation. Check historical
   messages if producers used custom decimal scales or swapped the wrapper
   order. Verify both the side and the amount against an independent source.
+* In a `Validated` payload, two Scala parameters can read the same old field
+  through `@AvroAlias`. For writes, an exact name wins. Otherwise only one
+  parameter may supply the old field. If two parameters share its alias,
+  project to a record with one source for that field before writing.
+  A present `Some(x)` can be written to a required field. Check for `None`
+  before using a schema that disallows null.
 * Reading with the writer schema supports widening Avro ints and longs to
   `Float` or `Double`, and floats to `Double`. Check fields previously
   replaced by Scala defaults. Ordinary floating-point rounding still applies.

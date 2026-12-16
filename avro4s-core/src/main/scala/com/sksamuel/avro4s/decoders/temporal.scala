@@ -58,6 +58,9 @@ trait TemporalDecoders:
   given LocalTimeDecoder: Decoder[LocalTime] = new Decoder[LocalTime] {
     override private[avro4s] def unionDecoding: Encoder.UnionType = Encoder.UnionType.Time
 
+    override private[avro4s] def decodeRaw(field: FieldSchemas.RawField): Any => LocalTime =
+      field.decodeAlternatives(decode)
+
     override def decode(schema: Schema): Any => LocalTime = {
 
       val toNanosFactor = schema.getLogicalType match {
