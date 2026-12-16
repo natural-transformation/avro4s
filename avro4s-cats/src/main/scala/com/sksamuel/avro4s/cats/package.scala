@@ -3,7 +3,7 @@ package com.sksamuel.avro4s
 import _root_.cats.data.{NonEmptyList, NonEmptyVector, NonEmptyChain, Validated, ValidatedNel}
 import org.apache.avro.Schema
 import com.sksamuel.avro4s.avroutils.{SchemaCopy, SchemaHelper}
-import com.sksamuel.avro4s.ImmutableRecord
+import com.sksamuel.avro4s.decoders.FieldSchemas
 import scala.language.implicitConversions
 import scala.reflect.ClassTag
 import org.apache.avro.generic.GenericData
@@ -50,44 +50,30 @@ package object cats:
       { value => value.map(encode).toNonEmptyList.toList.asJava }
     }
 
-  given[T](using decoder: Decoder[T]): Decoder[NonEmptyList[T]] = new Decoder[NonEmptyList[T]] :
-    override def decode(schema: Schema): Any => NonEmptyList[T] = {
-      require(schema.getType == Schema.Type.ARRAY)
-      val decode = decoder.decode(schema.getElementType)
-      { value =>
-        value match {
-          case array: Array[_] => NonEmptyList.fromListUnsafe(array.toList.map(decode))
-          case list: java.util.Collection[_] => NonEmptyList.fromListUnsafe(list.asScala.map(decode).toList)
-          case other => sys.error("Unsupported type " + other)
-        }
+  private def nonEmptyDecoder[T, C](item: Decoder[T])(build: Iterator[T] => C): Decoder[C] =
+    new Decoder[C] {
+      override def decode(schema: Schema): Any => C = {
+        require(schema.getType == Schema.Type.ARRAY)
+        elements(item.decode(schema.getElementType))
+      }
+
+      override private[avro4s] def decodeRaw(field: FieldSchemas.RawField): Any => C =
+        if (field.schema.getType == Schema.Type.ARRAY) elements(item.decodeRaw(field.child))
+        else decode(field.schema)
+
+      private def elements(read: Any => T): Any => C = {
+        case array: Array[_] => build(array.iterator.map(read))
+        case list: java.util.Collection[_] => build(list.asScala.iterator.map(read))
+        case other => sys.error("Unsupported type " + other)
       }
     }
 
-  given[T](using decoder: Decoder[T]): Decoder[NonEmptyVector[T]] = new Decoder[NonEmptyVector[T]] :
-    override def decode(schema: Schema): Any => NonEmptyVector[T] = {
-      require(schema.getType == Schema.Type.ARRAY)
-      val decode = decoder.decode(schema.getElementType)
-      { value =>
-        value match {
-          case array: Array[_] => NonEmptyVector.fromVectorUnsafe(array.toVector.map(decode))
-          case list: java.util.Collection[_] => NonEmptyVector.fromVectorUnsafe(list.asScala.map(decode).toVector)
-          case other => sys.error("Unsupported type " + other)
-        }
-      }
-    }
-
-  given[T](using decoder: Decoder[T]): Decoder[NonEmptyChain[T]] = new Decoder[NonEmptyChain[T]] :
-    override def decode(schema: Schema): Any => NonEmptyChain[T] = {
-      require(schema.getType == Schema.Type.ARRAY)
-      val decode = decoder.decode(schema.getElementType)
-      { value =>
-        value match {
-          case array: Array[_] => NonEmptyChain.fromSeq(array.toList.map(decode)).get
-          case list: java.util.Collection[_] => NonEmptyChain.fromSeq(list.asScala.map(decode).toList).get
-          case other => sys.error("Unsupported type " + other)
-        }
-      }
-    }
+  given[T](using decoder: Decoder[T]): Decoder[NonEmptyList[T]] =
+    nonEmptyDecoder(decoder)(items => NonEmptyList.fromListUnsafe(items.toList))
+  given[T](using decoder: Decoder[T]): Decoder[NonEmptyVector[T]] =
+    nonEmptyDecoder(decoder)(items => NonEmptyVector.fromVectorUnsafe(items.toVector))
+  given[T](using decoder: Decoder[T]): Decoder[NonEmptyChain[T]] =
+    nonEmptyDecoder(decoder)(items => NonEmptyChain.fromSeq(items.toList).get)
 
   extension (name: String)
     def removeSpecialCharacters: String = name.replace('$', '.').replace(".", "_")
@@ -110,43 +96,64 @@ package object cats:
     )
 
   // The wrapper name identifies the side even when the two payloads have identical schemas.
-  private def validatedBranches(union: Schema): (Schema, Schema) = {
-    SchemaHelper.validateUnionOfTwoSchema(union, "Validated")
-    val first = union.getTypes.get(0)
-    val second = union.getTypes.get(1)
-    def wrapper(s: Schema, prefix: String) = s.getType == Schema.Type.RECORD && s.getName.startsWith(prefix)
-    if (wrapper(first, "InvalidWrapper") && wrapper(second, "ValidWrapper")) (first, second)
-    else if (wrapper(second, "InvalidWrapper") && wrapper(first, "ValidWrapper")) (second, first)
-    else throw new Avro4sConfigurationException("Validated requires one InvalidWrapper and one ValidWrapper record")
-  }
+  private def isInvalid(s: Schema): Boolean = s.getType == Schema.Type.RECORD && s.getName.startsWith("InvalidWrapper")
+  private def isValid(s: Schema): Boolean = s.getType == Schema.Type.RECORD && s.getName.startsWith("ValidWrapper")
 
-  private def valueField(wrapper: Schema): Schema.Field = {
-    val field = SchemaCopy.fieldFor(wrapper, "value")
+  private def validatedBranches(union: Schema): (Schema, Schema) =
+    SchemaHelper.orderedPair(union, "Validated")(isInvalid, isValid)
+
+  private def valueField(wrapper: Schema, mappedName: String = "value"): Schema.Field = {
+    val original = SchemaCopy.fieldFor(wrapper, "value")
+    val field = if (original == null) wrapper.getField(mappedName) else original
     if (field == null)
       throw new Avro4sConfigurationException(s"Missing value field in Validated wrapper ${wrapper.getFullName}")
     field
   }
 
-  private def wrap[A](wrapper: Schema, encoder: Encoder[A], value: A): GenericRecord = {
+  // Validate both wrapper layouts at preparation. Prepare each child only
+  // once it is used, so an unsupported payload cannot disable its sibling.
+  private def wrap[A](wrapper: Schema, encoder: Encoder[A], derived: SchemaFor[A]): A => GenericRecord = {
     val field = valueField(wrapper)
-    val record = new GenericData.Record(wrapper)
-    record.put(field.pos(), encoder.encode(field.schema())(value))
-    record
+    val pos = field.pos()
+    val supplied = field.schema()
+    lazy val encode = encoder.encode(ValidatedPayload.codecSchema(supplied, derived.schema, writing = true))
+    value => {
+      val record = new GenericData.Record(wrapper)
+      record.put(pos, encode(value))
+      record
+    }
   }
 
-  private def unwrap[A](record: GenericRecord, decoder: Decoder[A]): A = {
-    // A raw record can have another schema than the one the decoder was prepared with.
-    val field = valueField(record.getSchema)
-    decoder.decode(field.schema())(record.get(field.pos()))
+  private def unwrap[A](wrapper: Schema, decoder: Decoder[A], derived: SchemaFor[A]): GenericRecord => A = {
+    val field = valueField(wrapper)
+    val pos = field.pos()
+    val name = field.name()
+    val supplied = field.schema()
+    val policy = StrictDecoding.current
+    lazy val expected = ValidatedPayload.codecSchema(supplied, derived.schema, writing = false)
+    // Lazy collections can force this child long after the enclosing policy has returned.
+    def prepare(wire: Schema) = StrictDecoding.withPolicy(policy) {
+      decoder.withPolicy(policy).decodeRaw(FieldSchemas.RawField(wire, expected))
+    }
+    lazy val decode = prepare(supplied)
+    record =>
+      if (record.getSchema eq wrapper) decode(record.get(pos))
+      else {
+        val actual = valueField(record.getSchema, name)
+        val read = if (actual.schema() eq supplied) decode else prepare(actual.schema())
+        read(record.get(actual.pos()))
+      }
   }
 
   given [E, T] (using eEncoder: Encoder[E], eSchemaFor: SchemaFor[E], tEncoder: Encoder[T], tSchemaFor: SchemaFor[T]): Encoder[Validated[E, T]] =
     new Encoder[Validated[E, T]] {
       override def encode(schema: Schema): Validated[E, T] => AnyRef = {
         val (invalidSchema, validSchema) = validatedBranches(schema)
+        val invalid = wrap(invalidSchema, eEncoder, eSchemaFor)
+        val valid = wrap(validSchema, tEncoder, tSchemaFor)
         value => value match {
-          case Validated.Invalid(e) => wrap(invalidSchema, eEncoder, e)
-          case Validated.Valid(t) => wrap(validSchema, tEncoder, t)
+          case Validated.Invalid(e) => invalid(e)
+          case Validated.Valid(t) => valid(t)
         }
       }
     }
@@ -154,14 +161,14 @@ package object cats:
   given [E, T] (using eClassTag: ClassTag[E], eDecoder: Decoder[E], eSchemaFor: SchemaFor[E], tClassTag: ClassTag[T], tDecoder: Decoder[T], tSchemaFor: SchemaFor[T]): Decoder[Validated[E, T]] = 
     new Decoder[Validated[E, T]] {
       override def decode(schema: Schema): Any => Validated[E, T] = {
-        require(schema.getType == Schema.Type.UNION)
+        val (invalidSchema, validSchema) = validatedBranches(schema)
+        val invalid = unwrap(invalidSchema, eDecoder, eSchemaFor)
+        val valid = unwrap(validSchema, tDecoder, tSchemaFor)
 
         value => {
           value match {
-            case v: GenericRecord if v.getSchema.getName.startsWith("InvalidWrapper") =>
-              Validated.Invalid(unwrap(v, eDecoder))
-            case v: GenericRecord if v.getSchema.getName.startsWith("ValidWrapper") =>
-              Validated.Valid(unwrap(v, tDecoder))
+            case v: GenericRecord if isInvalid(v.getSchema) => Validated.Invalid(invalid(v))
+            case v: GenericRecord if isValid(v.getSchema) => Validated.Valid(valid(v))
             case _ =>
               throw new Avro4sDecodingException(
                 s"Could not decode $value into cats.data.Validated[${eClassTag}, ${tClassTag}]",
