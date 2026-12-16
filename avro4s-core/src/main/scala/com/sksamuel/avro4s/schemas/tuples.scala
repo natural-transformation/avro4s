@@ -1,7 +1,8 @@
 package com.sksamuel.avro4s.schemas
 
 import com.sksamuel.avro4s.{CustomUnionDefault, SchemaFor}
-import org.apache.avro.Schema
+import com.sksamuel.avro4s.avroutils.SchemaCopy
+import org.apache.avro.{AvroTypeException, Schema}
 
 trait TupleSchemas:
 
@@ -19,7 +20,9 @@ trait TupleSchemas:
       elements.indices.foreach { i =>
         val name = s"_${i + 1}"
         val element = elements(i).asInstanceOf[SchemaFor[Any]]
-        entries.put(name, element.nestedDefault(value.productElement(i), target.getField(name).schema()))
+        val field = SchemaCopy.fieldFor(target, name)
+        if (field == null) throw new AvroTypeException(s"No field '$name' in default for ${target.getFullName}")
+        entries.put(field.name(), element.nestedDefault(value.productElement(i), field.schema()))
       }
       CustomUnionDefault(target.getFullName, entries)
     }

@@ -1,7 +1,7 @@
 package com.sksamuel.avro4s.encoders
 
 import com.sksamuel.avro4s.avroutils.SchemaHelper
-import com.sksamuel.avro4s.typeutils.{Annotations, Names}
+import com.sksamuel.avro4s.typeutils.UnionBranches
 import com.sksamuel.avro4s.{DirectWriter, Encoder, GenericFallbackWriter, NamedDirectWriter}
 import magnolia1.SealedTrait
 import org.apache.avro.Schema
@@ -83,8 +83,8 @@ private[avro4s] object UnionDirectWriters {
       // annotations. Without inherited annotations it is the name the sort already built:
       // Annotations(own, Nil) gives the same name and namespace as Annotations(own).
       val fullName =
-        if (st.inheritedAnnotations.isEmpty) order.fullNames(position)
-        else Names(st.typeInfo, new Annotations(st.annotations, st.inheritedAnnotations)).fullName
+        if (!ctx.isEnum && st.inheritedAnnotations.isEmpty) order.fullNames(position)
+        else UnionBranches.fullName(ctx, st)
       val subschema: Schema = SchemaHelper.extractTraitSubschema(fullName, schema)
       writers(position) = st.typeclass.asInstanceOf[Encoder[Any]].directWriter(subschema)
       i += 1

@@ -2,11 +2,20 @@ package com.sksamuel.avro4s.schemas
 
 import com.sksamuel.avro4s.SchemaFor
 import com.sksamuel.avro4s.avroutils.SchemaHelper
-import com.sksamuel.avro4s.typeutils.{Annotations, SubtypeOrdering}
+import com.sksamuel.avro4s.typeutils.{Names, SubtypeOrdering, UnionBranches}
 import magnolia1.SealedTrait
 import org.apache.avro.Schema
+import scala.jdk.CollectionConverters.*
 
 object TypeUnions {
+
+  private[schemas] def branch[T](ctx: SealedTrait[SchemaFor, T], st: SealedTrait.Subtype[SchemaFor, T, ?]): Schema = {
+    val source = st.typeclass.schema
+    if (ctx.isEnum && source.getType == Schema.Type.RECORD && source.getFields.isEmpty) {
+      val ns = Names.sanitizeNamespace(UnionBranches.enumNamespace(ctx, st))
+      if (ns == source.getNamespace) source else SchemaHelper.overrideNamespace(source, ns)
+    } else source
+  }
 
   //  def decoder[T](ctx: SealedTrait[Decoder, T],
   //                 env: DefinitionEnvironment[Decoder],
@@ -24,18 +33,35 @@ object TypeUnions {
     // (An unused Seq of two SchemaBuilder-made schemas was removed here. Each
     // SchemaBuilder.builder() creates a name context with all primitive schemas.)
     val sortedSubtypes = ctx.subtypes.sorted(SubtypeOrdering)
-    val branches = sortedSubtypes.map(_.typeclass.schema)
+    val branches = sortedSubtypes.map(st => branch(ctx, st))
     new SchemaFor[T] {
       override val schema: Schema = SchemaHelper.createSafeUnion(branches: _*)
 
       // Keep the derived schema without serializing subtype dispatch or converters.
       private def writeReplace(): AnyRef = SchemaFor[T](schema)
 
+      // An explicit map(overrideNamespace) can move the entire derived
+      // union. Only match the transformed names while building a default,
+      // where the Scala value has already selected the original subtype.
+      // Runtime union codecs still require the exact full name.
+      private def defaultBranch(source: Schema, target: Schema): Schema = {
+        val name = source.getFullName
+        if (target.isUnion && target.getIndexNamed(name) == null && target.getTypes.size == branches.length) {
+          val moved = target.getTypes.asScala
+          val names = branches.iterator.map(_.getName).toSet
+          if (names.size == branches.length && branches.forall(_.getType == Schema.Type.RECORD) &&
+              moved.forall(s => s.getType == Schema.Type.RECORD && s.getNamespace == moved.head.getNamespace &&
+                names.contains(s.getName)))
+            return moved.find(_.getName == source.getName).get
+        }
+        SchemaHelper.extractTraitSubschema(name, target)
+      }
+
       override private[avro4s] def resolveDefault(value: T, target: Schema): AnyRef = {
         val index = sortedSubtypes.indexWhere(_.cast.isDefinedAt(value))
         if (index < 0) throw new org.apache.avro.AvroTypeException("No record branch matches the default")
         val st = sortedSubtypes(index)
-        val child = SchemaHelper.extractTraitSubschema(branches(index).getFullName, target)
+        val child = defaultBranch(branches(index), target)
         st.typeclass.nestedDefault(st.cast(value), child)
       }
     }

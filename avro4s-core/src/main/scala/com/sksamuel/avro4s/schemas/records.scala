@@ -98,7 +98,7 @@ object Records:
   private inline def withDefaultContext[A](record: Schema, name: String)(inline body: A): A =
     try body
     catch {
-      case e: (AvroTypeException | ArithmeticException) =>
+      case e: (AvroTypeException | ArithmeticException | IllegalArgumentException) =>
         throw new AvroTypeException(
           s"Invalid default for field '${record.getFullName}.$name'. ${e.getMessage}. " +
             "Check the default against the field schema, or use @AvroNoDefault to omit the schema default.", e)
@@ -183,9 +183,17 @@ object Records:
         case record: CustomUnionDefault =>
           // 5.3.0 compared the Scala class name with each Avro name. In
           // particular, a renamed optional record kept its null-first tags.
+          def markerFor(p: Product): CustomUnionDefault = p match {
+            // Specialized Tuple2 classes and anonymous enum singletons
+            // have JVM names unrelated to the selected Avro branch.
+            case _: Tuple2[?, ?] | _: scala.reflect.Enum => record
+            case _ =>
+              val name = CustomDefaults.trimmedClassName(p)
+              if (record.className.endsWith("." + name)) record else record.copy(className = name)
+          }
           val marker = default match {
-            case Some(Some(p: Product)) => record.copy(className = CustomDefaults.trimmedClassName(p))
-            case Some(p: Product) => record.copy(className = CustomDefaults.trimmedClassName(p))
+            case Some(Some(p: Product)) => markerFor(p)
+            case Some(p: Product) => markerFor(p)
             case _ => record
           }
           val ordered = SchemaHelper.moveDefaultToHead(schemaWithPossibleNull, marker)

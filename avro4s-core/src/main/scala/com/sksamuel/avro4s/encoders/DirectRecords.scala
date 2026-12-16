@@ -1,6 +1,7 @@
 package com.sksamuel.avro4s.encoders
 
 import com.sksamuel.avro4s.{DirectWriter, Encoder, GenericFallbackWriter, NamedDirectWriter}
+import com.sksamuel.avro4s.avroutils.SchemaCopy
 import magnolia1.CaseClass
 import org.apache.avro.Schema
 import org.apache.avro.io.{Encoder => AvroEncoder}
@@ -38,7 +39,7 @@ private[avro4s] object TupleDirectWriters {
     * Prepares the direct writer of a TupleN. The generic path puts the elements into a
     * GenericData.Record by the names `_1`, `_2`, ..., and prepares elements in tuple
     * order using those names. Direct writing keeps that call order only when the schema
-    * lists exactly `_1` to `_n` in order. Other schemas keep the generic path and encode's
+    * lists `_1` to `_n` in order, including mapped names. Other schemas keep the generic path and encode's
     * preparation errors (for example for a schema that is not a record). So does a user's
     * subclass of `builtIn`, see [[DirectWriter.onlyFor]].
     *
@@ -48,7 +49,7 @@ private[avro4s] object TupleDirectWriters {
               (prepare: IndexedSeq[Schema] => Array[DirectWriter[Any]]): DirectWriter[T] = {
     val isPlainTuple = schema.getType == Schema.Type.RECORD && schema.getFields.size == arity && {
       var i = 0
-      while (i < arity && schema.getFields.get(i).name == s"_${i + 1}") i += 1
+      while (i < arity && (schema.getFields.get(i) eq SchemaCopy.fieldFor(schema, s"_${i + 1}"))) i += 1
       i == arity
     }
     if (!isPlainTuple) new GenericFallbackWriter(encoder, schema)

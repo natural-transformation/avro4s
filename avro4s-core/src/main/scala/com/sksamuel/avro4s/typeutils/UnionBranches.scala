@@ -1,0 +1,21 @@
+package com.sksamuel.avro4s.typeutils
+
+import magnolia1.SealedTrait
+
+/** Names shared by schema derivation, default conversion and the generic and direct union codecs. */
+private[avro4s] object UnionBranches {
+  // Magnolia may report the enclosing package as the owner of a Scala
+  // enum singleton. Its siblings with parameters have the enum as owner.
+  def enumNamespace[F[_], T](ctx: SealedTrait[F, T], st: SealedTrait.Subtype[F, T, ?]): String =
+    Annotations(st.annotations, st.inheritedAnnotations).namespace.getOrElse(Names(ctx.typeInfo).fullName)
+
+  def fullName[F[_], T](ctx: SealedTrait[F, T], st: SealedTrait.Subtype[F, T, ?]): String = {
+    val names = Names(st.typeInfo, Annotations(st.annotations, st.inheritedAnnotations))
+    if (!ctx.isEnum) names.fullName
+    else {
+      val ns = Names.sanitizeNamespace(enumNamespace(ctx, st))
+      val name = Names.sanitizeName(names.name)
+      if (ns.isEmpty) name else ns + "." + name
+    }
+  }
+}

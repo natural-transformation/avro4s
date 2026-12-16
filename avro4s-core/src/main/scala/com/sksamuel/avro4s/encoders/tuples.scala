@@ -1,6 +1,7 @@
 package com.sksamuel.avro4s.encoders
 
-import com.sksamuel.avro4s.{DirectWriter, Encoder, FieldMapper}
+import com.sksamuel.avro4s.{DirectWriter, Encoder}
+import com.sksamuel.avro4s.avroutils.SchemaCopy
 import org.apache.avro.Schema
 import org.apache.avro.generic.GenericData
 
@@ -19,14 +20,12 @@ class Tuple2Encoder[A, B](a: Encoder[A], b: Encoder[B]) extends Encoder[Tuple2[A
     }
 
   override def encode(schema: Schema): ((A, B)) => AnyRef = {
-    val fieldA: Schema.Field = TupleFields.field(schema, 0)
-    val fieldB: Schema.Field = TupleFields.field(schema, 1)
-    val encoderA = a.encode(fieldA.schema())
-    val encoderB = b.encode(fieldB.schema())
+    val (nameA, encodeA) = TupleFields.prepare(schema, "_1", 0, a)
+    val (nameB, encodeB) = TupleFields.prepare(schema, "_2", 1, b)
     { tuple =>
       val record = GenericData.Record(schema)
-      record.put("_1", encoderA.apply(tuple._1))
-      record.put("_2", encoderB.apply(tuple._2))
+      record.put(nameA, encodeA(tuple._1))
+      record.put(nameB, encodeB(tuple._2))
       record
     }
   }
@@ -39,17 +38,14 @@ class Tuple3Encoder[A, B, C](a: Encoder[A], b: Encoder[B], c: Encoder[C]) extend
     }
 
   override def encode(schema: Schema): ((A, B, C)) => AnyRef = {
-    val fieldA: Schema.Field = TupleFields.field(schema, 0)
-    val fieldB: Schema.Field = TupleFields.field(schema, 1)
-    val fieldC: Schema.Field = TupleFields.field(schema, 2)
-    val encodeA = a.encode(fieldA.schema())
-    val encodeB = b.encode(fieldB.schema())
-    val encodeC = c.encode(fieldC.schema())
+    val (nameA, encodeA) = TupleFields.prepare(schema, "_1", 0, a)
+    val (nameB, encodeB) = TupleFields.prepare(schema, "_2", 1, b)
+    val (nameC, encodeC) = TupleFields.prepare(schema, "_3", 2, c)
     { tuple =>
       val record = GenericData.Record(schema)
-      record.put("_1", encodeA.apply(tuple._1))
-      record.put("_2", encodeB.apply(tuple._2))
-      record.put("_3", encodeC.apply(tuple._3))
+      record.put(nameA, encodeA(tuple._1))
+      record.put(nameB, encodeB(tuple._2))
+      record.put(nameC, encodeC(tuple._3))
       record
     }
   }
@@ -62,20 +58,16 @@ class Tuple4Encoder[A, B, C, D](a: Encoder[A], b: Encoder[B], c: Encoder[C], d: 
     }
 
   override def encode(schema: Schema): ((A, B, C, D)) => AnyRef = {
-    val fieldA: Schema.Field = TupleFields.field(schema, 0)
-    val fieldB: Schema.Field = TupleFields.field(schema, 1)
-    val fieldC: Schema.Field = TupleFields.field(schema, 2)
-    val fieldD: Schema.Field = TupleFields.field(schema, 3)
-    val encodeA = a.encode(fieldA.schema())
-    val encodeB = b.encode(fieldB.schema())
-    val encodeC = c.encode(fieldC.schema())
-    val encodeD = d.encode(fieldD.schema())
+    val (nameA, encodeA) = TupleFields.prepare(schema, "_1", 0, a)
+    val (nameB, encodeB) = TupleFields.prepare(schema, "_2", 1, b)
+    val (nameC, encodeC) = TupleFields.prepare(schema, "_3", 2, c)
+    val (nameD, encodeD) = TupleFields.prepare(schema, "_4", 3, d)
     { tuple =>
       val record = GenericData.Record(schema)
-      record.put("_1", encodeA.apply(tuple._1))
-      record.put("_2", encodeB.apply(tuple._2))
-      record.put("_3", encodeC.apply(tuple._3))
-      record.put("_4", encodeD.apply(tuple._4))
+      record.put(nameA, encodeA(tuple._1))
+      record.put(nameB, encodeB(tuple._2))
+      record.put(nameC, encodeC(tuple._3))
+      record.put(nameD, encodeD(tuple._4))
       record
     }
   }
@@ -88,33 +80,29 @@ class Tuple5Encoder[A, B, C, D, E](a: Encoder[A], b: Encoder[B], c: Encoder[C], 
     }
 
   override def encode(schema: Schema): ((A, B, C, D, E)) => AnyRef = {
-    val fieldA: Schema.Field = TupleFields.field(schema, 0)
-    val fieldB: Schema.Field = TupleFields.field(schema, 1)
-    val fieldC: Schema.Field = TupleFields.field(schema, 2)
-    val fieldD: Schema.Field = TupleFields.field(schema, 3)
-    val fieldE: Schema.Field = TupleFields.field(schema, 4)
-    val encodeA = a.encode(fieldA.schema())
-    val encodeB = b.encode(fieldB.schema())
-    val encodeC = c.encode(fieldC.schema())
-    val encodeD = d.encode(fieldD.schema())
-    val encodeE = e.encode(fieldE.schema())
+    val (nameA, encodeA) = TupleFields.prepare(schema, "_1", 0, a)
+    val (nameB, encodeB) = TupleFields.prepare(schema, "_2", 1, b)
+    val (nameC, encodeC) = TupleFields.prepare(schema, "_3", 2, c)
+    val (nameD, encodeD) = TupleFields.prepare(schema, "_4", 3, d)
+    val (nameE, encodeE) = TupleFields.prepare(schema, "_5", 4, e)
     { tuple =>
       val record = GenericData.Record(schema)
-      record.put("_1", encodeA.apply(tuple._1))
-      record.put("_2", encodeB.apply(tuple._2))
-      record.put("_3", encodeC.apply(tuple._3))
-      record.put("_4", encodeD.apply(tuple._4))
-      record.put("_5", encodeE.apply(tuple._5))
+      record.put(nameA, encodeA(tuple._1))
+      record.put(nameB, encodeB(tuple._2))
+      record.put(nameC, encodeC(tuple._3))
+      record.put(nameD, encodeD(tuple._4))
+      record.put(nameE, encodeE(tuple._5))
       record
     }
   }
 }
 
 private[encoders] object TupleFields {
-  def field(schema: Schema, index: Int): Schema.Field = {
-    val field = schema.getField(s"_${index + 1}")
+  def prepare[A](schema: Schema, name: String, index: Int, encoder: Encoder[A]): (String, A => AnyRef) = {
+    val field = SchemaCopy.fieldFor(schema, name)
     // Preserve preparation of an unused optional tuple whose field is absent.
     // Such a tuple still fails at record.put when a value is actually encoded.
-    if (field == null) schema.getFields.get(index) else field
+    if (field == null) (name, encoder.encode(schema.getFields.get(index).schema()))
+    else (field.name(), encoder.encode(field.schema()))
   }
 }

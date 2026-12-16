@@ -2,7 +2,7 @@ package com.sksamuel.avro4s.encoders
 
 import com.sksamuel.avro4s.avroutils.SchemaHelper
 import com.sksamuel.avro4s.typeutils.SubtypeOrdering
-import com.sksamuel.avro4s.typeutils.{Annotations, Names}
+import com.sksamuel.avro4s.typeutils.UnionBranches
 import com.sksamuel.avro4s.{DirectWriter, Encoder, SchemaFor}
 import magnolia1.SealedTrait
 import org.apache.avro.Schema
@@ -20,10 +20,8 @@ object TypeUnions {
 
       val encoderBySubtype = ctx.subtypes.sorted(SubtypeOrdering).map(st => {
 
-        val annos: Annotations = new Annotations(st.annotations, st.inheritedAnnotations)
-        val names = Names(st.typeInfo, annos)
-
-        val subschema: Schema = SchemaHelper.extractTraitSubschema(names.fullName, schema)
+        val name = UnionBranches.fullName(ctx, st)
+        val subschema: Schema = SchemaHelper.extractTraitSubschema(name, schema)
         val encodeT: T => Any = st.typeclass.asInstanceOf[Encoder[T]].encode(subschema)
 
         (st, encodeT)

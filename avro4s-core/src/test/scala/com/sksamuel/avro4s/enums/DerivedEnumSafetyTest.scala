@@ -22,6 +22,20 @@ object DerivedEnumSafetyTest {
     case Circle(radius: Int)
     case Square(side: Int)
   }
+  @AvroUnion enum Icon {
+    case Circle(radius: Int)
+    case Unknown
+  }
+  @AvroUnion enum Status {
+    case Active, Unknown
+  }
+  @AvroUnion @AvroNamespace("custom.icons") enum CustomIcon {
+    case Square(side: Int)
+    case Unknown
+  }
+  case class Unknown(id: Int)
+  case class Figures(id: Int, icon: Icon = Icon.Unknown, status: Option[Status] = Some(Status.Unknown),
+                     other: Unknown = Unknown(7))
   enum Planet(val mass: Double) {
     case Earth extends Planet(1.0)
     case Mars extends Planet(0.107)
@@ -54,6 +68,34 @@ class DerivedEnumSafetyTest extends AnyFunSuite with Matchers {
     val read = Decoder[Geometry].strict.decode(schema)
     val write = Encoder[Geometry].encode(schema)
     shapes.foreach(shape => read(write(shape)) shouldBe shape)
+  }
+
+  test("singleton records are scoped to their enum and can supply scalar and optional defaults") {
+    val reader = new Schema.Parser().parse(AvroSchema[Figures].toString)
+    val namespace = reader.getNamespace
+    reader.getField("icon").schema().getTypes.get(0).getFullName shouldBe s"$namespace.Icon.Unknown"
+    reader.getField("status").schema().getTypes.get(0).getFullName shouldBe s"$namespace.Status.Unknown"
+    reader.getField("other").schema().getFullName shouldBe s"$namespace.Unknown"
+    val writer = SchemaBuilder.record(reader.getFullName).fields().requiredInt("id").endRecord()
+    val input = AvroInputStream.binary[Figures](using Decoder[Figures].strict).from(Array[Byte](2)).build(writer, reader)
+    Using.resource(input)(_.iterator.toList) shouldBe List(Figures(1))
+
+    val rows = List(Figures(1), Figures(2, Icon.Circle(9), None), Figures(3, Icon.Unknown, Some(Status.Active)))
+    val bytes = new ByteArrayOutputStream()
+    Using.resource(AvroOutputStream.data(reader, Encoder[Figures]).to(bytes).build())(_.write(rows))
+    Using.resource(AvroInputStream.data[Figures].from(bytes.toByteArray).build)(_.iterator.toList) shouldBe rows
+    val encode = Encoder[Figures].encode(reader)
+    val decode = Decoder[Figures].strict.decode(reader)
+    rows.map(row => decode(encode(row))) shouldBe rows
+  }
+
+  test("an explicit namespace still wins for singleton and parameterized cases") {
+    val schema = AvroSchema[CustomIcon]
+    schema.getIndexNamed("custom.icons.Unknown") should not be null
+    schema.getIndexNamed("custom.icons.Square") should not be null
+    val encode = Encoder[CustomIcon].encode(schema)
+    val decode = Decoder[CustomIcon].strict.decode(schema)
+    decode(encode(CustomIcon.Unknown)) shouldBe CustomIcon.Unknown
   }
 
   test("a derived symbol cannot silently discard a case argument") {
