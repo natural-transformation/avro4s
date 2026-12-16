@@ -17,6 +17,9 @@ import scala.util.Using
 object ValidatedPayloadTest {
   enum Size { case Small, Large }
   case class Item(id: Int, size: Size, amount: BigDecimal)
+  case class Renamed(id: Int, @AvroAlias("old") size: Size)
+  case class Shared(@AvroAlias("old") first: Size, @AvroAlias("old") second: Size)
+  case class Ambiguous(@AvroAlias("old") size: Size, @AvroAlias("old") count: Int)
   case class Accepted(id: Int)
   case class Rejected(id: Int)
   case class Defaulted(count: Int = 99)
@@ -82,6 +85,49 @@ class ValidatedPayloadTest extends AnyFunSuite with Matchers {
     // Decimal 12.5000 has unscaled value 125000 (0x01e848), followed by Small at index 1 and id 7.
     check[Result](mapped, Validated.Valid(Item(7, Size.Small, BigDecimal("12.5000"))),
       Array(2, 6, 1, 0xe8.toByte, 0x48, 2, 14), resolve = false)
+  }
+
+  // Only Apache Avro supplies the writer schema, enum symbols and data-file bytes.
+  private def oldItemFile(mapped: Boolean = false, current: Boolean = false): Array[Byte] = {
+    val old = new Schema.Field(if (mapped) "Old" else "old", reversedSize)
+    if (mapped) old.addProp("avro4s.originalName", "old")
+    val fields = new java.util.ArrayList(java.util.List.of(new Schema.Field("id", Schema.create(Schema.Type.INT)), old))
+    if (current) fields.add(new Schema.Field("size", reversedSize))
+    val itemSchema = Schema.createRecord("Item", null, "external", false, fields)
+    def wrapper(name: String, payload: Schema) = Schema.createRecord(name, null, "external", false,
+      java.util.List.of(new Schema.Field("value", payload)))
+    val valid = wrapper("ValidWrapper__Item", itemSchema)
+    val wire = Schema.createUnion(wrapper("InvalidWrapper__Text", Schema.create(Schema.Type.STRING)), valid)
+    val item = new GenericData.Record(itemSchema)
+    item.put("id", 7)
+    item.put(old.name(), new GenericData.EnumSymbol(reversedSize, "Small"))
+    if (current) item.put("size", new GenericData.EnumSymbol(reversedSize, "Large"))
+    val record = new GenericData.Record(valid)
+    record.put("value", item)
+    val out = new ByteArrayOutputStream()
+    Using.resource(new DataFileWriter[AnyRef](new GenericDatumWriter[AnyRef](wire))) { writer =>
+      writer.create(wire, out)
+      writer.append(record)
+    }
+    out.toByteArray
+  }
+
+  private def fromHeader[T: Decoder](bytes: Array[Byte]): T =
+    Using.resource(AvroInputStream.data[T].from(bytes).build)(_.iterator.next())
+
+  test("a header-only read keeps the symbol of an aliased field and prefers its current name when present") {
+    type Result = Validated[String, Renamed]
+    for (mapped <- List(false, true)) {
+      fromHeader[Result](oldItemFile(mapped)) shouldBe Validated.Valid(Renamed(7, Size.Small))
+      fromHeader[Result](oldItemFile(mapped, current = true)) shouldBe Validated.Valid(Renamed(7, Size.Large))
+    }
+  }
+
+  test("a shared alias keeps matching schema interpretations and rejects conflicting ones") {
+    val bytes = oldItemFile()
+    fromHeader[Validated[String, Shared]](bytes) shouldBe Validated.Valid(Shared(Size.Small, Size.Small))
+    val error = intercept[Avro4sConfigurationException](fromHeader[Validated[String, Ambiguous]](bytes))
+    error.getMessage should include("old")
   }
 
   test("an inner Either keeps its record name when supplied in reverse order") {

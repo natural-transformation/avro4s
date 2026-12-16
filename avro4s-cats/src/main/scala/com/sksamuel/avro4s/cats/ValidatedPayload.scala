@@ -1,5 +1,6 @@
 package com.sksamuel.avro4s.cats
 
+import com.sksamuel.avro4s.Avro4sConfigurationException
 import com.sksamuel.avro4s.avroutils.SchemaCopy
 import com.sksamuel.avro4s.decoders.FieldSchemas
 import org.apache.avro.Schema
@@ -9,6 +10,22 @@ import java.util.IdentityHashMap
 import scala.jdk.CollectionConverters.*
 
 private[cats] object ValidatedPayload {
+  private def originalName(field: Schema.Field): String =
+    Option(SchemaCopy.originalName(field)).getOrElse(field.name())
+
+  // Follow the record decoder's name-before-alias lookup, including mapped fields.
+  // Multiple parameters may read one old field when they agree on its schema.
+  private def byAlias(wire: Schema, expected: Schema, field: Schema.Field): Schema.Field = {
+    val matches = expected.getFields.asScala.iterator.filter { candidate =>
+      candidate.aliases().asScala.exists(name => SchemaCopy.fieldFor(wire, name) eq field) &&
+        SchemaCopy.fieldFor(wire, originalName(candidate)) == null
+    }
+    val first = matches.nextOption().orNull
+    if (first != null && matches.exists(_.schema() != first.schema()))
+      throw new Avro4sConfigurationException(s"Ambiguous field alias '${field.name()}' in ${expected.getFullName}")
+    first
+  }
+
   /**
     * Avro writes wrapper payloads by record position but selects a union or enum
     * index by name. Keep the supplied fields and logical types. The Scala codecs
@@ -34,8 +51,8 @@ private[cats] object ValidatedPayload {
           records.put(wire, record)
           wire.getAliases.asScala.foreach(record.addAlias(_, ""))
           record.setFields(wire.getFields.asScala.map { field =>
-            val original = Option(SchemaCopy.originalName(field)).getOrElse(field.name())
-            val child = SchemaCopy.fieldFor(expected, original)
+            val named = SchemaCopy.fieldFor(expected, originalName(field))
+            val child = if (named != null || writing) named else byAlias(wire, expected, field)
             new Schema.Field(field, if (child == null) field.schema() else align(field.schema(), child.schema()))
           }.asJava)
           withProps(record)
