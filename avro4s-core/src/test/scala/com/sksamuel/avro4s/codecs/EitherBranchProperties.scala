@@ -8,11 +8,49 @@ import org.scalacheck.Prop.forAll
 import org.scalacheck.Arbitrary.arbitrary
 
 import java.nio.charset.StandardCharsets
-import java.time.{Instant, LocalDate}
+import java.time.{Instant, LocalDate, LocalTime}
 import java.util.UUID
 
 object EitherBranchProperties extends Properties("Either branch selection") {
   import EitherBranchTest.Payment
+
+  private final class Alternative[A](val value: A)(using schemaFor: SchemaFor[A], val encoder: Encoder[A],
+      val decoder: Decoder[A], val guard: TypeGuardedDecoding[A]) {
+    val schema = schemaFor.schema
+    val bytes = write(encoder, schema, value)
+  }
+
+  private def checkPair[A, B](a: Alternative[A], b: Alternative[B]): Boolean = {
+    // Avro forbids duplicate physical types, even with different logical units.
+    if (a.schema.getType == b.schema.getType) return true
+    val encoder = Encoder.eitherEncoder[A, B](using a.encoder, b.encoder)
+    val reader = Decoder.eitherDecoder[A, B](using a.decoder, a.guard, b.decoder, b.guard).strict
+    def checkOrder(schema: Schema, index: Int): Boolean = {
+      def check(value: Either[A, B], expected: Array[Byte]): Boolean =
+        write(encoder, schema, value).sameElements(expected) &&
+          rawBytes(encoder.directWriter(schema).write(value, _)).sameElements(expected) &&
+          generic(reader, schema, expected) == value && direct(reader, schema, expected) == value
+      check(Left(a.value), (index * 2).toByte +: a.bytes) &&
+        check(Right(b.value), ((1 - index) * 2).toByte +: b.bytes)
+    }
+    checkOrder(Schema.createUnion(a.schema, b.schema), 0) && checkOrder(Schema.createUnion(b.schema, a.schema), 1)
+  }
+
+  property("scalar alternatives agree with independent wire tags in both union orders") =
+    forAll { (i: Int, l: Long) =>
+      import EitherMappingTest.UserId
+      given SchemaFor[UserId] = SchemaFor[Long].forType[UserId]
+      given Encoder[UserId] = Encoder[Long].contramap(_.value)
+      given Decoder[UserId] = Decoder[Long].map(UserId.apply)
+      val values: List[Alternative[?]] = List(
+        new Alternative(i.toByte), new Alternative(i.toShort), new Alternative(i), new Alternative(l),
+        new Alternative(i.toFloat / 16), new Alternative(l.toDouble / 16),
+        new Alternative(LocalDate.ofEpochDay(i)), new Alternative(Instant.ofEpochMilli(l)),
+        new Alternative(LocalTime.ofNanoOfDay(Math.floorMod(l, 86400000000000L))),
+        new Alternative(UserId(l)), new Alternative(i > 0), new Alternative(new UUID(l, i.toLong)),
+        new Alternative("value-" + l))
+      values.forall(a => values.forall(b => checkPair(a, b)))
+    }
 
   private def check[T: SchemaFor: Encoder: Decoder](value: T, expected: Array[Byte]): Boolean = {
     val schema = AvroSchema[T]

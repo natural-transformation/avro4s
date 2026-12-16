@@ -3,7 +3,7 @@ package com.sksamuel.avro4s.decoders
 import com.sksamuel.avro4s.avroutils.IsoOffsetDateTime
 import com.sksamuel.avro4s.schemas.{NanosOfTheDayLogicalType, TimestampNanosLogicalType}
 import com.sksamuel.avro4s.{Avro4sConfigurationException, Avro4sDecodingException, Decoder, SchemaFor}
-import com.sksamuel.avro4s.DirectReader
+import com.sksamuel.avro4s.{DirectReader, Encoder}
 import org.apache.avro.LogicalTypes.{TimeMicros, TimeMillis, TimestampMicros, TimestampMillis}
 import org.apache.avro.Schema
 import org.apache.avro.util.Utf8
@@ -56,6 +56,7 @@ trait TemporalDecoders:
   }
 
   given LocalTimeDecoder: Decoder[LocalTime] = new Decoder[LocalTime] {
+    override private[avro4s] def unionDecoding: Encoder.UnionType = Encoder.UnionType.Time
 
     override def decode(schema: Schema): Any => LocalTime = {
 
@@ -76,6 +77,8 @@ trait TemporalDecoders:
   }
 
   given LocalDateDecoder: Decoder[LocalDate] = new Decoder[LocalDate] {
+    override private[avro4s] def unionDecoding: Encoder.UnionType = Encoder.UnionType.Int
+
     override def decode(schema: Schema): Any => LocalDate =
       Decoder.IntDecoder.map[LocalDate](i => LocalDate.ofEpochDay(i.toLong)).decode(schema)
 
@@ -91,6 +94,7 @@ trait TemporalDecoders:
 
 
 private abstract class TemporalWithLogicalTypeDecoder[T] extends Decoder[T] {
+  override private[avro4s] def unionDecoding: Encoder.UnionType = Encoder.UnionType.Timestamp
 
   def ofEpochMillis(millis: Long): T
   def ofEpochSeconds(seconds: Long, nanos: Long): T

@@ -37,77 +37,151 @@ private[avro4s] object FieldSchemas {
     * Keep that layout, replacing only the affected leaves. Nested records
     * carry their own schemas and apply this rule to their fields in turn.
     */
-  final class RawField(written: Schema, prepared: Schema) {
-    private var changedUnits = false
-    private val adjusted = adaptSchema(written, prepared)
-    val schema: Schema = if ((adjusted eq prepared) && typesDiffer(written, prepared)) written else adjusted
-    def requiresWriterUnits: Boolean = changedUnits
+  final case class RawField private (written: Schema, prepared: Schema, schema: Schema,
+                                     requiresWriterUnits: Boolean, matched: Boolean = true,
+                                     branches: List[RawField] = Nil, private val element: Option[RawField] = None) {
 
-    private def adaptSchema(written: Schema, prepared: Schema): Schema = {
-      def copyProps(result: Schema): Schema = {
-        result.addAllProps(prepared)
-        result
-      }
+    /** Remove the enclosing Option only. Element nulls belong to the child decoder. */
+    def withoutNulls: RawField = branches match {
+      case List(single) => single
+      case _ if prepared.isUnion && isNullable(prepared) =>
+        copy(written = RawField.nonNull(written), prepared = RawField.nonNull(prepared), schema = RawField.nonNull(schema))
+      case _ => this
+    }
 
-      if (written eq prepared) prepared
-      else if (written.isUnion || prepared.isUnion) {
-        val sources = notNull(written)
-        val targets = notNull(prepared)
-        lazy val unmatchedSources = sources.filterNot(s => targets.exists(_.getFullName == s.getFullName))
-        lazy val unmatchedTargets = targets.filterNot(t => sources.exists(_.getFullName == t.getFullName))
-
-        def adapt(target: Schema): Schema = {
-          if (target.getType == Schema.Type.NULL) return target
-          val source = if (sources.size == 1 && targets.size == 1) sources.headOption
-          else sources.find(_.getFullName == target.getFullName).orElse {
-            // A decimal can change storage, or time-millis can become time-micros.
-            // Never borrow a branch that already matches another alternative.
-            unmatchedSources.filter(compatibleAlternative(_, target)) match {
-              case Nil => None
-              case List(s) if unmatchedTargets.count(compatibleAlternative(s, _)) == 1 => Some(s)
-              case _ => throw new Avro4sConfigurationException(s"Ambiguous union branches in $written for $prepared")
-            }
-          }
-          source.fold(target)(adaptSchema(_, target))
-        }
-
-        if (!prepared.isUnion) adapt(prepared)
-        else {
-          val branches = prepared.getTypes.asScala
-          val updated = branches.map(adapt)
-          if (branches.indices.forall(i => branches(i) eq updated(i))) prepared
-          else copyProps(Schema.createUnion(updated.asJava))
-        }
-      } else if (bothAre(Schema.Type.ARRAY, written, prepared)) {
-        val element = adaptSchema(written.getElementType, prepared.getElementType)
-        if (element eq prepared.getElementType) prepared else copyProps(Schema.createArray(element))
-      } else if (bothAre(Schema.Type.MAP, written, prepared)) {
-        val value = adaptSchema(written.getValueType, prepared.getValueType)
-        if (value eq prepared.getValueType) prepared else copyProps(Schema.createMap(value))
-      } else if (unitsDiffer(written, prepared)) {
-        changedUnits = true
-        written
-      } else if (written.getFullName != prepared.getFullName && compatibleAlternative(written, prepared)) written
-      else prepared
+    def child: RawField = element.getOrElse {
+      val item = if (schema.getType == Schema.Type.ARRAY) schema.getElementType else schema.getValueType
+      RawField(item, item)
     }
   }
 
-  private def compatibleAlternative(a: Schema, b: Schema): Boolean = {
+  object RawField {
+    private def nonNull(s: Schema): Schema = if (!s.isUnion || !isNullable(s)) s
+      else notNull(s) match {
+        case List(single) => single
+        case Nil => s
+        case many => Schema.createUnion(many.asJava)
+      }
+
+    def apply(written: Schema, prepared: Schema): RawField = {
+      def container(child: RawField, target: Schema, rebuild: Schema => Schema): RawField = {
+        val result = if (child.schema eq target) prepared else {
+          val copy = rebuild(child.schema)
+          copy.addAllProps(prepared)
+          copy
+        }
+        RawField(written, prepared, result, child.requiresWriterUnits, element = Some(child))
+      }
+
+      if (written.isUnion || prepared.isUnion) union(written, prepared)
+      else if (bothAre(Schema.Type.ARRAY, written, prepared))
+        container(apply(written.getElementType, prepared.getElementType), prepared.getElementType, Schema.createArray)
+      else if (bothAre(Schema.Type.MAP, written, prepared))
+        container(apply(written.getValueType, prepared.getValueType), prepared.getValueType, Schema.createMap)
+      else {
+        val units = unitsDiffer(written, prepared)
+        val useWriter = units || written.getType != prepared.getType ||
+          (written.getFullName != prepared.getFullName && sameLogicalFamily(written, prepared))
+        RawField(written, prepared, if (useWriter) written else prepared, units)
+      }
+    }
+
+    private def union(written: Schema, prepared: Schema): RawField = {
+      val sources = notNull(written)
+      val targets = notNull(prepared)
+
+      // A time or decimal may have changed storage. Match its logical family
+      // before allowing a plain branch to claim its physical name.
+      def exact(s: Schema, t: Schema): Boolean =
+        s.getFullName == t.getFullName && (sameLogicalFamily(s, t) ||
+          (logicalTypeName(s) == null && logicalTypeName(t) == null))
+
+      lazy val remaining = sources.filterNot(s => targets.exists(exact(s, _)))
+      lazy val unmatched = targets.filterNot(t => sources.exists(exact(_, t)))
+
+      def choose(target: Schema): Option[Schema] = {
+        if (sources.size == 1 && targets.size == 1) sources.headOption
+        else sources.find(exact(_, target)).orElse {
+          val candidates = remaining.filter(compatibleAlternative(_, target))
+          candidates match {
+            case Nil =>
+              // An unannotated writer may rely on the reader's unit. Keep
+              // incompatible annotations visible to the selected decoder too.
+              remaining.find(s => s.getFullName == target.getFullName &&
+                !unmatched.exists(sameLogicalFamily(s, _)))
+            case numbers if numbers.forall(isPlainNumber) =>
+              // A single int could feed either Long or Double. Retain the
+              // existing 5.x guard priority even when Long also has an exact match.
+              numbers match {
+                case List(s) if targets.count(compatibleAlternative(s, _)) == 1 => Some(s)
+                case _ => None
+              }
+            case List(s) if unmatched.count(compatibleAlternative(s, _)) == 1 => Some(s)
+            case _ => throw new Avro4sConfigurationException(s"Ambiguous union branches in $written for $prepared")
+          }
+        }
+      }
+
+      def adapt(target: Schema): RawField = choose(target) match {
+        case Some(source) => apply(source, target)
+        case None => RawField(target, target, target, requiresWriterUnits = false, matched = false)
+      }
+
+      if (!prepared.isUnion) adapt(prepared).copy(written = written)
+      else {
+        val branches = targets.map(adapt)
+        val updated = branches.map(_.schema)
+        // If a decimal replaces a fixed branch with bytes and the other
+        // alternative is plain bytes, an Avro union cannot represent both.
+        // Keep the explicit branch bindings for raw Either decoding.
+        val collision = updated.map(_.getFullName).distinct.size != updated.size
+        val effective = if (collision || targets.lazyZip(updated).forall(_ eq _)) prepared else {
+          val it = updated.iterator
+          Schema.createUnion(prepared.getTypes.asScala.map(s => if (s.getType == Schema.Type.NULL) s else it.next()).asJava)
+        }
+        RawField(written, prepared, effective, collision || branches.exists(_.requiresWriterUnits), branches = branches)
+      }
+    }
+  }
+
+  private def isPlainNumber(s: Schema): Boolean = logicalTypeName(s) == null && (s.getType match {
+    case Schema.Type.INT | Schema.Type.LONG | Schema.Type.FLOAT | Schema.Type.DOUBLE => true
+    case _ => false
+  })
+
+  private def sameLogicalFamily(a: Schema, b: Schema): Boolean = {
     def family(s: Schema): String = logicalTypeName(s) match {
       case "time-millis" | "time-micros" | "nanos-of-the-day" => "time"
+      case "timestamp-millis" | "timestamp-micros" | "timestamp-nanos" => "timestamp"
       case name => name
     }
-    // Decimal text is safe only when the target explicitly requests a decimal.
-    // Binding arbitrary decimal bytes to a String could silently produce UTF-8.
+    logicalTypeName(a) != null && family(a) == family(b)
+  }
+
+  private def compatibleAlternative(a: Schema, b: Schema): Boolean =
     if (a.getType == Schema.Type.STRING && b.getLogicalType.isInstanceOf[LogicalTypes.Decimal]) true
-    else if (logicalTypeName(a) != null || logicalTypeName(b) != null)
-      family(a) == family(b)
-    else {
-      import Schema.Type.*
-      (a.getType, b.getType) match {
-        case (INT, LONG | FLOAT | DOUBLE) | (LONG, FLOAT | DOUBLE) | (FLOAT, DOUBLE) => true
-        case _ => false
-      }
+    else if (logicalTypeName(a) != null || logicalTypeName(b) != null) sameLogicalFamily(a, b)
+    else promotes(a.getType, b.getType)
+
+  private def promotes(from: Schema.Type, to: Schema.Type): Boolean = {
+    import Schema.Type.*
+    (from, to) match {
+      case (INT, LONG | FLOAT | DOUBLE) | (LONG, FLOAT | DOUBLE) | (FLOAT, DOUBLE) => true
+      case _ => false
+    }
+  }
+
+  // Consult only after a conversion fails. A user decoder can legitimately
+  // accept other representations. A union can have an unreadable alternative.
+  def mayRead(written: Schema, prepared: Schema): Boolean = {
+    import Schema.Type.*
+    (written.getType, prepared.getType) match {
+      case (UNION, _) => written.getTypes.asScala.exists(mayRead(_, prepared))
+      case (_, UNION) => prepared.getTypes.asScala.exists(mayRead(written, _))
+      case (ARRAY, ARRAY) => mayRead(written.getElementType, prepared.getElementType)
+      case (MAP, MAP) => mayRead(written.getValueType, prepared.getValueType)
+      case (STRING | BYTES | FIXED, STRING | BYTES | FIXED) => true
+      case (from, to) => from == to || promotes(from, to)
     }
   }
 
@@ -208,15 +282,6 @@ private[avro4s] object FieldSchemas {
     def isDecimal(schema: Schema) = schema.getLogicalType.isInstanceOf[LogicalTypes.Decimal]
     def isText(schema: Schema) = schema.getType == Schema.Type.STRING
     unitsDiffer(written, read) || isText(written) && isDecimal(read) || isDecimal(written) && isText(read)
-  }
-
-  // Compares two schemas, or the elements of two arrays, or the values of two maps. Records are not
-  // taken apart, because their fields are compared when they are decoded.
-  private def typesDiffer(a: Schema, b: Schema): Boolean = (notNull(a), notNull(b)) match {
-    case (List(x), List(y)) if bothAre(Schema.Type.ARRAY, x, y) => typesDiffer(x.getElementType, y.getElementType)
-    case (List(x), List(y)) if bothAre(Schema.Type.MAP, x, y) => typesDiffer(x.getValueType, y.getValueType)
-    case (List(x), List(y)) => x.getType != y.getType
-    case _ => false
   }
 
   private def bothAre(expected: Schema.Type, a: Schema, b: Schema): Boolean = a.getType == expected && b.getType == expected

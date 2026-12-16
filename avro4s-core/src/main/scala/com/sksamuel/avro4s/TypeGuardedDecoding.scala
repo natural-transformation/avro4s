@@ -27,14 +27,15 @@ object TypeGuardedDecoding {
   def apply[T](using g: TypeGuardedDecoding[T]): TypeGuardedDecoding[T] = g
 
   private[avro4s] abstract class Native[T](types: Schema.Type*) extends TypeGuardedDecoding[T] {
-    // The first representation is preferred. A conversion such as Int to
-    // Double must not outrank a peer that takes Int exactly.
-    private val preferred = types.headOption.orNull
-    override private[avro4s] def acceptsAvroBranch(schema: Schema, peer: TypeGuardedDecoding[?]): Boolean = peer match {
-      case other: Native[?] =>
-        val tpe = schema.getType
-        tpe != UNION && tpe != NULL && (types.isEmpty || preferred == tpe || (types.contains(tpe) && other.preferred != tpe))
-      case _ => false
+    // At this point both codecs are bound to their branches. A reader can
+    // widen a plain number, but a logical value such as a date is not one.
+    override private[avro4s] def acceptsAvroBranch(schema: Schema, peer: TypeGuardedDecoding[?]): Boolean = {
+      val tpe = schema.getType
+      peer.isInstanceOf[Native[?]] && tpe != UNION && tpe != NULL &&
+        (types.isEmpty || types.head == tpe || (types.contains(tpe) && (tpe match {
+          case INT | LONG | FLOAT => schema.getProp("logicalType") == null
+          case _ => true
+        })))
     }
   }
 
@@ -51,9 +52,9 @@ object TypeGuardedDecoding {
       value.isInstanceOf[Float | Long | Int]
     override def guard(schema: Schema): PartialFunction[Any, Boolean] = {
       case v: Double => true
-      case _: Float if schema.getType == FLOAT => true
-      case _: Long if schema.getType == LONG => true
-      case _: Int if schema.getType == INT => true
+      case _: Float if schema.getType == FLOAT && schema.getProp("logicalType") == null => true
+      case _: Long if schema.getType == LONG && schema.getProp("logicalType") == null => true
+      case _: Int if schema.getType == INT && schema.getProp("logicalType") == null => true
     }
 
   given TypeGuardedDecoding[Float] = new Native[Float](FLOAT, LONG, INT) :
@@ -61,8 +62,8 @@ object TypeGuardedDecoding {
       value.isInstanceOf[Long | Int]
     override def guard(schema: Schema): PartialFunction[Any, Boolean] = {
       case v: Float => true
-      case _: Long if schema.getType == LONG => true
-      case _: Int if schema.getType == INT => true
+      case _: Long if schema.getType == LONG && schema.getProp("logicalType") == null => true
+      case _: Int if schema.getType == INT && schema.getProp("logicalType") == null => true
     }
 
   given TypeGuardedDecoding[Long] = new LongGuard
@@ -83,15 +84,13 @@ object TypeGuardedDecoding {
       case v: Int => true
     }
 
-  private[avro4s] sealed abstract class NarrowGuard[T] extends Native[T](INT)
-
-  given TypeGuardedDecoding[Short] = new NarrowGuard[Short] :
+  given TypeGuardedDecoding[Short] = new Native[Short](INT) :
     override def guard(schema: Schema): PartialFunction[Any, Boolean] = {
       case _: Short => true
       case _: Int if schema.getType == Schema.Type.INT => true
     }
 
-  given TypeGuardedDecoding[Byte] = new NarrowGuard[Byte] :
+  given TypeGuardedDecoding[Byte] = new Native[Byte](INT) :
     override def guard(schema: Schema): PartialFunction[Any, Boolean] = {
       case _: Byte => true
       case _: Int if schema.getType == Schema.Type.INT => true

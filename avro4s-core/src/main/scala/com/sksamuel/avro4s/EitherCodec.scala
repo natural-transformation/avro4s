@@ -1,6 +1,7 @@
 package com.sksamuel.avro4s
 
 import com.sksamuel.avro4s.avroutils.SchemaHelper
+import com.sksamuel.avro4s.decoders.FieldSchemas
 import org.apache.avro.Schema
 
 object EitherCodec {
@@ -8,6 +9,8 @@ object EitherCodec {
     * Bind two alternatives by their full Avro names, including `@AvroName` and
     * `@AvroNamespace`. Each side must have its own single, distinct branch.
     * The supplied schema still determines the wire order and the child schemas.
+    * Both the physical type and full name must match, including any namespace
+    * overrides. For example, time-millis (int) and time-micros (long) differ.
     *
     * {{{
     * given Codec[Either[Rejected, Accepted]] = EitherCodec.byName
@@ -24,24 +27,29 @@ object EitherCodec {
     if (left.isUnion || right.isUnion || left.getFullName == right.getFullName)
       throw new Avro4sConfigurationException("EitherCodec.byName requires two distinct, single-branch schemas")
     val encoder = Encoder.eitherEncoder[A, B]
-    val decoder = Decoder.eitherDecoder[A, B]
+    val decoder = Decoder.prepareEither[A, B](ordered = true)
     new Codec[Either[A, B]] {
       // Reorder only for child preparation. Direct I/O inherits the generic
       // fallback so Avro reads and writes indices in the original wire order.
-      private def ordered(schema: Schema): Schema = {
-        SchemaHelper.validateEitherSchema(schema)
-        val first = schema.getTypes.get(0)
-        val second = schema.getTypes.get(1)
+      private def pair(schema: Schema): (Schema, Schema) = {
         def matches(actual: Schema, expected: Schema): Boolean =
           actual.getType == expected.getType && actual.getFullName == expected.getFullName
-        if (matches(first, left) && matches(second, right)) schema
-        else if (matches(second, left) && matches(first, right)) Schema.createUnion(second, first)
-        else throw new Avro4sConfigurationException(
-          s"Either expected branches ${left.getFullName} and ${right.getFullName}, got ${first.getFullName} and ${second.getFullName}")
+        SchemaHelper.orderedPair(schema, s"Either[${left.getFullName}, ${right.getFullName}]")(
+          matches(_, left), matches(_, right))
       }
 
-      override def encode(schema: Schema): Either[A, B] => AnyRef = encoder.encode(ordered(schema))
+      private def ordered(schema: Schema): Schema = {
+        val (a, b) = pair(schema)
+        if (a eq schema.getTypes.get(0)) schema else Schema.createUnion(a, b)
+      }
+
+      override def encode(schema: Schema): Either[A, B] => AnyRef = {
+        val (a, b) = pair(schema)
+        encoder.encodeOrdered(a, b)
+      }
       override def decode(schema: Schema): Any => Either[A, B] = decoder.decode(ordered(schema))
+      override private[avro4s] def decodeRaw(field: FieldSchemas.RawField): Any => Either[A, B] =
+        decoder.decodeRaw(FieldSchemas.RawField(field.written, ordered(field.schema)))
     }
   }
 }

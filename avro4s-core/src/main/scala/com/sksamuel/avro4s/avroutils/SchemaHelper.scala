@@ -131,6 +131,20 @@ object SchemaHelper {
     */
   def validateEitherSchema(schema: Schema): Unit = validateUnionOfTwoSchema(schema, "Either")
 
+  /** Bind two named sides to their supplied schemas without changing the wire order. */
+  private[avro4s] def orderedPair(schema: Schema, typeName: String)
+                                (isLeft: Schema => Boolean, isRight: Schema => Boolean): (Schema, Schema) = {
+    validateUnionOfTwoSchema(schema, typeName)
+    val first = schema.getTypes.get(0)
+    val second = schema.getTypes.get(1)
+    val forward = isLeft(first) && isRight(second)
+    val reverse = isLeft(second) && isRight(first)
+    if (forward == reverse)
+      throw new Avro4sConfigurationException(
+        s"Cannot uniquely match $typeName branches ${first.getFullName} and ${second.getFullName}")
+    if (forward) (first, second) else (second, first)
+  }
+
   /**
     * Returns the subschema used for a Left in an Either.
     */
@@ -155,12 +169,18 @@ object SchemaHelper {
     else (extractEitherLeftSchema(schema), extractEitherRightSchema(schema))
   }
 
-  // Narrow values normally use their own int branch. A reversed pair of
-  // plain built-in numbers still uses Avro's box-based branch selection.
-  // Never borrow a logical int (for example date) from the other side.
-  private[avro4s] def reversedIntLong(int: Schema, long: Schema): Boolean =
-    int.getType == Schema.Type.LONG && long.getType == Schema.Type.INT &&
-      int.getProp("logicalType") == null && long.getProp("logicalType") == null
+  private[avro4s] final case class EitherBranches(left: Schema, right: Schema, leftIndex: Int)
+
+  // Both sides must independently identify the opposite branch. One match
+  // alone can also mean a legitimate widening or a custom representation.
+  private[avro4s] def bindEither(schema: Schema, leftIsUnion: Boolean, rightIsUnion: Boolean,
+                                 left: com.sksamuel.avro4s.Encoder.UnionType,
+                                 right: com.sksamuel.avro4s.Encoder.UnionType): EitherBranches = {
+    val (first, second) = eitherSchemas(schema, leftIsUnion, rightIsUnion)
+    if (left.matches(second) && right.matches(first) && !left.matches(first) && !right.matches(second))
+      EitherBranches(second, first, 1)
+    else EitherBranches(first, second, 0)
+  }
 
   /**
     * Requires a UNION schema and will attempt to find a subschema that
@@ -189,14 +209,20 @@ object SchemaHelper {
       case other => other
     }
 
-    val (first, rest) = schema.getTypes.asScala.partition { t =>
-      default match {
-        case CustomUnionDefault(name, _) => name == t.getName
-        case CustomUnionWithEnumDefault(name, _, _) => name == t.getName
-        case _ => t.getType == defaultType
-      }
+    val branches = schema.getTypes.asScala
+    // Two named branches may share a short name across namespaces. Move
+    // only the selected branch, and preserve the relative order of the rest.
+    def named(name: String): Option[Schema] = branches.find(_.getFullName == name).orElse {
+      val matches = branches.filter(_.getName == name)
+      if (matches.size == 1) matches.headOption else None
     }
-    val result = Schema.createUnion(first.headOption.toSeq ++ rest: _*)
+    val selected = default match {
+      case CustomUnionDefault(name, _) => named(name)
+      case CustomUnionWithEnumDefault(name, _, _) => named(name)
+      case _ => branches.find(_.getType == defaultType)
+    }
+    val ordered = selected.fold(branches)(first => first +: branches.filterNot(_ eq first))
+    val result = Schema.createUnion(ordered.asJava)
     schema.getObjectProps.asScala.foreach { case (k, v) => result.addProp(k, v) }
     result
   }

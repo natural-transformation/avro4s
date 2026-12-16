@@ -6,21 +6,17 @@ import org.apache.avro.Schema
 
 trait EitherEncoders:
   given eitherEncoder[A, B] (using a: Encoder[A], b: Encoder[B]): Encoder[Either[A, B]] with
-    private def branches(schema: Schema): (Schema, Schema) = {
-      val (left, right) = SchemaHelper.eitherSchemas(schema, a.isUnionEncoder, b.isUnionEncoder)
-      // Built-in plain numbers use the branch of their Avro box in either order.
-      // Prepare both against that branch as well, including checked Long writes.
-      if (a.unionNumber.usesInt && b.unionNumber == Encoder.UnionNumber.Long && SchemaHelper.reversedIntLong(left, right) ||
-          b.unionNumber.usesInt && a.unionNumber == Encoder.UnionNumber.Long && SchemaHelper.reversedIntLong(right, left))
-        (right, left)
-      else (left, right)
-    }
+    private def branches(schema: Schema): SchemaHelper.EitherBranches =
+      SchemaHelper.bindEither(schema, a.isUnionEncoder, b.isUnionEncoder, a.unionEncoding, b.unionEncoding)
 
     override def encode(schema: Schema): Either[A, B] => AnyRef = {
       require(schema.isUnion)
 
-      val (leftSchema, rightSchema) = branches(schema)
+      val bound = branches(schema)
+      encodeOrdered(bound.left, bound.right)
+    }
 
+    private[avro4s] def encodeOrdered(leftSchema: Schema, rightSchema: Schema): Either[A, B] => AnyRef = {
       val encodeA = UnionElement(a, leftSchema).encode(leftSchema)
       val encodeB = UnionElement(b, rightSchema).encode(rightSchema)
 
@@ -35,8 +31,8 @@ trait EitherEncoders:
     // The same checks and preparation order as encode.
     override def directWriter(schema: Schema): DirectWriter[Either[A, B]] = {
       require(schema.isUnion)
-      val (leftSchema, rightSchema) = branches(schema)
-      val left = UnionElement(a, leftSchema).directWriter(leftSchema)
-      val right = UnionElement(b, rightSchema).directWriter(rightSchema)
+      val bound = branches(schema)
+      val left = UnionElement(a, bound.left).directWriter(bound.left)
+      val right = UnionElement(b, bound.right).directWriter(bound.right)
       new EitherDirectWriter(this, schema, left, right)
     }

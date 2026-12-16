@@ -1,62 +1,119 @@
 package com.sksamuel.avro4s.decoders
 
-import com.sksamuel.avro4s.{Avro4sDecodingException, Decoder, DirectReader, GenericValueReader, TypeGuardedDecoding}
+import com.sksamuel.avro4s.{Avro4sConfigurationException, Avro4sDecodingException, Decoder, DirectReader, Encoder, GenericValueReader, TypeGuardedDecoding}
 import com.sksamuel.avro4s.avroutils.SchemaHelper
 import org.apache.avro.{AvroRuntimeException, Schema}
 import org.apache.avro.generic.GenericData
 import org.apache.avro.io.{Decoder as AvroDecoder}
 
 trait EitherDecoders:
-  private def branchGuard(g: TypeGuardedDecoding[?], own: Schema, other: Schema,
-                          peer: TypeGuardedDecoding[?]): PartialFunction[Any, Boolean] =
-    if (g.isInstanceOf[TypeGuardedDecoding.NarrowGuard[?]] && peer.isInstanceOf[TypeGuardedDecoding.LongGuard] &&
-        SchemaHelper.reversedIntLong(own, other)) g.guard(other)
-    else g.guard(own)
-
   given eitherDecoder[A, B](using leftDecoder: Decoder[A],
                             leftGuard: TypeGuardedDecoding[A],
                             rightDecoder: Decoder[B],
-                            rightGuard: TypeGuardedDecoding[B]): Decoder[Either[A, B]] = new Decoder[Either[A, B]] {
+                            rightGuard: TypeGuardedDecoding[B]): Decoder[Either[A, B]] =
+    prepareEither[A, B](ordered = false)
 
-    // A custom guard, a reversed numeric pair or a flattened union can have
-    // different dispatch rules. Logical conversions can change the datum too.
+  private[avro4s] def prepareEither[A, B](ordered: Boolean)(using leftDecoder: Decoder[A],
+      leftGuard: TypeGuardedDecoding[A], rightDecoder: Decoder[B], rightGuard: TypeGuardedDecoding[B]): Decoder[Either[A, B]] =
+    new Decoder[Either[A, B]] {
+
+    private val native = leftGuard.isInstanceOf[TypeGuardedDecoding.Native[?]] &&
+      rightGuard.isInstanceOf[TypeGuardedDecoding.Native[?]]
+
+    private def branches(schema: Schema): SchemaHelper.EitherBranches =
+      SchemaHelper.bindEither(schema, leftDecoder.isUnionDecoder, rightDecoder.isUnionDecoder,
+        if (native && !ordered) leftDecoder.unionDecoding else Encoder.UnionType.Other,
+        if (native && !ordered) rightDecoder.unionDecoding else Encoder.UnionType.Other)
+
+    // A hand-written wrapper can hide its representation. If the opposite
+    // branch is an exact floating-point match, retain 5.x exact dispatch and
+    // reject an unknown box instead of widening it onto the wrong side.
+    private def exactOnly(own: Decoder[?], peer: Decoder[?], opposite: Schema): Boolean =
+      native && !ordered && peer.unionDecoding == Encoder.UnionType.Other &&
+        (own.unionDecoding == Encoder.UnionType.Double || own.unionDecoding == Encoder.UnionType.Float) &&
+        own.unionDecoding.matches(opposite)
+
+    // A custom guard or a flattened union can have different dispatch rules.
+    // Logical conversions can change the datum too.
     private def useAvro(left: Schema, right: Schema): Boolean =
       leftGuard.acceptsAvroBranch(left, rightGuard) && rightGuard.acceptsAvroBranch(right, leftGuard) &&
+        !exactOnly(leftDecoder, rightDecoder, right) && !exactOnly(rightDecoder, leftDecoder, left) &&
         !DirectReader.hasConversion(left) && !DirectReader.hasConversion(right)
 
-    override def directReader(schema: Schema): DirectReader[Either[A, B]] =
-      if (schema.isUnion && schema.getTypes.size == 2 && useAvro(schema.getTypes.get(0), schema.getTypes.get(1))) {
-        val left = leftDecoder.directReader(schema.getTypes.get(0))
-        val right = rightDecoder.directReader(schema.getTypes.get(1))
+    override def directReader(schema: Schema): DirectReader[Either[A, B]] = {
+      require(schema.isUnion)
+      val bound = branches(schema)
+      if (useAvro(bound.left, bound.right)) {
+        val left = leftDecoder.directReader(bound.left)
+        val right = rightDecoder.directReader(bound.right)
+        val leftIndex = bound.leftIndex
         new DirectReader[Either[A, B]] {
           override def read(in: AvroDecoder): Either[A, B] =
-            if (GenericValueReader.unionIndex(in, 2) == 0) Left(left.read(in)) else Right(right.read(in))
+            if (GenericValueReader.unionIndex(in, 2) == leftIndex) Left(left.read(in)) else Right(right.read(in))
         }
       } else super.directReader(schema)
+    }
 
     override def decode(schema: Schema): Any => Either[A, B] = {
       require(schema.isUnion)
 
-      val (leftSchema, rightSchema) = SchemaHelper.eitherSchemas(schema, leftDecoder.isUnionDecoder, rightDecoder.isUnionDecoder)
+      val bound = branches(schema)
+      dispatch(schema, bound.left, bound.right, bound.leftIndex, 1 - bound.leftIndex,
+        leftDecoder.decode(bound.left), rightDecoder.decode(bound.right))
+    }
 
-      val leftDecode = leftDecoder.decode(leftSchema)
-      val rightDecode = rightDecoder.decode(rightSchema)
+    // RawField identifies logical alternatives before changing storage.
+    // An adapted decimal can share the physical name of an unmatched bytes
+    // alternative, so look up the datum in the original writer union.
+    override private[avro4s] def decodeRaw(field: FieldSchemas.RawField): Any => Either[A, B] = field.branches match {
+      case List(first, second) if field.prepared.getTypes.size == 2 =>
+        val bound = branches(field.prepared)
+        val (left, right) = if (bound.leftIndex == 0) (first, second) else (second, first)
+        def index(branch: FieldSchemas.RawField): Int =
+          if (!branch.matched) -1
+          else if (!field.written.isUnion) 0
+          else field.written.getIndexNamed(branch.written.getFullName).intValue
 
-      val leftP = branchGuard(leftGuard, leftSchema, rightSchema, rightGuard)
-      val rightP = branchGuard(rightGuard, rightSchema, leftSchema, leftGuard)
+        def prepare[T](decoder: Decoder[T], branch: FieldSchemas.RawField): Any => T =
+          try decoder.decodeRaw(branch) catch {
+            // A different unit on an unused branch must not lose the present
+            // value. Invalid layouts and ordinary preparation errors stay eager.
+            case ex: Avro4sConfigurationException if branch.requiresWriterUnits => _ => throw ex
+          }
+
+        dispatch(field.written, left.schema, right.schema, index(left), index(right),
+          prepare(leftDecoder, left), prepare(rightDecoder, right))
+      case _ => decode(field.schema)
+    }
+
+    private def dispatch(schema: Schema, leftSchema: Schema, rightSchema: Schema, leftIndex: Int, rightIndex: Int,
+                         leftDecode: Any => A, rightDecode: Any => B): Any => Either[A, B] = {
+      val leftP = leftGuard.guard(if (exactOnly(leftDecoder, rightDecoder, rightSchema)) rightSchema else leftSchema)
+      val rightP = rightGuard.guard(if (exactOnly(rightDecoder, leftDecoder, leftSchema)) leftSchema else rightSchema)
       val resolve = useAvro(leftSchema, rightSchema)
+      // Hand-built records often supply an Int for a Long. Avoid throwing
+      // UnresolvedUnionException per datum when there is no int branch.
+      val noIntBranch = resolve && schema.isUnion && schema.getIndexNamed("int") == null
+      // When no single branch was resolved, retain the 5.x preference for
+      // widening an int to long over floating-point conversion.
+      val preferLong = native && leftDecoder.unionDecoding == Encoder.UnionType.Long &&
+        (rightDecoder.unionDecoding == Encoder.UnionType.Double ||
+          rightDecoder.unionDecoding == Encoder.UnionType.Float)
 
       { value =>
         // Hand-built records can contain Scala values, raw byte arrays or
         // legacy Java enums unknown to GenericData. Keep the guards for them.
         val index =
-          if (!resolve) -1
+          if (!resolve || (noIntBranch && value.isInstanceOf[Int])) -1
+          else if (!schema.isUnion) 0
           else try GenericData.get().resolveUnion(schema, value)
           catch { case _: AvroRuntimeException => -1 }
-        if (index == 0) Left(leftDecode(value))
-        else if (index == 1) Right(rightDecode(value))
+        if (index >= 0 && index == leftIndex) Left(leftDecode(value))
+        else if (index >= 0 && index == rightIndex) Right(rightDecode(value))
+        else if (resolve && leftIndex < 0 && rightIndex >= 0 && rightP.isDefinedAt(value)) Right(rightDecode(value))
         else if (leftP.isDefinedAt(value)) {
-          if (leftGuard.yieldsTo(value, leftSchema, rightSchema) && rightP.isDefinedAt(value)) Right(rightDecode(value))
+          if (!(preferLong && value.isInstanceOf[Int]) && leftGuard.yieldsTo(value, leftSchema, rightSchema) &&
+              rightP.isDefinedAt(value)) Right(rightDecode(value))
           else Left(leftDecode(value))
         } else if (rightP.isDefinedAt(value)) {
           Right(rightDecode(value))

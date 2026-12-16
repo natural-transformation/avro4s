@@ -1,6 +1,6 @@
 package com.sksamuel.avro4s.decoders
 
-import com.sksamuel.avro4s.{Avro4sConfigurationException, StrictDecoding, UnfitEnumException}
+import com.sksamuel.avro4s.{Avro4sConfigurationException, DecodingPolicy, StrictDecoding, UnfitEnumException}
 
 import com.sksamuel.avro4s.avroutils.SchemaCopy
 import com.sksamuel.avro4s.encoders.FieldEncoder
@@ -220,7 +220,7 @@ class SchemaFieldDecoder[T](param: magnolia1.CaseClass.Param[Decoder, T], schema
     val schemaField =
       if (sameName != null) sameName else otherNames.iterator.map(SchemaCopy.fieldFor(recordSchema, _)).find(_ != null).orNull
     if (schemaField == null) missingValue(recordSchema)
-    else tryDecode(decoderFor(schemaField.schema()), record.get(schemaField.pos))
+    else tryDecode(decoderFor(schemaField.schema()), record.get(schemaField.pos), schemaField.schema())
   }
 
   private def decoderFor(other: Schema): Any => Any =
@@ -245,10 +245,12 @@ class SchemaFieldDecoder[T](param: magnolia1.CaseClass.Param[Decoder, T], schema
   private def prepareOther(other: Schema): Any => Any =
     if (fieldSchema == null) prepare(other)
     else {
-      val raw = new FieldSchemas.RawField(other, fieldSchema)
-      if (raw.schema eq fieldSchema) decoder
-      else if (raw.requiresWriterUnits) prepare(raw.schema)
-      else try prepare(raw.schema) catch {
+      val raw = try FieldSchemas.RawField(other, fieldSchema) catch {
+        case ex: Avro4sConfigurationException => throw fieldError(ex.getMessage, ex)
+      }
+      if (raw.requiresWriterUnits) param.typeclass.decodeRaw(raw)
+      else if (raw.schema eq fieldSchema) decoder
+      else try param.typeclass.decodeRaw(raw) catch {
         case ex: Avro4sConfigurationException if policy.rejects(ex) => throw ex
         case NonFatal(_) => decoder
       }
@@ -282,13 +284,28 @@ class SchemaFieldDecoder[T](param: magnolia1.CaseClass.Param[Decoder, T], schema
 
   @inline
   def tryDecode(decode: Any => Any, value: Any): Any =
+    tryDecode(decode, value, fieldSchema)
+
+  private def fieldError(message: String, cause: Throwable): Avro4sConfigurationException = {
+    val error = new Avro4sConfigurationException(s"Field '$fieldName' in ${schema.getFullName}: $message")
+    error.initCause(cause)
+    error
+  }
+
+  private def tryDecode(decode: Any => Any, value: Any, written: Schema): Any =
     try {
       decode.apply(value)
     } catch {
       case ex: (MissingFieldException | UnfitEnumException) => throw ex
       case NonFatal(ex) =>
         if (policy.rejects(ex) || StrictDecoding.current.rejects(ex)) throw ex
-        else scalaDefault().getOrElse(throw ex)
+        // A custom decoder may support more conversions than Avro. Only
+        // classify a mismatch if the actual conversion failed.
+        if ((policy == DecodingPolicy.RejectConfigurationErrors ||
+          StrictDecoding.current == DecodingPolicy.RejectConfigurationErrors) &&
+          fieldSchema != null && (written ne fieldSchema) && !FieldSchemas.mayRead(written, fieldSchema))
+          throw fieldError(s"Cannot read writer type $written as $fieldSchema", ex)
+        scalaDefault().getOrElse(throw ex)
     }
 
 object SchemaFieldDecoder:

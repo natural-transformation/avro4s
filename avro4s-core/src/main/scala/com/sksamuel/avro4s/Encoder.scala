@@ -45,7 +45,7 @@ trait Encoder[T] extends Serializable {
 
   // Only derived sealed-record unions opt into the expanded right side of Either.
   private[avro4s] def isUnionEncoder: Boolean = false
-  private[avro4s] def unionNumber: Encoder.UnionNumber = Encoder.UnionNumber.Other
+  private[avro4s] def unionEncoding: Encoder.UnionType = Encoder.UnionType.Other
 
   /**
     * Returns a [[DirectWriter]] that writes values of T straight to an Avro binary
@@ -70,7 +70,7 @@ trait Encoder[T] extends Serializable {
     */
   final def contramap[U](f: U => T): Encoder[U] = new Encoder[U] {
     override private[avro4s] def isUnionEncoder: Boolean = self.isUnionEncoder
-    override private[avro4s] def unionNumber: Encoder.UnionNumber = self.unionNumber
+    override private[avro4s] def unionEncoding: Encoder.UnionType = self.unionEncoding
 
     override def encode(schema: Schema): U => AnyRef = {
       val encodeT = self.encode(schema)
@@ -94,9 +94,30 @@ object Encoder
     with TupleEncoders
     with MagnoliaDerivedEncoder {
 
-  private[avro4s] enum UnionNumber {
-    case Other, Narrow, Int, Long
-    def usesInt: Boolean = this == Int || this == Narrow
+  private[avro4s] enum UnionType {
+    case Other, Narrow, Int, Long, Float, Double, Time, Timestamp, Bool, Text
+
+    // The branch of a written datum, independent of any promotions a reader
+    // also accepts. A narrow box must never borrow a logical int such as date.
+    def matches(schema: Schema): Boolean = this match {
+      case Narrow => schema.getType == Schema.Type.INT && schema.getProp("logicalType") == null
+      case Int => schema.getType == Schema.Type.INT
+      case Long => schema.getType == Schema.Type.LONG
+      case Float => schema.getType == Schema.Type.FLOAT
+      case Double => schema.getType == Schema.Type.DOUBLE
+      case Bool => schema.getType == Schema.Type.BOOLEAN
+      case Text => schema.getType == Schema.Type.STRING
+      case Time => schema.getProp("logicalType") match {
+        case "time-millis" => schema.getType == Schema.Type.INT
+        case "time-micros" | "nanos-of-the-day" => schema.getType == Schema.Type.LONG
+        case _ => false
+      }
+      case Timestamp => schema.getType == Schema.Type.LONG && (schema.getProp("logicalType") match {
+        case "timestamp-millis" | "timestamp-micros" | "timestamp-nanos" => true
+        case _ => false
+      })
+      case Other => false
+    }
   }
 
   /**
@@ -107,7 +128,7 @@ object Encoder
   class Delegating[T](underlying: Encoder[T]) extends Encoder[T] {
     override def encode(schema: Schema): T => AnyRef = underlying.encode(schema)
     override private[avro4s] def isUnionEncoder: Boolean = underlying.isUnionEncoder
-    override private[avro4s] def unionNumber: UnionNumber = underlying.unionNumber
+    override private[avro4s] def unionEncoding: UnionType = underlying.unionEncoding
   }
 
   /**

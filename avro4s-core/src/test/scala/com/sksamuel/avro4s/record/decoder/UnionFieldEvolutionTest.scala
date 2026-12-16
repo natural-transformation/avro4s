@@ -22,6 +22,14 @@ object UnionFieldEvolutionTest {
   case class Envelope(value: Time = Time(Left("default")))
   case class Reading(value: Double = -1.0)
   case class Result(value: Either[String, Double] = Left("default"))
+  case class Wide(value: Either[Long, Double])
+  case class WideFloat(value: Either[Long, Float])
+  case class Optional(value: Option[Double])
+  case class Nested(value: Wide = Wide(Left(-1L)))
+  case class Binary(value: Either[Array[Byte], BigDecimal])
+  case class NumberOrTime(value: Either[Long, LocalTime])
+  case class Text(value: String)
+  case class Texts(value: Map[String, List[Option[String]]])
 }
 
 class UnionFieldEvolutionTest extends AnyFunSuite with Matchers {
@@ -76,6 +84,63 @@ class UnionFieldEvolutionTest extends AnyFunSuite with Matchers {
     val read = Decoder[Label].strict.decode(AvroSchema[Label])
     val written = Schema.createUnion(decimal, AvroSchema[Int])
     intercept[Avro4sDecodingException](read(record(written, ByteBuffer.wrap(Array[Byte](65)))))
+  }
+
+  test("a decimal is never treated as UTF-8 by a raw string field, even inside containers") {
+    val fixed = LogicalTypes.decimal(8, 4).addToSchema(Schema.createFixed("Amount", null, "test", 4))
+    for ((storage, raw) <- List(decimal -> ByteBuffer.wrap(Array[Byte](65)),
+      fixed -> new GenericData.Fixed(fixed, Array[Byte](0, 0, 0, 65)))) {
+      val reader = Decoder[Text].strict.decode(AvroSchema[Text])
+      intercept[Avro4sConfigurationException](reader(record(storage, raw)))
+      val nullable = Schema.createUnion(AvroSchema[None.type], storage)
+      val field = Schema.createMap(Schema.createArray(nullable))
+      val nested = record(field, java.util.Map.of("a", java.util.List.of(raw)))
+      intercept[Avro4sConfigurationException](Decoder[Texts].strict.decode(AvroSchema[Texts])(nested))
+    }
+    val plain = Schema.create(Schema.Type.BYTES)
+    Decoder[Text].strict.decode(AvroSchema[Text])(record(plain, ByteBuffer.wrap(Array[Byte](65)))) shouldBe Text("A")
+  }
+
+  test("a logical value takes its matching alternative before a plain branch of the same physical type") {
+    val fixed = LogicalTypes.decimal(8, 2).addToSchema(Schema.createFixed("Dec", null, "test", 4))
+    val binary = record(Schema.createUnion(Schema.create(Schema.Type.BYTES), fixed), null).getSchema
+    Decoder[Binary].strict.decode(binary)(record(decimal, amount)) shouldBe Binary(Right(BigDecimal("12.5000")))
+
+    val millis = LogicalTypes.timeMillis().addToSchema(Schema.create(Schema.Type.INT))
+    val micros = LogicalTypes.timeMicros().addToSchema(Schema.create(Schema.Type.LONG))
+    val clock = LocalTime.ofNanoOfDay(42000000L)
+    val longFirst = record(Schema.createUnion(AvroSchema[Long], millis), null).getSchema
+    Decoder[NumberOrTime].strict.decode(longFirst)(record(Schema.createUnion(micros, text), 42000L)) shouldBe
+      NumberOrTime(Right(clock))
+    val textFirst = record(Schema.createUnion(text, millis), null).getSchema
+    Decoder[Clock].strict.decode(textFirst)(record(Schema.createUnion(AvroSchema[Int], micros), 42000L)) shouldBe
+      Clock(Right(clock))
+  }
+
+  test("an unreadable time unit affects only values on that side of an Either") {
+    val timestamp = LogicalTypes.timestampMillis().addToSchema(Schema.create(Schema.Type.LONG))
+    val written = Schema.createUnion(text, timestamp)
+    val read = Decoder[Clock].strict.decode(AvroSchema[Clock])
+    read(record(written, new Utf8("42"))) shouldBe Clock(Left("42"))
+    intercept[Avro4sConfigurationException](read(record(written, 42L)))
+    read(record(written, new Utf8("43"))) shouldBe Clock(Left("43"))
+  }
+
+  test("numeric widening preserves the 5.x Long side when an int could feed two alternatives") {
+    val integer = AvroSchema[Int]
+    val nullable = AvroSchema[Option[Int]]
+    val both = Schema.createUnion(integer, AvroSchema[Long])
+    val read = FromRecord[Wide](AvroSchema[Wide])
+    val strict = Decoder[WideFloat].strict.decode(AvroSchema[WideFloat])
+    val nested = Decoder[Nested].decode(record(AvroSchema[Wide], null).getSchema)
+    for (field <- List(integer, nullable, both)) {
+      val row = record(field, 7)
+      read.from(row) shouldBe Wide(Left(7L))
+      strict(row) shouldBe WideFloat(Left(7L))
+      nested(record(row.getSchema, row)) shouldBe Nested(Wide(Left(7L)))
+    }
+    val optional = Schema.createUnion(Schema.create(Schema.Type.NULL), integer, AvroSchema[Long])
+    Decoder[Optional].decode(AvroSchema[Optional])(record(optional, null)) shouldBe Optional(None)
   }
 
   test("timestamp and time branches use the written unit even when the physical type changes") {

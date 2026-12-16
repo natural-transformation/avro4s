@@ -27,7 +27,7 @@ trait PrimitiveEncoders {
   // Keep the normal checks for custom schemas. In particular a Short with a
   // long schema must never write an Integer into a neighboring date branch.
   private def asInt[T](encoder: Encoder[T]): Encoder[T] = new Encoder[T] {
-    override private[avro4s] def unionNumber: Encoder.UnionNumber = Encoder.UnionNumber.Int
+    override private[avro4s] def unionEncoding: Encoder.UnionType = Encoder.UnionType.Narrow
     override def encode(schema: Schema): T => AnyRef = UnionElement(encoder, schema).encode(schema)
     override def directWriter(schema: Schema): DirectWriter[T] = UnionElement(encoder, schema).directWriter(schema)
   }
@@ -37,7 +37,7 @@ trait PrimitiveEncoders {
 }
 
 object IntEncoder extends Encoder[Int] {
-  override private[avro4s] def unionNumber: Encoder.UnionNumber = Encoder.UnionNumber.Int
+  override private[avro4s] def unionEncoding: Encoder.UnionType = Encoder.UnionType.Int
 
   override def encode(schema: Schema): Int => AnyRef = PrimitiveBoxes.IntBox
 
@@ -53,12 +53,13 @@ object IntEncoder extends Encoder[Int] {
   * @param branchType the type of the union branch GenericData picks for the box, or null for none.
   */
 private[avro4s] final class BoxEncoder[T](box: Any => AnyRef, branchType: Schema.Type) extends Encoder[T] {
-  private[encoders] def isLong: Boolean = branchType == Schema.Type.LONG
-
-  override private[avro4s] def unionNumber: Encoder.UnionNumber =
-    if (branchType == null) Encoder.UnionNumber.Narrow
-    else if (isLong) Encoder.UnionNumber.Long
-    else Encoder.UnionNumber.Other
+  override private[avro4s] def unionEncoding: Encoder.UnionType = branchType match {
+    case null => Encoder.UnionType.Narrow
+    case Schema.Type.LONG => Encoder.UnionType.Long
+    case Schema.Type.FLOAT => Encoder.UnionType.Float
+    case Schema.Type.DOUBLE => Encoder.UnionType.Double
+    case _ => Encoder.UnionType.Other
+  }
 
   override def encode(schema: Schema): T => AnyRef = box
 
@@ -69,7 +70,7 @@ private[avro4s] final class BoxEncoder[T](box: Any => AnyRef, branchType: Schema
 private[encoders] object UnionElement {
   // Adapt the result, so contramap and transparent decorators still run.
   def apply[T](encoder: Encoder[T], schema: Schema): Encoder[T] =
-    if (encoder.unionNumber == Encoder.UnionNumber.Narrow && (schema.getType == Schema.Type.INT ||
+    if (encoder.unionEncoding == Encoder.UnionType.Narrow && (schema.getType == Schema.Type.INT ||
         (schema.isUnion && schema.getIndexNamed("int") != null))) {
       val encode = encoder.encode(schema)
       new IntValueEncoder[T](value => encode(value).asInstanceOf[java.lang.Number].intValue())
@@ -77,6 +78,7 @@ private[encoders] object UnionElement {
 }
 
 private[avro4s] object BooleanBoxEncoder extends Encoder[Boolean] {
+  override private[avro4s] def unionEncoding = Encoder.UnionType.Bool
   override def encode(schema: Schema): Boolean => AnyRef = PrimitiveBoxes.BooleanBox
 
   override def directWriter(schema: Schema): DirectWriter[Boolean] = BooleanDirectWriter.forSchema(this, schema)

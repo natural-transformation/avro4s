@@ -32,7 +32,7 @@ private[avro4s] final class PreparedEncodeFunction[T](owner: Encoder[T], schema:
   */
 private[avro4s] final class PreparedEncoder[T](encoder: Encoder[T], schema: Schema) extends Encoder[T] {
   override private[avro4s] def isUnionEncoder: Boolean = encoder.isUnionEncoder
-  override private[avro4s] def unionNumber: Encoder.UnionNumber = encoder.unionNumber
+  override private[avro4s] def unionEncoding: Encoder.UnionType = encoder.unionEncoding
 
   @transient private lazy val prepared: T => AnyRef = encoder.encode(schema)
 

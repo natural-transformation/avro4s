@@ -13,6 +13,13 @@ class OptionDecoder[T](decoder: Decoder[T]) extends Decoder[Option[T]] {
   override private[avro4s] def isOptionDecoder: Boolean = true
   override private[avro4s] def absentValue: Option[() => Option[T]] = Some(() => None)
 
+  override private[avro4s] def decodeRaw(field: FieldSchemas.RawField): Any => Option[T] =
+    if (!(getClass eq classOf[OptionDecoder[?]]) || field.schema.getType == Schema.Type.NULL) decode(field.schema)
+    else {
+      val element = decoder.decodeRaw(field.withoutNulls)
+      value => if (value == null) None else Some(element(value))
+    }
+
   override def decode(schema: Schema): Any => Option[T] = schema.getType match {
     case Schema.Type.NULL => _ => None
     case _ =>

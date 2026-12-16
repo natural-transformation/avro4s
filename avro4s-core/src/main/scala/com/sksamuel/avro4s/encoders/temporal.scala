@@ -37,6 +37,8 @@ object OffsetDateTimeEncoder extends Encoder[OffsetDateTime] :
     else new GenericFallbackWriter(this, schema)
 
 object LocalTimeEncoder extends Encoder[LocalTime] :
+  override private[avro4s] def unionEncoding: Encoder.UnionType = Encoder.UnionType.Time
+
   // Avro selects a union branch by the boxed type. Milliseconds since
   // midnight always fit the physical int (at most 86,399,999).
   private val millis = new IntValueEncoder[LocalTime](value => (value.toNanoOfDay / 1000000L).toInt)
@@ -74,6 +76,7 @@ object InstantEncoder extends TemporalWithLogicalTypeEncoder[Instant] :
   def nanos(temporal: Instant): Long = temporal.getNano.toLong
 
 private abstract class TemporalWithLogicalTypeEncoder[T] extends Encoder[T] :
+  override private[avro4s] def unionEncoding: Encoder.UnionType = Encoder.UnionType.Timestamp
 
   def epochMillis(temporal: T): Long
   def epochSeconds(temporal: T): Long

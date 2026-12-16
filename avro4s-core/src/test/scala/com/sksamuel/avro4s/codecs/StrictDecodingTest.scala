@@ -17,6 +17,8 @@ object StrictDecodingTest {
   case class Nested(values: List[Value] = Nil)
   case class Deferred(values: Seq[Value])
   case class Count(value: Int = 99)
+  case class Counts(value: List[Int] = List(99))
+  case class Prices(value: Option[BigDecimal] = None)
   case class Text(value: String)
   case class NullableFlag(flag: Boolean = true)
   case class NullableByte(value: Byte = 7)
@@ -70,6 +72,56 @@ class StrictDecodingTest extends AnyFunSuite with Matchers {
     // A failed strict call must not change subsequent compatible calls.
     generic(compatible, schema, bytes) shouldBe Value()
     direct(compatible, schema, bytes) shouldBe Value()
+  }
+
+  test("configuration checks distinguish a mismatched field type from a malformed datum") {
+    val reader = AvroSchema[Count]
+    val checked = Decoder[Count].withPolicy(DecodingPolicy.RejectConfigurationErrors)
+    val read = FromRecord[Count](reader)(using checked)
+    def row(schema: Schema) = recordOf(SchemaBuilder.record("Old").fields().name("value")
+      .`type`(schema).noDefault().endRecord(), "value" -> "bad")
+
+    val wrong = row(AvroSchema[String])
+    val error = intercept[Avro4sConfigurationException](read.from(wrong))
+    error.getMessage should include("value")
+    error.getMessage should include("string")
+    error.getCause shouldBe a[Avro4sDecodingException]
+    Decoder[Count].decode(reader)(wrong) shouldBe Count()
+    // Both the prepared type and a partially readable union allow fallback.
+    read.from(row(AvroSchema[Int])) shouldBe Count()
+    read.from(row(AvroSchema[Either[String, Int]])) shouldBe Count()
+  }
+
+  test("custom conversions run before a mismatch is reported") {
+    given Decoder[Int] = Decoder[String].map(_.toInt)
+    val writer = SchemaBuilder.record("Old").fields().requiredString("value").endRecord()
+    val row = recordOf(writer, "value" -> "7")
+    val decoder = Decoder[Count]
+    for (policy <- List(DecodingPolicy.RejectConfigurationErrors, DecodingPolicy.Strict))
+      decoder.withPolicy(policy).decode(AvroSchema[Count])(row) shouldBe Count(7)
+  }
+
+  test("an incompatible collection element type needs a failed value before rejection") {
+    val writer = SchemaBuilder.record("Old").fields().name("value").`type`(AvroSchema[List[String]]).noDefault().endRecord()
+    val read = Decoder[Counts].withPolicy(DecodingPolicy.RejectConfigurationErrors).decode(AvroSchema[Counts])
+    read(recordOf(writer, "value" -> java.util.List.of[String]())) shouldBe Counts(Nil)
+    intercept[Avro4sConfigurationException](read(recordOf(writer, "value" -> java.util.List.of("x"))))
+  }
+
+  test("a decimal needs scale information only when a value is present") {
+    val checked = Decoder[Prices].withPolicy(DecodingPolicy.RejectConfigurationErrors)
+    val none = Schema.create(Schema.Type.NULL)
+    for (storage <- List(Schema.create(Schema.Type.BYTES), Schema.createFixed("Amount", null, "example", 2))) {
+      val writer = SchemaBuilder.record("Prices").fields().name("value").`type`(Schema.createUnion(none, storage))
+        .noDefault().endRecord()
+      val bytes = rawBytes { out =>
+        out.writeIndex(1)
+        if (storage.getType == Schema.Type.BYTES) out.writeBytes(Array[Byte](1, 2)) else out.writeFixed(Array[Byte](1, 2))
+      }
+      direct(checked, writer, Array[Byte](0)) shouldBe Prices(None)
+      intercept[Avro4sConfigurationException](direct(checked, writer, bytes))
+      intercept[Avro4sConfigurationException](generic(checked, writer, bytes))
+    }
   }
 
   test("strict Boolean and Byte reject explicit null, including mapped decoders, but Option keeps None") {

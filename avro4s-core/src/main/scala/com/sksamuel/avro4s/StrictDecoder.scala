@@ -7,7 +7,9 @@ import org.apache.avro.io.{Decoder => AvroDecoder}
 enum DecodingPolicy {
   /** Preserve the 5.x Scala default fallback. */
   case Compatible
-  /** Report schema and codec mismatches but still allow defaults for malformed values. */
+  /** Propagate configuration errors. Also report failed conversions between
+    * incompatible writer and reader field types when both schemas are available.
+    */
   case RejectConfigurationErrors
   /** Report all conversion failures, including invalid nulls for Boolean and Byte. */
   case Strict
@@ -32,6 +34,8 @@ private[avro4s] object StrictDecoding {
     val next = if (policy == DecodingPolicy.Compatible) null else policy
     val changed = previous != next
     if (changed) active.set(next)
+    // Restore the entry instead of removing it on every read. Only policy
+    // constants and null can remain here, never a schema or a decoder.
     try body finally if (changed) active.set(previous)
   }
 }
@@ -44,6 +48,11 @@ private final class StrictDecoder[T](underlying: Decoder[T], policy: DecodingPol
 
   override def decode(schema: Schema): Any => T = {
     val decode = scoped(underlying.decode(schema))
+    value => scoped(decode(value))
+  }
+
+  override private[avro4s] def decodeRaw(field: decoders.FieldSchemas.RawField): Any => T = {
+    val decode = scoped(underlying.decodeRaw(field))
     value => scoped(decode(value))
   }
 

@@ -1,7 +1,7 @@
 package com.sksamuel.avro4s.decoders
 
 import com.sksamuel.avro4s.avroutils.{ByteBufferHelper, UuidText}
-import com.sksamuel.avro4s.{Avro4sConfigurationException, Avro4sDecodingException, Decoder, DirectReader}
+import com.sksamuel.avro4s.{Avro4sConfigurationException, Avro4sDecodingException, Decoder, DirectReader, Encoder}
 import org.apache.avro.generic.{GenericData, GenericFixed}
 import org.apache.avro.util.Utf8
 import org.apache.avro.Schema
@@ -44,6 +44,7 @@ private[decoders] object DirectStrings:
   * so lenient forms and malformed input behave exactly as they do there.
   */
 object UUIDDecoder extends Decoder[UUID] :
+  override private[avro4s] def unionDecoding = Encoder.UnionType.Text
   override def decode(schema: Schema): Any => UUID = {
     val decodeString = StringDecoder.decode(schema)
     { value =>
@@ -70,6 +71,17 @@ object UUIDDecoder extends Decoder[UUID] :
   * the schema, but are nevertheless useable.
   */
 object StringDecoder extends Decoder[String] :
+  override private[avro4s] def unionDecoding = Encoder.UnionType.Text
+  override private[avro4s] def decodeRaw(field: FieldSchemas.RawField): Any => String =
+    rawText(field, decode(field.schema))
+
+  // Arbitrary byte strings can represent UTF-8. Decimal bytes instead
+  // represent an unscaled integer, even when they happen to be valid text.
+  private[decoders] def rawText[T](field: FieldSchemas.RawField, read: Any => T): Any => T =
+    if (field.schema.getLogicalType.isInstanceOf[org.apache.avro.LogicalTypes.Decimal])
+      _ => throw new Avro4sConfigurationException(s"Cannot read decimal ${field.schema} as text")
+    else read
+
   override def decode(schema: Schema): Any => String = { string =>
     string match {
       case utf8: Utf8 => utf8.toString
@@ -89,6 +101,9 @@ object StringDecoder extends Decoder[String] :
     else super.directReader(schema)
 
 object CharSequenceDecoder extends Decoder[CharSequence]:
+  override private[avro4s] def decodeRaw(field: FieldSchemas.RawField): Any => CharSequence =
+    StringDecoder.rawText(field, decode(field.schema))
+
   override def decode(schema: Schema): Any => CharSequence = { string =>
     string match {
       case utf8: Utf8 => utf8
@@ -116,6 +131,9 @@ object CharSequenceDecoder extends Decoder[CharSequence]:
   * the schema, but are nevertheless useable.
   */
 object UTF8Decoder extends Decoder[Utf8] :
+  override private[avro4s] def decodeRaw(field: FieldSchemas.RawField): Any => Utf8 =
+    StringDecoder.rawText(field, decode(field.schema))
+
   override def decode(schema: Schema): Any => Utf8 = { string =>
     string match {
       case utf8: Utf8 => utf8

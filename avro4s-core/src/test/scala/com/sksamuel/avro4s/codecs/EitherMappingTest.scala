@@ -6,6 +6,9 @@ import org.apache.avro.{Schema, SchemaBuilder}
 import org.apache.avro.generic.GenericData
 import org.scalatest.funsuite.AnyFunSuite
 import org.scalatest.matchers.should.Matchers
+import java.io.ByteArrayOutputStream
+import java.time.{LocalDate, LocalTime}
+import scala.util.Using
 
 object EitherMappingTest {
   @AvroNamespace("accept") @AvroName("Result") case class Accepted(id: Int)
@@ -16,6 +19,8 @@ object EitherMappingTest {
   enum Bad { case Expired, Cancelled }
   case class Age(years: Short) extends AnyVal
   case class Note(note: Option[Int])
+  case class UserId(value: Long)
+  case class Times(values: List[Option[Either[String, LocalTime]]])
 }
 
 class EitherMappingTest extends AnyFunSuite with Matchers {
@@ -84,6 +89,102 @@ class EitherMappingTest extends AnyFunSuite with Matchers {
     direct(reader, schema, bytes) shouldBe Right(7L)
   }
 
+  test("a supplied date and double union retains the written side when only the header is read") {
+    type Choice = Either[Double, LocalDate]
+    val schema = Schema.createUnion(AvroSchema[LocalDate], AvroSchema[Double])
+    val values: List[Choice] = List(Left(2.5), Right(LocalDate.ofEpochDay(20800)))
+    val file = new ByteArrayOutputStream()
+    Using.resource(AvroOutputStream.data(schema, Encoder[Choice]).to(file).build())(_.write(values))
+    for (decoder <- List(Decoder[Choice], Decoder[Choice].strict)) {
+      val stream = AvroInputStream.data[Choice](using decoder).from(file.toByteArray).build
+      Using.resource(stream)(_.iterator.toList) shouldBe values
+    }
+  }
+
+  test("a mapped long and a double find their own branches in a reversed union") {
+    given Encoder[UserId] = Encoder[Long].contramap(_.value)
+    given Decoder[UserId] = Decoder[Long].map(UserId.apply).strict
+    type Choice = Either[Double, UserId]
+    val schema = Schema.createUnion(AvroSchema[Long], AvroSchema[Double])
+    check(Encoder[Choice], Decoder[Choice], schema, Right(UserId(7)), Array[Byte](0, 14))
+    val amount = rawBytes { out => out.writeIndex(1); out.writeDouble(2.5) }
+    check(Encoder[Choice], Decoder[Choice], schema, Left(2.5), amount)
+  }
+
+  test("an opaque decoder cannot make the floating side claim its long payload") {
+    given Encoder[UserId] = Encoder[Long].contramap(_.value)
+    given Decoder[UserId] = new Decoder[UserId] {
+      def decode(schema: Schema): Any => UserId = Decoder[Long].decode(schema).andThen(UserId.apply)
+    }
+    type Choice = Either[Double, UserId]
+    val schema = Schema.createUnion(AvroSchema[Long], AvroSchema[Double])
+    val reader = Decoder[Choice]
+    val exact = rawBytes { out => out.writeIndex(1); out.writeDouble(2.5) }
+    check(Encoder[Choice], reader, schema, Left(2.5), exact)
+    val hidden = write(Encoder[Choice], schema, Right(UserId(7)))
+    intercept[Avro4sDecodingException](generic(reader, schema, hidden))
+    intercept[Avro4sDecodingException](direct(reader, schema, hidden))
+  }
+
+  test("a hand-built int without an int branch can still widen to long") {
+    type Choice = Either[String, Long]
+    Decoder[Choice].decode(AvroSchema[Choice])(7) shouldBe Right(7L)
+  }
+
+  test("one exact match on the opposite side does not reverse a checked Long and a wrapper") {
+    val id = Schema.create(Schema.Type.LONG)
+    val number = Schema.create(Schema.Type.INT)
+    given Encoder[UserId] = Encoder.LongEncoder.contramap(_.value)
+    given Decoder[UserId] = Decoder[Long].map(UserId.apply)
+    given Encoder[Long] = Encoder.checkedLong
+    given SchemaFor[Long] = SchemaFor[Long](number)
+    given SchemaFor[UserId] = SchemaFor[UserId](id)
+    type Choice = Either[UserId, Long]
+    val schema = Schema.createUnion(id, number)
+    val named = EitherCodec.byName[UserId, Long]
+    for ((encoder, decoder) <- List((Encoder[Choice], Decoder[Choice]), (named, named))) {
+      check(encoder, decoder, schema, Left(UserId(7)), Array[Byte](0, 14))
+      check(encoder, decoder, schema, Right(7L), Array[Byte](2, 14))
+    }
+  }
+
+  test("both branches can widen positionally when the writer lists int then long") {
+    val schema = Schema.createUnion(AvroSchema[Int], AvroSchema[Long])
+    val reader = Decoder[Either[Long, Double]].strict
+    for ((bytes, expected) <- List(Array[Byte](0, 14) -> Left(7L), Array[Byte](2, 18) -> Right(9.0))) {
+      generic(reader, schema, bytes) shouldBe expected
+      direct(reader, schema, bytes) shouldBe expected
+    }
+  }
+
+  test("an old optional int retains the 5.x Long preference when only the header is known") {
+    val file = new ByteArrayOutputStream()
+    Using.resource(AvroOutputStream.data[Option[Int]].to(file).build())(_.write(Some(7)))
+    def checkHeader[T: Decoder: TypeGuardedDecoding](): Unit = {
+      val stream = AvroInputStream.data[Either[Long, T]].from(file.toByteArray).build
+      Using.resource(stream)(_.iterator.toList) shouldBe List(Left(7L))
+    }
+    checkHeader[Double]()
+    checkHeader[Float]()
+  }
+
+  test("only selecting an incompatible raw time branch fails, including in an optional list element") {
+    val wrong = AvroSchema[java.time.Instant]
+    val text = AvroSchema[String]
+    val choice = Schema.createUnion(text, wrong)
+    val either = Decoder[Either[String, LocalTime]]
+    intercept[Avro4sConfigurationException](either.decode(choice))
+    intercept[Avro4sConfigurationException](either.directReader(choice))
+    val element = Schema.createUnion(Schema.create(Schema.Type.NULL), wrong, text)
+    val written = SchemaBuilder.record("Times").fields().name("values").`type`(Schema.createArray(element)).noDefault().endRecord()
+    val row = new GenericData.Record(written)
+    val read = Decoder[Times].strict.decode(AvroSchema[Times])
+    row.put(0, java.util.Arrays.asList[AnyRef](null, "42"))
+    read(row) shouldBe Times(List(None, Some(Left("42"))))
+    row.put(0, java.util.List.of(Long.box(7)))
+    intercept[Avro4sConfigurationException](read(row))
+  }
+
   test("a custom guard keeps precedence even when Avro has an explicit index") {
     given TypeGuardedDecoding[Long] = new TypeGuardedDecoding[Long] {
       def guard(schema: Schema): PartialFunction[Any, Boolean] = { case _: Int => true }
@@ -120,6 +221,23 @@ class EitherMappingTest extends AnyFunSuite with Matchers {
     val value: Choice = Left(7.toShort)
     intercept[org.apache.avro.AvroRuntimeException](write(encoder, schema, value))
     intercept[org.apache.avro.AvroRuntimeException](rawBytes(encoder.directWriter(schema).write(value, _)))
+  }
+
+  test("opting in to scalar Integer boxes cannot make narrow values borrow a logical int") {
+    def reject[T](value: T, narrow: Encoder[T]): Unit = {
+      given Encoder[T] = narrow
+      type Choice = Either[T, Long]
+      val schema = Schema.createUnion(AvroSchema[Long], AvroSchema[LocalDate])
+      val encoder = Encoder[Choice]
+      intercept[org.apache.avro.AvroRuntimeException](write(encoder, schema, Left(value)))
+      intercept[org.apache.avro.AvroRuntimeException](rawBytes(encoder.directWriter(schema).write(Left(value), _)))
+      // Plain reversed branches remain usable.
+      val plain = Schema.createUnion(AvroSchema[Long], AvroSchema[Int])
+      write(encoder, plain, Left(value)) shouldBe Array[Byte](2, 14)
+      rawBytes(encoder.directWriter(plain).write(Left(value), _)) shouldBe Array[Byte](2, 14)
+    }
+    reject(7.toShort, Encoder.shortAsInt)
+    reject(7.toByte, Encoder.byteAsInt)
   }
 
   test("narrow adaptation retains a decorator's transformation on both writer paths") {
