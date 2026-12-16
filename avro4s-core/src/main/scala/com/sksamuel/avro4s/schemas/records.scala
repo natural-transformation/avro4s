@@ -6,7 +6,7 @@ import com.sksamuel.avro4s.avroutils.{SchemaCopy, SchemaHelper}
 import com.sksamuel.avro4s.typeutils.{Annotations, Names}
 import com.sksamuel.avro4s.{CustomDefaults, DefaultResolver, SchemaFor}
 import magnolia1.CaseClass
-import org.apache.avro.{AvroTypeException, Schema, SchemaBuilder}
+import org.apache.avro.{AvroRuntimeException, AvroTypeException, Schema, SchemaBuilder}
 import org.apache.avro.util.internal.{Accessor, JacksonUtils}
 import scala.jdk.CollectionConverters._
 import org.apache.avro.JsonProperties
@@ -98,10 +98,11 @@ object Records:
   private inline def withDefaultContext[A](record: Schema, name: String)(inline body: A): A =
     try body
     catch {
-      case e: (AvroTypeException | ArithmeticException | IllegalArgumentException) =>
+      case e: (AvroRuntimeException | ArithmeticException | IllegalArgumentException) =>
         throw new AvroTypeException(
           s"Invalid default for field '${record.getFullName}.$name'. ${e.getMessage}. " +
-            "Check the default against the field schema, or use @AvroNoDefault to omit the schema default.", e)
+            "Check the default against the field schema. For a wrapper type, use .withEncoderDefaults on its SchemaFor. " +
+            "Use @AvroNoDefault to omit the schema default.", e)
     }
 
   private def buildSchemaField[T](param: CaseClass.Param[SchemaFor, T],

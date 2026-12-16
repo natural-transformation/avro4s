@@ -58,6 +58,13 @@ object EncodedDefaultTest {
   case class Pair(id: Int, pair: (Int, String) = (1, "a"))
   case class Pairs(id: Int, pair: Option[(Int, Int)] = Some((1, 2)), arrow: Option[(Int, Int)] = Some(1 -> 2))
   case class Invalid(@AvroFixed(4) note: Option[String] = Some("abcd"))
+  case class FixedCodes(id: Int,
+                        @AvroFixed(3) codeList: List[Byte] = List(65, 66, 67),
+                        @AvroFixed(3) codeVector: Vector[Byte] = Vector(-1, 0, 1),
+                        @AvroFixed(3) codeSeq: Seq[Byte] = Seq(0, -128, 127))
+  case class NestedCodes(id: Int, codes: FixedCodes = FixedCodes(2))
+  case class UserId(value: Long)
+  case class Account(id: Int, owner: UserId = UserId(7))
   sealed trait Pay
   case class Card(number: String) extends Pay
   case class Cash(note: String) extends Pay
@@ -148,6 +155,29 @@ class EncodedDefaultTest extends AnyFunSuite with Matchers {
 
   test("invalid fixed defaults identify the field") {
     intercept[AvroTypeException](AvroSchema[Invalid]).getMessage should include("Invalid.note")
+  }
+
+  test("fixed byte collections preserve 5.x wire bytes and mapped nested defaults") {
+    val schema = AvroSchema[FixedCodes]
+    read[FixedCodes](schema) shouldBe FixedCodes(1)
+    val payload = Array[Byte](65, 66, 67, -1, 0, 1, 0, -128, 127)
+    checkBytes(schema, FixedCodes(1)) shouldBe (Array[Byte](2) ++ payload)
+
+    val mapped = SchemaFor[FixedCodes].withFieldMapper(SnakeCase).withNullFirst
+    val nested = {
+      given SchemaFor[FixedCodes] = mapped
+      AvroSchema[NestedCodes]
+    }
+    read[NestedCodes](nested) shouldBe NestedCodes(1)
+    checkBytes(nested, NestedCodes(1)) shouldBe (Array[Byte](2, 4) ++ payload)
+  }
+
+  test("a scalar wrapper default identifies the field and the encoder opt-in") {
+    given SchemaFor[UserId] = SchemaFor[Long].forType[UserId]
+    val error = intercept[AvroTypeException](AvroSchema[Account])
+    error.getMessage should include("Account.owner")
+    error.getMessage should include(".withEncoderDefaults")
+    error.getCause shouldBe a[org.apache.avro.AvroRuntimeException]
   }
 
   test("temporal defaults use the field units, including a custom time-millis schema") {

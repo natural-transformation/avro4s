@@ -1,6 +1,8 @@
 package com.sksamuel.avro4s.enums
 
 import com.sksamuel.avro4s.*
+import com.sksamuel.avro4s.codecs.DirectDecodeSupport.{direct, generic}
+import com.sksamuel.avro4s.codecs.DirectEncodeFixtures.{directBytes, genericBytes}
 import org.apache.avro.{Schema, SchemaBuilder, SchemaNormalization}
 import org.scalatest.funsuite.AnyFunSuite
 import org.scalatest.matchers.should.Matchers
@@ -21,6 +23,10 @@ object DerivedEnumSafetyTest {
   @AvroUnion enum Geometry {
     case Circle(radius: Int)
     case Square(side: Int)
+  }
+  @AvroUnion enum Opt[A] {
+    case Full(value: A)
+    case Pair(left: A, right: Int)
   }
   @AvroUnion enum Icon {
     case Circle(radius: Int)
@@ -68,6 +74,21 @@ class DerivedEnumSafetyTest extends AnyFunSuite with Matchers {
     val read = Decoder[Geometry].strict.decode(schema)
     val write = Encoder[Geometry].encode(schema)
     shapes.foreach(shape => read(write(shape)) shouldBe shape)
+  }
+
+  test("a generic enum's type arguments belong to its case names and keep the declared namespace") {
+    val schema = new Schema.Parser().parse(AvroSchema[Opt[Int]].toString)
+    val owner = AvroSchema[Unknown].getNamespace
+    val encoder = Encoder[Opt[Int]]
+    val decoder = Decoder[Opt[Int]].strict
+    val rows = List[(Opt[Int], String)](Opt.Full(42) -> "Full__Int", Opt.Pair(-1, 7) -> "Pair__Int")
+    rows.foreach { case (row, name) =>
+      schema.getIndexNamed(s"$owner.Opt.$name") should not be null
+      val bytes = genericBytes(encoder, schema, row)
+      directBytes(encoder, schema, row) shouldBe bytes
+      generic(decoder, schema, bytes) shouldBe row
+      direct(decoder, schema, bytes) shouldBe row
+    }
   }
 
   test("singleton records are scoped to their enum and can supply scalar and optional defaults") {

@@ -74,7 +74,10 @@ object DefaultResolver {
       val entries = new java.util.LinkedHashMap[Any, AnyRef]()
       x.foreach { case (k, v) => entries.put(k, nested(v, valueType)) }
       entries
-    case x: Iterable[_] if hasBranch(schema, Schema.Type.BYTES) && !hasBranch(schema, Schema.Type.ARRAY) =>
+    // @AvroFixed replaces the byte collection's BYTES schema at the field.
+    // Both storage types use the same binary representation for defaults.
+    case x: Iterable[_] if schema.getType == Type.FIXED ||
+        (hasBranch(schema, Type.BYTES) && !hasBranch(schema, Type.ARRAY)) =>
       x.iterator.map(_.asInstanceOf[Byte]).toArray
     case x: Iterable[_] =>
       val element = branch(schema, Schema.Type.ARRAY).getElementType
