@@ -32,6 +32,9 @@ private[cats] object ValidatedPayload {
   private def optional(union: Schema): Boolean =
     union.getTypes.size() == 2 && union.isNullable
 
+  private def element(union: Schema): Schema =
+    union.getTypes.asScala.find(_.getType != NULL).get
+
   /**
     * Avro writes wrapper payloads by record position but selects a union or enum
     * index by name. Keep the supplied fields and logical types. The Scala codecs
@@ -85,13 +88,15 @@ private[cats] object ValidatedPayload {
           val ordered = if (writing) FieldSchemas.RawField.unionForWrite(wire, expected) else expected
           val branches = ordered.getTypes.asScala.map { branch =>
             val index = wire.getIndexNamed(branch.getFullName)
-            if (index == null) branch else align(wire.getTypes.get(index), branch)
+            if (index != null) align(wire.getTypes.get(index), branch)
+            else if (writing && optional(wire) && optional(expected)) align(element(wire), branch)
+            else branch
           }
           withProps(Schema.createUnion(branches.asJava))
         // Adapt only a single nullable alternative. A wider union may hold
         // several representations of the same logical type.
         case (UNION, _) if writing && optional(wire) =>
-          align(wire.getTypes.asScala.find(_.getType != NULL).get, expected)
+          align(element(wire), expected)
         case (_, UNION) if writing && wire.getType != NULL && optional(expected) =>
           Schema.createUnion(expected.getTypes.asScala.map { branch =>
             if (branch.getType == NULL) branch else align(wire, branch)
@@ -99,6 +104,10 @@ private[cats] object ValidatedPayload {
         // On reads decodeRaw still needs both original units, including
         // those of a branch whose codec is incompatible with the writer.
         case _ if !writing => expected
+        // Avro selects a nullable enum by full name. The Scala encoder
+        // still needs its own symbol order to produce the right symbol.
+        case (ENUM, ENUM) if wire.getFullName != expected.getFullName =>
+          withProps(Schema.createEnum(wire.getName, wire.getDoc, wire.getNamespace, expected.getEnumSymbols))
         case (ENUM, ENUM) => expected
         case (a, b) if a == b && wire.getProp("logicalType") == null && expected.getProp("logicalType") != null =>
           expected

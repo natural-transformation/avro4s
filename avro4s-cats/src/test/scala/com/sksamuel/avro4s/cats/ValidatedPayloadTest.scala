@@ -193,6 +193,21 @@ class ValidatedPayloadTest extends AnyFunSuite with Matchers {
     intercept[Avro4sEncodingException](Encoder[Optional].encode(wire)(Validated.Valid(None)))
   }
 
+  test("a single nullable branch keeps its external name and the Scala enum symbol") {
+    val external = Schema.createEnum("Size", null, "wire", java.util.List.of("Large", "Small"))
+    val nil = Schema.create(Schema.Type.NULL)
+    val size = Schema.createUnion(nil, external)
+    type Required = Validated[String, Size]
+    type Optional = Validated[String, Option[Size]]
+    check[Required](payload[Required](size), Validated.Valid(Size.Small), Array(2, 2, 2), resolve = false)
+    check[Optional](payload[Optional](size), Validated.Valid(Some(Size.Small)), Array(2, 2, 2), resolve = false)
+
+    type Wrapped = Validated[String, Option[Billing]]
+    val address = Schema.createRecord("Address", null, "wire", false, java.util.List.of(new Schema.Field("kind", size)))
+    check[Wrapped](payload[Wrapped](Schema.createUnion(address, nil)), Validated.Valid(Some(Billing(Size.Small))),
+      Array(2, 0, 2, 2), resolve = false)
+  }
+
   test("nullable decimal writes use the supplied scale and never guess between binary branches") {
     type Result = Validated[String, BigDecimal]
     val nil = Schema.create(Schema.Type.NULL)
