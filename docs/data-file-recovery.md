@@ -30,10 +30,12 @@ or immediately after the file header remains a clean end.
 
 On Avro 1.12.2, `CheckedDataFileStream` inspects the buffered input and block
 state to detect EOF inside a multi-byte record count. An application packaged
-as a fat jar may omit Avro's manifest version. In that case the same check runs
-if the three fields have the expected names and types and are accessible,
-mutable instance fields. An explicit different version, a layout mismatch or
-denied reflective access selects Avro's public API, which can report that
+as a fat jar may omit Avro's manifest or replace it with its own title and
+version. Only a manifest titled `Apache Avro` supplies the Avro version.
+When the version is unknown, the same check runs if the three fields have the
+expected names and types and are accessible, mutable instance fields.
+A different reported Avro version, a layout mismatch or denied reflective
+access selects Avro's public API, which can report that
 incomplete count as clean EOF. Counting reads on the underlying stream cannot
 resolve the ambiguity because Avro reads ahead.
 

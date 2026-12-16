@@ -14,6 +14,9 @@ those with constant arguments to their parent enum, keep their symbols.
 In the next 5.x release, an explicit `@AvroUnion` on a Scala enum lets the
 derived schema and codecs represent the cases as records. This changes the
 wire format. Use a distinct writer schema and migrate the old records separately.
+Parameterless cases also belong to the enum's namespace. For example,
+`Geometry.Unknown` and `Status.Unknown` have distinct record names even
+in the same package. An explicit `@AvroNamespace` takes precedence.
 
 ```scala
 import com.sksamuel.avro4s.*
@@ -21,6 +24,7 @@ import com.sksamuel.avro4s.*
 @AvroUnion enum Geometry {
   case Circle(radius: Int)
   case Square(side: Int)
+  case Unknown
 }
 ```
 

@@ -41,8 +41,8 @@ Check whether other consumers support defaults on later union branches.
 
 ## Either and existing data
 
-A two-branch `Either` still binds Left to the first supplied schema and
-Right to the second by default. If another producer orders records as
+Two record or enum alternatives still bind Left to the first supplied schema
+and Right to the second by default. If another producer orders records as
 `[Accepted, Rejected]`, the following codec binds them by full Avro name
 and writes the indices in the producer's order.
 
@@ -56,6 +56,9 @@ given Codec[Either[Rejected, Accepted]] = EitherCodec.byName
 
 Declare the codec before deriving the enclosing record. The two sides need
 distinct single-branch schemas. A missing or ambiguous name fails preparation.
+Both the physical type and full name must match. A field-level namespace
+override or changing `time-millis` (int) to `time-micros` (long) can break
+that match. Two timestamp units on a long still use the same physical branch.
 For two enums, choosing the branch and choosing a symbol within the enum
 are separate decisions. See [old enum data](../README.md#old-enum-data).
 
@@ -77,16 +80,29 @@ the two histories.
   amount of `12.5000` could previously become `1250.00` inside an `Either`
   prepared at scale 2. Re-read the original records. Streams with explicit
   writer and reader schemas still reject incompatible [units](logical-types.md).
-* Cats `Validated` uses each wrapper's `value` schema. Check historical
+  Decimal bytes and fixed values cannot be interpreted as UTF-8 by a raw
+  string field. A decimal value needs a scale from the writer or reader.
+* Cats `Validated` uses each wrapper's `value` schema for units and preserves
+  the derived enum symbols and `Either` sides. Use the generated
+  `InvalidWrapper` and `ValidWrapper` name prefixes. Earlier versions could
+  write arbitrary names such as `Failure` and `Success` but could not read
+  them. These layouts now fail preparation. Check historical
   messages if producers used custom decimal scales or swapped the wrapper
   order. Verify both the side and the amount against an independent source.
 * Reading with the writer schema supports widening Avro ints and longs to
   `Float` or `Double`, and floats to `Double`. Check fields previously
   replaced by Scala defaults. Ordinary floating-point rounding still applies.
-* To fail on incompatible codecs and retain defaults for individual bad
-  values, use `Decoder[T].withPolicy(DecodingPolicy.RejectConfigurationErrors)`.
-  Use [strict decoding](strict-decoding.md) to reject both. The default 5.x
-  policy can silently substitute an enclosing default for a failed field.
+* Built-in scalar alternatives use the same branch assignment on read
+  and write when both representations identify the opposite branch. With
+  `Either[Double, LocalDate]` and `[date, double]`, a date stays on the right.
+  When an older int could widen to either a long or a
+  floating-point value in a raw record, the 5.x long preference is retained.
+* `Decoder[T].withPolicy(DecodingPolicy.RejectConfigurationErrors)` reports
+  configuration exceptions and failed conversions between incompatible
+  field types when a raw record and a separate reader schema are available.
+  With the file header alone, use [strict decoding](strict-decoding.md) to
+  catch all conversion failures. The default 5.x policy can silently
+  substitute an enclosing default for a failed field.
 * For a historical int schema, `given Encoder[Long] = Encoder.checkedLong`
   rejects values outside the signed 32-bit range. The default 5.x encoder
   can truncate such a value. Prefer an Avro long for new data.
@@ -106,13 +122,19 @@ import com.sksamuel.avro4s.*
 case class Age(years: Short)
 given Encoder[Age] = Encoder[Short].contramap(_.years)
 given Decoder[Age] = Decoder[Short].map(Age.apply)
-given SchemaFor[Age] = SchemaFor[Short].forType[Age]
+given SchemaFor[Age] = SchemaFor[Short].forType[Age].withEncoderDefaults
 ```
 
-A same-type `SchemaFor.map` preserves the original conversion hooks. When
-changing the Scala type, `map` and `forType` can use its encoder for defaults.
-Use `.withEncoderDefaults` to request that conversion on an existing field
-schema. A custom default converter still takes priority.
+A same-type `SchemaFor.map` preserves the original conversion hooks. This
+can change a previously registered default if an earlier version dropped
+your converter. A merged numeric default can also render as `1` where a
+registry previously saw `1.0`. Compare the exported JSON before registering it.
+
+Changing the Scala type with `map` or `forType` keeps schema construction
+independent of encoder lookup. Add `.withEncoderDefaults` to use the wrapper
+encoder for defaults, as above. Supply one unambiguous encoder at that point.
+A custom default converter takes priority. Serialization preserves the
+finished schema. Reapply the encoder before deriving new enclosing defaults.
 
 For a transparent wrapper extend `Encoder.Delegating(base)` or
 `Decoder.Delegating(base)` and call the corresponding superclass method.

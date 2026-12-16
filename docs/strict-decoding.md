@@ -22,11 +22,21 @@ accept a value, including their own error recovery.
 In the next 5.x release, use
 `Decoder[Event].withPolicy(DecodingPolicy.RejectConfigurationErrors)` to
 propagate `Avro4sConfigurationException` even through an enclosing default.
-Ordinary conversion failures can still take defaults. A custom decoder should
+When a raw record has a different writer schema, this policy also reports
+a failed conversion between incompatible field types, such as a string
+read as an int. A successful custom conversion is respected. If the schemas
+share a readable union alternative, an invalid value on another alternative
+can still take its Scala default. A custom decoder should
 signal malformed values with `Avro4sDecodingException` and reserve
 `Avro4sConfigurationException` for an incompatible schema or setup.
 The default remains `DecodingPolicy.Compatible`. A stricter enclosing policy
 still applies to nested decoders.
+
+With only the file header there is no separate reader schema for this
+comparison. Use `.strict` to reject any conversion failure. Both strict and
+configuration-checking reads can now reject a raw int for `Instant` or
+`LocalTime` when the decoder cannot prepare for the writer's unit. Earlier
+strict readers could silently apply the prepared unit.
 
 The policy covers nested records, options, collections, and custom synchronous
 composition on generic and direct reads. Direct reads still consume the complete
