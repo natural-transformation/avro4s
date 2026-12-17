@@ -5,7 +5,7 @@ import org.apache.avro.{AvroTypeException, LogicalTypes, Schema, SchemaBuilder}
 import org.scalatest.funsuite.AnyFunSuite
 import org.scalatest.matchers.should.Matchers
 
-import java.time.{Instant, LocalDate, LocalTime}
+import java.time.{Instant, LocalDate, LocalTime, ZoneOffset}
 import scala.util.Using
 
 object TemporalValueTest {
@@ -127,10 +127,45 @@ class TemporalValueTest extends AnyFunSuite with Matchers {
     check(using new Decoder.Delegating(Decoder[LocalTime]))
   }
 
+  private def atSchema(field: Schema): Schema =
+    SchemaBuilder.record("Written").fields().name("at").`type`(field).noDefault().endRecord()
+
   private def writerOrders(a: Schema, b: Schema): List[Schema] =
-    List(Schema.createUnion(a, b), Schema.createUnion(b, a)).map { union =>
-      SchemaBuilder.record("Written").fields().name("at").`type`(union).noDefault().endRecord()
+    List(Schema.createUnion(a, b), Schema.createUnion(b, a)).map(atSchema)
+
+  test("local timestamps retain their matching reader unit both alone and beside text") {
+    val units = List((millis, LogicalTypes.localTimestampMillis(), 1000L),
+      (micros, LogicalTypes.localTimestampMicros(), 1000000L),
+      (nanos, LogicalTypes.localTimestampNanos(), 1000000000L))
+    for ((unit, logical, second) <- units) {
+      val local = logical.addToSchema(Schema.create(Schema.Type.LONG))
+      val read = Decoder[Detail].strict.decode(atSchema(unit))
+      for (writer <- atSchema(local) :: writerOrders(AvroSchema[String], local)) {
+        read(recordOf(writer, "at" -> second)) shouldBe Detail(Instant.ofEpochSecond(1))
+      }
     }
+    val localMicros = LogicalTypes.localTimestampMicros().addToSchema(Schema.create(Schema.Type.LONG))
+    val readMillis = Decoder[Detail].strict.decode(AvroSchema[Detail])
+    for (writer <- atSchema(localMicros) :: writerOrders(AvroSchema[String], localMicros)) {
+      intercept[Avro4sConfigurationException](readMillis(recordOf(writer, "at" -> 1000L)))
+    }
+  }
+
+  test("a custom Instant decoder can read a date branch using its own schema") {
+    given Decoder[Instant] = new Decoder[Instant] {
+      def decode(schema: Schema): Any => Instant =
+        if (schema.getProp("logicalType") == "date") {
+          case days: Int => LocalDate.ofEpochDay(days.toLong).atStartOfDay(ZoneOffset.UTC).toInstant
+        } else Decoder.InstantDecoder.decode(schema)
+    }
+    for (policy <- DecodingPolicy.values) {
+      val read = Decoder[Detail].withPolicy(policy).decode(AvroSchema[Detail])
+      for (writer <- writerOrders(AvroSchema[LocalDate], millis)) {
+        read(recordOf(writer, "at" -> 1)) shouldBe Detail(Instant.ofEpochSecond(86400))
+        read(recordOf(writer, "at" -> 1L)) shouldBe Detail(Instant.ofEpochMilli(1))
+      }
+    }
+  }
 
   test("a plain int uses the reader's unit while a neighbouring long keeps its microseconds") {
     val instant = Decoder[Detail].strict.decode(AvroSchema[Detail])

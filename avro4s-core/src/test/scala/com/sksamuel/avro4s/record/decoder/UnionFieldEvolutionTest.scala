@@ -207,8 +207,15 @@ class UnionFieldEvolutionTest extends AnyFunSuite with Matchers {
       read(record(writer, new GenericData.Fixed(priced, bytes))) shouldBe Price(BigDecimal("0.0065"))
       intercept[Avro4sDecodingException](read(record(writer, other))).getMessage should include("other.Cash")
     }
-    val fixedReader = Decoder[Price].strict.decode(record(priced, null).getSchema)
-    intercept[Avro4sDecodingException](fixedReader(record(Schema.createUnion(plain, AvroSchema[Int]), other)))
+    val cents = LogicalTypes.decimal(8, 2).addToSchema(Schema.createFixed("Cash", null, "shop", 4))
+    val fixedReader = Decoder[Price].strict.decode(record(cents, null).getSchema)
+    for (writer <- List(plain, Schema.createUnion(plain, AvroSchema[Int]), Schema.createUnion(priced, plain))) {
+      fixedReader(record(writer, other)) shouldBe Price(BigDecimal("0.65"))
+    }
+    val mixed = Schema.createUnion(priced, plain)
+    fixedReader(record(mixed, new GenericData.Fixed(priced, bytes))) shouldBe Price(BigDecimal("0.0065"))
+    val unknown = new GenericData.Fixed(Schema.createFixed("Cash", null, "unknown", 4), bytes)
+    intercept[Avro4sDecodingException](fixedReader(record(mixed, unknown))).getMessage should include("unknown.Cash")
   }
 
   test("a changed scale never reassigns the decimal or its text alternative, including under strict decoding") {

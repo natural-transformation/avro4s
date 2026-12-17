@@ -53,14 +53,21 @@ private[avro4s] object FieldSchemas {
         // A custom decoder can require its own schema to prepare even
         // when it accepts text. Keep this separate from the writer scale.
         val original = try prepare(prepared) catch { case NonFatal(e) => (_: Any) => throw e }
-        val readers = choices.map { s =>
+        val readers = choices.map { source =>
+          // Use the same unit comparison as a standalone field. The reader
+          // schema can supply the unit, but the writer still names the branch.
+          val s = RawField(source, prepared).schema
           val read = if (s eq prepared) original else try prepare(s) catch {
             case e: Avro4sConfigurationException if StrictDecoding.current.rejects(e) => (_: Any) => throw e
             case NonFatal(_) if s.getType == Schema.Type.STRING && s.getProp("logicalType") == null => original
             // Report unsupported units only when their branch is read.
-            case NonFatal(e) => (_: Any) => throw e
+            case e: Avro4sConfigurationException => (_: Any) => throw e
+            case NonFatal(e) =>
+              val error = new Avro4sConfigurationException(s"Cannot read $source as $prepared")
+              error.initCause(e)
+              (_: Any) => throw error
           }
-          s.getFullName -> read
+          source.getFullName -> read
         }.toMap
         // Unannotated values, including custom representations, belong to
         // the reader. Never borrow units from a neighbouring writer branch.
@@ -72,7 +79,7 @@ private[avro4s] object FieldSchemas {
               val source = writerBranch(name)
               if (source != null && logicalTypeName(source) != null)
                 throw new Avro4sConfigurationException(s"Cannot read $source as $prepared")
-              if (value.isInstanceOf[GenericFixed])
+              if (source == null && value.isInstanceOf[GenericFixed])
                 throw new Avro4sDecodingException(s"Cannot read fixed $name as $prepared", value)
               original(value)
           }
@@ -212,21 +219,21 @@ private[avro4s] object FieldSchemas {
       def adapt(target: Schema): RawField = {
         val decimal = target.getLogicalType.isInstanceOf[LogicalTypes.Decimal]
         if (!writing && sources.size > 1) {
-          if (decimal || TemporalLogicalTypes.isTime(target) || TemporalLogicalTypes.isTimestamp(target)) {
-            val candidates = sources.filter(belongsTo(_, target))
-            // A scalar can receive any datum. For an Either, keep choose's
-            // assignment and ambiguity checks for a single or absent match.
-            if (targets.size == 1 || candidates.size > 1) {
-              val alternatives = candidates.map(s => apply(s, target).schema)
-              val primary = alternatives.find(_.getFullName == target.getFullName).getOrElse(target)
-              return RawField(written, target, primary, requiresWriterUnits = true, alternatives = Some(alternatives))
+          val scalar = targets.size == 1
+          // BigDecimals.AsString can consume decimal branches with their
+          // writer scale. A text decoder still rejects them in rawText.
+          val textWithDecimal = scalar && target.getType == Schema.Type.STRING &&
+            sources.exists(_.getLogicalType.isInstanceOf[LogicalTypes.Decimal])
+          if (decimal || textWithDecimal || TemporalLogicalTypes.isTime(target) || TemporalLogicalTypes.isTimestamp(target)) {
+            // A scalar decoder can support other logical types itself. For
+            // Either, offering those branches to both sides would change ownership.
+            val choices = sources.filter(s => (scalar && logicalTypeName(s) != null) || belongsTo(s, target))
+            if (scalar || choices.size > 1) {
+              val primary = choices.find(s => s.getFullName == target.getFullName && belongsTo(s, target))
+                .fold(target)(s => apply(s, target).schema)
+              return RawField(written, target, primary, requiresWriterUnits = true, alternatives = Some(choices))
             }
           }
-          // A cached text reader would otherwise interpret a decimal's
-          // unscaled bytes as UTF-8, even when the text branch is present.
-          if (targets.size == 1 && target.getType == Schema.Type.STRING &&
-              sources.exists(_.getLogicalType.isInstanceOf[LogicalTypes.Decimal]))
-            return RawField(written, target, target, requiresWriterUnits = true)
         }
         // A text alternative does not displace an unannotated binary
         // representation that inherits the Scala decimal's scale.

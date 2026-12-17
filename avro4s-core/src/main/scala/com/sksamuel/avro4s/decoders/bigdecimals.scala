@@ -54,6 +54,8 @@ object BigDecimalBytesDecoder extends Decoder[BigDecimal] {
         case bytes: Array[Byte] if fitsInLong(bytes.length) =>
           fromUnscaled(DecimalBytes.readLong(bytes, 0, bytes.length), logical.getScale)
         case bytes: Array[Byte] => converter.fromBytes(ByteBuffer.wrap(bytes), schema, logical)
+        case fixed: GenericFixed =>
+          throw new Avro4sDecodingException(s"Cannot read fixed ${fixed.getSchema.getFullName} as $schema", fixed)
         case _ => throw new Avro4sDecodingException(s"Unable to decode '$value' to BigDecimal via ByteBuffer", value)
       }
     })

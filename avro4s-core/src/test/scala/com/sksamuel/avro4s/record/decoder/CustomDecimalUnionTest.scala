@@ -12,6 +12,7 @@ import java.nio.ByteBuffer
 object CustomDecimalUnionTest {
   case class Money(amount: BigDecimal)
   case class Bill(amount: Money = Money(0))
+  case class Price(amount: BigDecimal = 0)
 }
 
 class CustomDecimalUnionTest extends AnyFunSuite with Matchers {
@@ -45,6 +46,28 @@ class CustomDecimalUnionTest extends AnyFunSuite with Matchers {
         case converted: java.math.BigDecimal => Money(BigDecimal(converted))
         case null => Money(-1)
       }
+    }
+  }
+
+  test("BigDecimals.AsString distinguishes numeric text from scaled bytes and fixed values") {
+    given SchemaFor[BigDecimal] = BigDecimals.AsString
+    val prepared = AvroSchema[Price]
+    val text = AvroSchema[String]
+    val fixed = LogicalTypes.decimal(8, 3).addToSchema(Schema.createFixed("Cash", null, "shop", 4))
+    val plain = Schema.createFixed("Text", null, "shop", 2)
+    val scaledBytes = bill(Schema.createUnion(text, decimal(2)))
+    val scaledFixed = bill(Schema.createUnion(fixed, text, Schema.create(Schema.Type.BYTES), plain))
+    // The UTF-8 bytes for "11" are also the unscaled integer 12593.
+    val digits = Array[Byte](0x31, 0x31)
+    val scaled = new GenericData.Fixed(fixed, Array[Byte](0, 0) ++ digits)
+    for (policy <- DecodingPolicy.values) {
+      val read = Decoder[Price].withPolicy(policy).decode(prepared)
+      read(row(new Utf8("11"), scaledBytes)) shouldBe Price(11)
+      read(row(ByteBuffer.wrap(digits), scaledBytes)) shouldBe Price(BigDecimal("125.93"))
+      read(row(scaled, scaledFixed)) shouldBe Price(BigDecimal("12.593"))
+      read(row(ByteBuffer.wrap(digits), scaledFixed)) shouldBe Price(11)
+      read(row(new GenericData.Fixed(plain, digits), scaledFixed)) shouldBe Price(11)
+      read(row("-3.25", scaledFixed)) shouldBe Price(BigDecimal("-3.25"))
     }
   }
 
@@ -84,7 +107,8 @@ class CustomDecimalUnionTest extends AnyFunSuite with Matchers {
       Decoder[Bill].decode(reader)(written) shouldBe Bill()
       for (policy <- List(DecodingPolicy.Strict, DecodingPolicy.RejectConfigurationErrors)) {
         val read = Decoder[Bill].withPolicy(policy).decode(reader)
-        intercept[Avro4sConfigurationException](read(written))
+        val error = intercept[Avro4sConfigurationException](read(written))
+        error.getCause shouldBe a[ClassCastException]
         read(row(ByteBuffer.wrap(Array[Byte](125)), schema)) shouldBe Bill(Money(BigDecimal("0.0125")))
       }
     }
