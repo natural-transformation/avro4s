@@ -99,6 +99,11 @@ the two histories.
   its type has a different name. A neighboring decimal never supplies it.
   Check historical data for incompatible units or unmatched fixed types
   with `.strict` to prevent Scala defaults from hiding failed conversions.
+* A registry schema used with `FromRecord` can allow null for a required
+  Scala field. If the reader says `[null, timestamp-millis]` and the writer
+  says `timestamp-micros`, a present `1000000L` still means one second.
+  The same rule applies to decimal scales and collection elements. Use
+  `Option` when an actual null is a valid value in your application.
 * Cats `Validated` uses each wrapper's `value` schema for units and preserves
   the derived enum symbols and `Either` sides. Use the generated
   `InvalidWrapper` and `ValidWrapper` name prefixes. Earlier versions could
@@ -189,8 +194,13 @@ finished schema. Reapply the encoder before deriving new enclosing defaults.
 
 For a transparent wrapper extend `Encoder.Delegating(base)` or
 `Decoder.Delegating(base)` and call the corresponding superclass method.
-This retains union and absent-field behavior. Narrow integer encoders
-composed with `contramap` now write integers in options and unions.
+This retains union and absent-field behavior. For example, a decorated
+`Decoder[Option[Instant]]` prepared with `[null, timestamp-millis]` reads
+the int and long in `[null, int, timestamp-micros]` as milliseconds and
+microseconds respectively. An explicit null still gives `None`.
+
+Narrow integer encoders composed with `contramap` now write integers in
+options and unions.
 `Encoder.shortAsInt` and `Encoder.byteAsInt` also return boxed integers for
 scalar int schemas. The default scalar boxes remain unchanged.
 
