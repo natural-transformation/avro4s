@@ -175,6 +175,9 @@ class SchemaFieldDecoder[T](param: magnolia1.CaseClass.Param[Decoder, T], schema
   // runs only for a record that needs it. Whether there is one is not known before.
   private lazy val scalaDefault: () => Option[Any] = ScalaDefault.evaluator(param)
 
+  // Only initial preparation can change this. Keep the declared field
+  // schema for missing values and the accepted schema for writer comparisons.
+  private var readerSchema = fieldSchema
   private val decoder: Any => Any = if (field == null) null else prepare(fieldSchema)
 
   // True when only a value of another type can need another decoder than the prepared one.
@@ -187,13 +190,15 @@ class SchemaFieldDecoder[T](param: magnolia1.CaseClass.Param[Decoder, T], schema
 
   // A value that is required here can have been optional in the data. Most decoders reject the union
   // with null that it then has, so they are prepared for the values that are not null.
-  private def prepare(fieldSchema: Schema): Any => Any = {
+  private def prepare(input: Schema): Any => Any = {
     val decoder = param.typeclass.asInstanceOf[Decoder[T]]
-    try decoder.decode(fieldSchema)
+    try decoder.decode(input)
     catch { case NonFatal(ex) =>
-      val required = FieldSchemas.withoutNulls(fieldSchema)
-      if (required == fieldSchema) throw ex
-      try decoder.decode(required) catch { case NonFatal(_) => throw ex }
+      val required = FieldSchemas.withoutNulls(input)
+      if (required == input) throw ex
+      val read = try decoder.decode(required) catch { case NonFatal(_) => throw ex }
+      if (input eq fieldSchema) readerSchema = required
+      read
     }
   }
 
@@ -245,11 +250,11 @@ class SchemaFieldDecoder[T](param: magnolia1.CaseClass.Param[Decoder, T], schema
   private def prepareOther(other: Schema): Any => Any =
     if (fieldSchema == null) prepare(other)
     else {
-      val raw = try FieldSchemas.RawField(other, fieldSchema) catch {
+      val raw = try FieldSchemas.RawField(other, readerSchema) catch {
         case ex: Avro4sConfigurationException => throw fieldError(ex.getMessage, ex)
       }
       if (raw.requiresWriterUnits) param.typeclass.decodeRaw(raw)
-      else if (raw.schema eq fieldSchema) decoder
+      else if (raw.schema eq readerSchema) decoder
       else try param.typeclass.decodeRaw(raw) catch {
         case ex: Avro4sConfigurationException if policy.rejects(ex) => throw ex
         case NonFatal(_) => decoder

@@ -26,6 +26,7 @@ object RecordFieldDecodingTest {
   case class Required(a: String, b: Instant)
 
   case class Event(@AvroAlias("oldTime") time: Instant)
+  case class Envelope(event: Event = Event(Instant.EPOCH))
   case class OptionalEvent(@AvroAlias("oldTime") time: Option[Instant])
   case class Events(@AvroAlias("oldTimes") times: List[Instant])
   case class OptionalEvents(@AvroAlias("oldTimes") times: List[Option[Instant]])
@@ -229,9 +230,45 @@ class RecordFieldDecodingTest extends AnyFunSuite with Matchers {
     decode(record(recordOf("oldTime", nullable(micros)), "oldTime" -> 1000000L)) shouldBe Event(second)
   }
 
+  test("a required timestamp keeps the selected writer unit when the reader schema allows null") {
+    val read = FromRecord[Event](recordOf("time", nullable(millis)))
+    val nil = Schema.create(Schema.Type.NULL)
+    for (field <- Seq(micros, nullable(micros), Schema.createUnion(nil, AvroSchema[Int], micros))) {
+      read.from(record(recordOf("time", field), "time" -> 1000001L)) shouldBe Event(second.plusNanos(1000L))
+    }
+    val sameUnit = Schema.createUnion(nil, AvroSchema[String], millis)
+    read.from(record(recordOf("time", sameUnit), "time" -> 1000L)) shouldBe Event(second)
+  }
+
+  test("a present event is not replaced by its enclosing default when the reader allows a nullable timestamp") {
+    def envelope(event: Schema) = SchemaBuilder.record("Envelope").fields().name("event").`type`(event).noDefault().endRecord()
+    val decode = Decoder[Envelope].decode(envelope(recordOf("time", nullable(millis))))
+    val written = recordOf("oldTime", nullable(micros))
+    val event = record(written, "oldTime" -> 1000000L)
+    decode(record(envelope(written), "event" -> event)) shouldBe Envelope(Event(second))
+  }
+
+  test("a changed writer never repeats a rejected reader preparation") {
+    var attempts = 0
+    given Decoder[Instant] = new Decoder[Instant] {
+      def decode(schema: Schema): Any => Instant = {
+        if (schema.isUnion) attempts += 1
+        Decoder.InstantDecoder.decode(schema)
+      }
+    }
+    val read = Decoder[Event].decode(recordOf("time", nullable(millis)))
+    for (writer <- Seq(micros, nullable(micros), micros)) {
+      read(record(recordOf("oldTime", writer), "oldTime" -> 1000000L)) shouldBe Event(second)
+    }
+    attempts shouldBe 1
+  }
+
   test("the unit of the elements of a list") {
-    val decode = Decoder[Events].decode(recordOf("times", Schema.createArray(millis)))
-    decode(record(recordOf("oldTimes", Schema.createArray(micros)), "oldTimes" -> java.util.List.of(1000000L))) shouldBe Events(List(second))
+    val written = record(recordOf("oldTimes", Schema.createArray(micros)), "oldTimes" -> java.util.List.of(1000000L))
+    val array = Schema.createArray(millis)
+    for (field <- Seq(array, nullable(array), Schema.createArray(nullable(millis)))) {
+      Decoder[Events].strict.decode(recordOf("times", field))(written) shouldBe Events(List(second))
+    }
   }
 
   test("the unit of elements that are optional now and were required when the record was written") {
@@ -243,9 +280,12 @@ class RecordFieldDecodingTest extends AnyFunSuite with Matchers {
   }
 
   test("the unit of map values that are optional now and were required when the record was written") {
-    val decode = Decoder[EventsByName].decode(recordOf("times", Schema.createMap(nullable(millis))))
+    val map = Schema.createMap(nullable(millis))
     val written = recordOf("oldTimes", Schema.createMap(micros))
-    decode(record(written, "oldTimes" -> java.util.Map.of("a", 1000000L))) shouldBe EventsByName(Map("a" -> Some(second)))
+    for (field <- Seq(map, nullable(map))) {
+      val decode = Decoder[EventsByName].decode(recordOf("times", field))
+      decode(record(written, "oldTimes" -> java.util.Map.of("a", 1000000L))) shouldBe EventsByName(Map("a" -> Some(second)))
+    }
   }
 
   test("the unit of elements that are required now and were optional when the record was written") {
@@ -260,10 +300,11 @@ class RecordFieldDecodingTest extends AnyFunSuite with Matchers {
     val text = Schema.create(Schema.Type.STRING)
     // Every way to write 12.34. A failed decimal would be read as its default.
     val written = Seq(fixed -> new GenericData.Fixed(fixed, unscaled), decimal(2) -> decimalBytes("12.34", decimal(2)), text -> new Utf8("12.34"))
-    for ((prepared, _) <- written; (schema, value) <- written) withClue(s"prepared with $prepared, written as $schema: ") {
-      Decoder[PriceOrZero].decode(recordOf("amount", prepared))(record(recordOf("oldAmount", schema), "oldAmount" -> value)) shouldBe
-        PriceOrZero(BigDecimal("12.34"))
-    }
+    for ((storage, _) <- written; prepared <- Seq(storage, nullable(storage)); (schema, value) <- written)
+      withClue(s"prepared with $prepared, written as $schema: ") {
+        Decoder[PriceOrZero].decode(recordOf("amount", prepared))(record(recordOf("oldAmount", schema), "oldAmount" -> value)) shouldBe
+          PriceOrZero(BigDecimal("12.34"))
+      }
     val decode = Decoder[Prices].decode(recordOf("amounts", Schema.createArray(nullable(decimal(2)))))
     decode(record(recordOf("oldAmounts", Schema.createArray(fixed)), "oldAmounts" -> java.util.List.of(new GenericData.Fixed(fixed, unscaled)))) shouldBe
       Prices(List(Some(BigDecimal("12.34"))))
@@ -276,9 +317,15 @@ class RecordFieldDecodingTest extends AnyFunSuite with Matchers {
   }
 
   test("the scale of a decimal") {
-    val decode = Decoder[Price].decode(recordOf("amount", decimal(2)))
-    decode(record(recordOf("oldAmount", decimal(4)), "oldAmount" -> decimalBytes("1.2345", decimal(4)))) shouldBe Price(BigDecimal("1.2345"))
-    decode(record(recordOf("oldAmount", decimal(2)), "oldAmount" -> decimalBytes("1.23", decimal(2)))) shouldBe Price(BigDecimal("1.23"))
+    val cents = decimal(2)
+    val fine = decimal(4)
+    for (field <- Seq(cents, nullable(cents))) {
+      val decode = Decoder[Price].decode(recordOf("amount", field))
+      for (written <- Seq(fine, nullable(fine))) {
+        decode(record(recordOf("oldAmount", written), "oldAmount" -> decimalBytes("1.2345", fine))) shouldBe Price(BigDecimal("1.2345"))
+      }
+      decode(record(recordOf("oldAmount", cents), "oldAmount" -> decimalBytes("1.23", cents))) shouldBe Price(BigDecimal("1.23"))
+    }
   }
 
   test("an enum is decoded by the name of its symbol, whatever their order in the record's schema") {
