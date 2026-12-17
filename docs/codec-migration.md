@@ -83,7 +83,9 @@ the two histories.
   A raw string field now rejects a decimal branch even in a union that
   also contains text. For example, 5.4.0 could read the decimal `0.0065`
   as `"A"`. Use `Either[String, BigDecimal]` to keep both representations.
-  A decimal value needs a scale from the writer or reader.
+  With `BigDecimals.AsString`, a `BigDecimal` reader still uses the writer's
+  scale on a decimal branch. For example, the bytes `0x31 0x31` at scale 2
+  mean `125.93`, while the string `"11"` means `11`.
   When one decimal field accepts text, bytes or several fixed types, keep
   the full Avro name on each fixed value so the reader can find its scale.
   For a union of `time-millis` and `time-micros`, preserve the raw `Int` and
@@ -92,7 +94,9 @@ the two histories.
   `[int, timestamp-micros]`, the default `Instant` reader interprets `7` as
   seven milliseconds and `7L` as seven microseconds. A custom money decoder
   can still read a plain long as cents beside text and decimal bytes.
-  A fixed value must match a declared representation by full Avro name.
+  The full name of a fixed value must appear in the writer union. If that
+  branch has no scale, a fixed decimal reader uses its own scale, even if
+  its type has a different name. A neighboring decimal never supplies it.
   Check historical data for incompatible units or unmatched fixed types
   with `.strict` to prevent Scala defaults from hiding failed conversions.
 * Cats `Validated` uses each wrapper's `value` schema for units and preserves

@@ -24,9 +24,11 @@ In the next 5.x release, use
 propagate `Avro4sConfigurationException` even through an enclosing default.
 When a raw record has a different writer schema, this policy also reports
 a failed conversion between incompatible field types, such as a string
-read as an int. A successful custom conversion is respected. If the schemas
-share a readable union alternative, an invalid value on another alternative
-can still take its Scala default. A custom decoder should
+read as an int. A successful custom conversion is respected. For example,
+a custom `Instant` decoder can interpret a date branch as days and a
+timestamp branch as milliseconds. The built-in decoder rejects the date.
+If the schemas share a readable union alternative, an invalid value on
+another alternative can still take its Scala default. A custom decoder should
 signal malformed values with `Avro4sDecodingException` and reserve
 `Avro4sConfigurationException` for an incompatible schema or setup.
 The default remains `DecodingPolicy.Compatible`. A stricter enclosing policy
@@ -36,7 +38,10 @@ With only the file header there is no separate reader schema for this
 comparison. Use `.strict` to reject any conversion failure. Both strict and
 configuration-checking reads can now reject a raw int for `Instant` or
 `LocalTime` when the decoder cannot prepare for the writer's unit. Earlier
-strict readers could silently apply the prepared unit.
+strict readers could silently apply the prepared unit. In a raw union with
+several non-null branches, a plain int uses the scalar reader's conversion
+even in strict mode. For example, the default `Instant` reader takes the int in
+`[int, timestamp-micros]` as milliseconds.
 
 The policy covers nested records, options, collections, and custom synchronous
 composition on generic and direct reads. Direct reads still consume the complete
