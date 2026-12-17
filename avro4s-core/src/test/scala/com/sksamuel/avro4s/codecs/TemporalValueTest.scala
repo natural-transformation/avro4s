@@ -19,6 +19,7 @@ object TemporalValueTest {
   case class Clock(at: LocalTime)
   case class Schedule(times: List[Option[LocalTime]])
   case class Detail(at: Instant)
+  case class NumberOrInstant(at: Either[Int, Instant])
   case class Timeline(id: Int,
                       at: Instant = Instant.ofEpochSecond(1, 234567890),
                       previous: Option[Instant] = Some(Instant.ofEpochSecond(-1, 987654321)),
@@ -124,6 +125,48 @@ class TemporalValueTest extends AnyFunSuite with Matchers {
     }
     check
     check(using new Decoder.Delegating(Decoder[LocalTime]))
+  }
+
+  private def writerOrders(a: Schema, b: Schema): List[Schema] =
+    List(Schema.createUnion(a, b), Schema.createUnion(b, a)).map { union =>
+      SchemaBuilder.record("Written").fields().name("at").`type`(union).noDefault().endRecord()
+    }
+
+  test("a plain int uses the reader's unit while a neighbouring long keeps its microseconds") {
+    val instant = Decoder[Detail].strict.decode(AvroSchema[Detail])
+    val clock = Decoder[Clock].strict.decode(AvroSchema[Clock])
+    val choice = Decoder[NumberOrInstant].strict.decode(AvroSchema[NumberOrInstant])
+    for (writer <- writerOrders(AvroSchema[Int], micros)) {
+      val plain = recordOf(writer, "at" -> 7)
+      val stamped = recordOf(writer, "at" -> 7L)
+      instant(plain) shouldBe Detail(Instant.ofEpochMilli(7))
+      instant(stamped) shouldBe Detail(Instant.ofEpochSecond(0, 7000))
+      choice(plain) shouldBe NumberOrInstant(Left(7))
+      choice(stamped) shouldBe NumberOrInstant(Right(Instant.ofEpochSecond(0, 7000)))
+    }
+    for (writer <- writerOrders(AvroSchema[Int], timeMicros)) {
+      clock(recordOf(writer, "at" -> 7)) shouldBe Clock(LocalTime.ofNanoOfDay(7))
+      clock(recordOf(writer, "at" -> 7L)) shouldBe Clock(LocalTime.ofNanoOfDay(7000))
+    }
+  }
+
+  test("a date cannot inherit the reader's time unit, but the other branch remains readable") {
+    val policy = DecodingPolicy.RejectConfigurationErrors
+    val instant = Decoder[Detail].withPolicy(policy).decode(AvroSchema[Detail])
+    val clock = Decoder[Clock].withPolicy(policy).decode(AvroSchema[Clock])
+    for (writer <- writerOrders(AvroSchema[LocalDate], micros)) {
+      intercept[Avro4sConfigurationException](instant(recordOf(writer, "at" -> 7)))
+      instant(recordOf(writer, "at" -> 7L)) shouldBe Detail(Instant.ofEpochSecond(0, 7000))
+    }
+    for (writer <- writerOrders(AvroSchema[LocalDate], timeMicros)) {
+      intercept[Avro4sConfigurationException](clock(recordOf(writer, "at" -> 7)))
+      clock(recordOf(writer, "at" -> 7L)) shouldBe Clock(LocalTime.ofNanoOfDay(7000))
+    }
+    // With no matching time branch, a date still has a unit of its own.
+    for (writer <- writerOrders(AvroSchema[LocalDate], AvroSchema[Boolean])) {
+      intercept[Avro4sConfigurationException](instant(recordOf(writer, "at" -> 7)))
+      intercept[Avro4sConfigurationException](clock(recordOf(writer, "at" -> 7)))
+    }
   }
 
   test("optional millisecond times write the int union tag") {

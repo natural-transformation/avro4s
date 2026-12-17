@@ -72,15 +72,20 @@ object UUIDDecoder extends Decoder[UUID] :
   */
 object StringDecoder extends Decoder[String] :
   override private[avro4s] def unionDecoding = Encoder.UnionType.Text
-  override private[avro4s] def decodeRaw(field: FieldSchemas.RawField): Any => String =
-    rawText(field, decode(field.schema))
 
   // Arbitrary byte strings can represent UTF-8. Decimal bytes instead
   // represent an unscaled integer, even when they happen to be valid text.
-  private[decoders] def rawText[T](field: FieldSchemas.RawField, read: Any => T): Any => T =
+  private[avro4s] def rawText[T](field: FieldSchemas.RawField, read: Any => T): Any => T =
     if (field.schema.getLogicalType.isInstanceOf[org.apache.avro.LogicalTypes.Decimal])
       _ => throw new Avro4sConfigurationException(s"Cannot read decimal ${field.schema} as text")
-    else read
+    else if (field.written.isUnion) {
+      value => {
+        val source = field.writerBranch(field.alternativeName(value))
+        if (source != null && source.getLogicalType.isInstanceOf[org.apache.avro.LogicalTypes.Decimal])
+          throw new Avro4sConfigurationException(s"Cannot read decimal $source as text")
+        read(value)
+      }
+    } else read
 
   override def decode(schema: Schema): Any => String = { string =>
     string match {

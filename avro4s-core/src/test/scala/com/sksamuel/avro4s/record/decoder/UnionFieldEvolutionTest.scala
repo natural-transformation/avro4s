@@ -197,6 +197,20 @@ class UnionFieldEvolutionTest extends AnyFunSuite with Matchers {
     }
   }
 
+  test("a plain fixed datum cannot borrow another fixed type's scale") {
+    val priced = LogicalTypes.decimal(8, 4).addToSchema(Schema.createFixed("Cash", null, "shop", 4))
+    val plain = Schema.createFixed("Cash", null, "other", 4)
+    val bytes = Array[Byte](0, 0, 0, 65)
+    val other = new GenericData.Fixed(plain, bytes)
+    val read = Decoder[Price].strict.decode(AvroSchema[Price])
+    for (writer <- List(Schema.createUnion(priced, plain), Schema.createUnion(plain, priced))) {
+      read(record(writer, new GenericData.Fixed(priced, bytes))) shouldBe Price(BigDecimal("0.0065"))
+      intercept[Avro4sDecodingException](read(record(writer, other))).getMessage should include("other.Cash")
+    }
+    val fixedReader = Decoder[Price].strict.decode(record(priced, null).getSchema)
+    intercept[Avro4sDecodingException](fixedReader(record(Schema.createUnion(plain, AvroSchema[Int]), other)))
+  }
+
   test("a changed scale never reassigns the decimal or its text alternative, including under strict decoding") {
     val prepared = AvroSchema[Payment]
     val reversed = Schema.createUnion(decimal, text)
@@ -274,6 +288,36 @@ class UnionFieldEvolutionTest extends AnyFunSuite with Matchers {
     }
     val plain = Schema.create(Schema.Type.BYTES)
     Decoder[Text].strict.decode(AvroSchema[Text])(record(plain, ByteBuffer.wrap(Array[Byte](65)))) shouldBe Text("A")
+  }
+
+  test("only the selected decimal branch is rejected when reading a union as text") {
+    val fixed = LogicalTypes.decimal(8, 4).addToSchema(Schema.createFixed("Amount", null, "shop", 4))
+    val plain = Schema.create(Schema.Type.BYTES)
+    val raw = ByteBuffer.wrap(Array[Byte](65))
+    val fixedValue = new GenericData.Fixed(fixed, Array[Byte](0, 0, 0, 65))
+    val mixed = Schema.createUnion(text, decimal)
+    val other = Schema.createUnion(fixed, plain, text)
+    val base = Decoder[String]
+    locally {
+      given Decoder[String] = new Decoder.Delegating(base)
+      val wrapped = Decoder[Text].strict.decode(AvroSchema[Text])
+      wrapped(record(mixed, "ok")) shouldBe Text("ok")
+      intercept[Avro4sConfigurationException](wrapped(record(mixed, raw)))
+    }
+    for (policy <- DecodingPolicy.values) {
+      val read = Decoder[Text].withPolicy(policy).decode(AvroSchema[Text])
+      read(record(mixed, new Utf8("A"))) shouldBe Text("A")
+      intercept[Avro4sConfigurationException](read(record(mixed, raw)))
+      intercept[Avro4sConfigurationException](read(record(mixed, Array[Byte](65))))
+      read(record(other, raw)) shouldBe Text("A")
+      intercept[Avro4sConfigurationException](read(record(other, fixedValue)))
+    }
+    val items = Schema.createUnion(AvroSchema[None.type], text, decimal)
+    val writer = Schema.createMap(Schema.createArray(items))
+    val read = Decoder[Texts].strict.decode(AvroSchema[Texts])
+    read(record(writer, java.util.Map.of("a", java.util.Arrays.asList("A", null)))) shouldBe
+      Texts(Map("a" -> List(Some("A"), None)))
+    intercept[Avro4sConfigurationException](read(record(writer, java.util.Map.of("a", java.util.List.of(raw)))))
   }
 
   test("a logical value takes its matching alternative before a plain branch of the same physical type") {

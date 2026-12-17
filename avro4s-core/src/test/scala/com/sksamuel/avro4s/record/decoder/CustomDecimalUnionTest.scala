@@ -26,22 +26,66 @@ class CustomDecimalUnionTest extends AnyFunSuite with Matchers {
   private val reader = bill(decimal(2))
   private val writer = bill(Schema.createUnion(AvroSchema[None.type], AvroSchema[String], decimal(4)))
 
-  private def row(value: Any): GenericData.Record = {
-    val record = new GenericData.Record(writer)
+  private def row(value: Any, schema: Schema = writer): GenericData.Record = {
+    val record = new GenericData.Record(schema)
     record.put("amount", value)
     record
   }
 
-  // This decoder needs a decimal schema to prepare, even when the value is text.
+  // This decoder needs a decimal schema to prepare, even for older representations.
   private def money(onlyCents: Boolean = false): Decoder[Money] = new Decoder[Money] {
     def decode(schema: Schema): Any => Money = {
       val scale = schema.getLogicalType.asInstanceOf[LogicalTypes.Decimal].getScale
       if (onlyCents && scale != 2) throw new Avro4sConfigurationException("Expected cents")
       value => value match {
+        case cents: Long => Money(BigDecimal(cents, scale))
+        case old: GenericData.Record => Money(BigDecimal(old.get("cents").asInstanceOf[Long], scale))
         case text: CharSequence => Money(BigDecimal(text.toString))
         case bytes: ByteBuffer => Money(BigDecimal(BigInt(bytes.array()), scale))
         case converted: java.math.BigDecimal => Money(BigDecimal(converted))
         case null => Money(-1)
+      }
+    }
+  }
+
+  test("a plain long keeps the reader scale whether or not the union also contains text") {
+    given Decoder[Money] = money()
+    val cents = AvroSchema[Long]
+    val binary = decimal(4)
+    val plain = bill(Schema.createUnion(cents, binary))
+    val mixed = bill(Schema.createUnion(cents, AvroSchema[String], binary))
+    for (policy <- DecodingPolicy.values) {
+      val read = Decoder[Bill].withPolicy(policy).decode(reader)
+      for (schema <- List(plain, mixed)) {
+        read(row(125L, schema)) shouldBe Bill(Money(BigDecimal("1.25")))
+        read(row(ByteBuffer.wrap(Array[Byte](125)), schema)) shouldBe Bill(Money(BigDecimal("0.0125")))
+      }
+      read(row(new Utf8("2.50"), mixed)) shouldBe Bill(Money(BigDecimal("2.50")))
+    }
+  }
+
+  test("a custom decoder can still read a legacy record beside text and decimal bytes") {
+    given Decoder[Money] = money()
+    val legacy = Schema.createRecord("LegacyPrice", null, "shop", false,
+      java.util.List.of(new Schema.Field("cents", AvroSchema[Long])))
+    val price = new GenericData.Record(legacy)
+    price.put("cents", 725L)
+    val mixed = bill(Schema.createUnion(AvroSchema[String], decimal(4), legacy))
+    Decoder[Bill].strict.decode(reader)(row(price, mixed)) shouldBe Bill(Money(BigDecimal("7.25")))
+  }
+
+  test("a timestamp cannot be interpreted as cents even by a decoder that accepts long values") {
+    given Decoder[Money] = money()
+    val timestamp = LogicalTypes.timestampMillis().addToSchema(Schema.create(Schema.Type.LONG))
+    for (union <- List(Schema.createUnion(timestamp, decimal(4)),
+                       Schema.createUnion(timestamp, AvroSchema[String], decimal(4)))) {
+      val schema = bill(union)
+      val written = row(125L, schema)
+      Decoder[Bill].decode(reader)(written) shouldBe Bill()
+      for (policy <- List(DecodingPolicy.Strict, DecodingPolicy.RejectConfigurationErrors)) {
+        val read = Decoder[Bill].withPolicy(policy).decode(reader)
+        intercept[Avro4sConfigurationException](read(written))
+        read(row(ByteBuffer.wrap(Array[Byte](125)), schema)) shouldBe Bill(Money(BigDecimal("0.0125")))
       }
     }
   }
