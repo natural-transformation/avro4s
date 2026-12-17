@@ -94,11 +94,18 @@ the two histories.
   messages if producers used custom decimal scales or swapped the wrapper
   order. Verify both the side and the amount against an independent source.
 * In a `Validated` payload, two Scala parameters can read the same old field
-  through `@AvroAlias`. For writes, an exact name wins. Otherwise only one
-  parameter may supply the old field. If two parameters share its alias,
-  project to a record with one source for that field before writing.
-  A present `Some(x)` can be written to a required field. Check for `None`
-  before using a schema that disallows null.
+  through `@AvroAlias`. On write, **every field in the supplied record needs
+  one source**. A parameter supplies its current name first. If the schema
+  contains both the current name and the alias, the old field needs its own
+  parameter. When two parameters share an alias, project to a record with
+  one source for that field before writing.
+* A required `Validated` payload can use a matching branch in a larger
+  union. A decimal uses the same branch as a present `Option[BigDecimal]`.
+  A present `Some(x)` can supply a required field, but `None` needs a null
+  branch. For `Either` and sealed traits, supply the whole union. Writing
+  just one case as a record could previously label a different case with
+  that record's name. Check all cases for extra fields when upgrading.
+  Preparing an encoder for an unused case can also fail.
 * Reading with the writer schema supports widening Avro ints and longs to
   `Float` or `Double`, and floats to `Double`. Check fields previously
   replaced by Scala defaults. Ordinary floating-point rounding still applies.
@@ -145,6 +152,15 @@ can change a previously registered default if an earlier version dropped
 your converter. A merged numeric default can also render as `1` where a
 registry previously saw `1.0`. Compare the exported JSON before registering it.
 
+**Check the binary tags of mapped enums.** With a same-type transformation
+such as `SchemaFor.derived[Color].map[Color](identity)`, 5.4.0 could derive
+`[null, Color]` for `color: Option[Color] = Some(Color.Green)`. The corrected
+schema puts `Color` first.
+Reading 5.4.0 bytes with just the new schema can turn a present color into
+`None` or fail. Keep the 5.4.0 writer schema for
+[Kafka and raw binary](#kafka-and-raw-binary) until old messages have been
+consumed or rewritten.
+
 Changing the Scala type with `map` or `forType` keeps schema construction
 independent of encoder lookup. Add `.withEncoderDefaults` to use the wrapper
 encoder for defaults, as above. Supply one unambiguous encoder at that point.
@@ -163,6 +179,8 @@ If a writer's mapped field names survive but the mapping property is gone,
 prepare the reader with `SchemaFor[T].withFieldMapper(SnakeCase).schema`
 or supply explicit `@AvroName` annotations. Preserve the full writer schema
 for units and defaults. Missing metadata cannot be inferred from values.
+For `Validated[E, T]`, the mapper on the implicit `SchemaFor[T]` also applies
+when the file header has only the mapped field names.
 
 To preserve fields of Scala enum cases, opt into [record unions](enum-safety.md)
 with `@AvroUnion`. Rebuild serialized functions on upgrade. Within this

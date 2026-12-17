@@ -25,6 +25,20 @@ record fields now use the same numeric representation as Avro's JSON
 parser, including inside collection defaults. Union selection still uses
 the original Scala type. No data migration is needed.
 
+## Upgrading from 5.4.0
+
+Check tuple defaults that contain a sealed trait. Suppose `Card(id)` and
+`Cash(id)` implement `Pay` and the union lists `Card` first. For
+`payment: (Pay, Int) = (Cash(2), 7)`, 5.4.0 could publish a default that
+Avro would read as `(Card(2), 7)` when the field was missing. Derivation now
+raises `AvroTypeException` at startup. Choose a default Avro can distinguish,
+or put `@AvroNoDefault` on `payment` if all writers supply it.
+
+An `@AvroFixed` annotation directly on an option with a default, such as
+`@AvroFixed(4) note: Option[String] = Some("abcd")`, can also fail during
+derivation. Version 5.4.0 could derive this layout but could not encode the
+option. Use an optional field whose element has its own fixed schema.
+
 ## Upgrading from 5.3.0
 
 **Schema derivation can now fail at startup even if every writer supplies
