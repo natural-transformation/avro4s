@@ -32,6 +32,7 @@ object UnionFieldEvolutionTest {
   case class Binary(value: Either[Array[Byte], BigDecimal])
   case class NumberOrTime(value: Either[Long, LocalTime])
   case class Text(value: String)
+  case class OptionalText(value: Option[String])
   case class Texts(value: Map[String, List[Option[String]]])
   case class OptionalInt(value: Option[Int] = Some(42))
   case class OptionalInts(value: List[Option[Int]])
@@ -295,6 +296,30 @@ class UnionFieldEvolutionTest extends AnyFunSuite with Matchers {
     }
     val plain = Schema.create(Schema.Type.BYTES)
     Decoder[Text].strict.decode(AvroSchema[Text])(record(plain, ByteBuffer.wrap(Array[Byte](65)))) shouldBe Text("A")
+  }
+
+  test("wrapped options distinguish decimal storage from text in both reader orders") {
+    val nil = AvroSchema[None.type]
+    val mixed = Schema.createUnion(nil, text, decimal)
+    val digits = ByteBuffer.wrap(Array[Byte](49, 49))
+    val strings = Decoder[Option[String]]
+    val prices = Decoder[Option[BigDecimal]]
+    locally {
+      given wrappedString: Decoder[Option[String]] = new Decoder.Delegating(strings)
+      given wrappedPrice: Decoder[Option[BigDecimal]] = new Decoder.Delegating(prices)
+      for (shape <- List(Schema.createUnion(nil, text), Schema.createUnion(text, nil))) {
+        val reader = record(shape, null).getSchema
+        val asText = Decoder[OptionalText].strict.decode(reader)
+        val asPrice = Decoder[OptionalPrice].strict.decode(reader)
+        asText(record(mixed, null)) shouldBe OptionalText(None)
+        asText(record(mixed, "11")) shouldBe OptionalText(Some("11"))
+        asPrice(record(mixed, "11")) shouldBe OptionalPrice(Some(BigDecimal(11)))
+        for (writer <- List(mixed, decimal, Schema.createUnion(decimal, nil))) {
+          intercept[Avro4sConfigurationException](asText(record(writer, digits)))
+          asPrice(record(writer, digits)) shouldBe OptionalPrice(Some(BigDecimal("1.2593")))
+        }
+      }
+    }
   }
 
   test("only the selected decimal branch is rejected when reading a union as text") {

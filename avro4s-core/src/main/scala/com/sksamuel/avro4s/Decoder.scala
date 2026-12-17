@@ -21,9 +21,13 @@ trait Decoder[T] extends Serializable {
   // A raw record still carries its writer schema. An Either may need the
   // original branch identity even when adapting a child changes its storage.
   private[avro4s] def decodeRaw(field: decoders.FieldSchemas.RawField): Any => T =
-    if (unionDecoding == Encoder.UnionType.Text) decoders.StringDecoder.rawText(field, decode(field.schema))
+    if (isTextDecoder) decoders.StringDecoder.rawText(field, decode(field.schema))
     else field.decodeAlternatives(decode)
   private[avro4s] def unionDecoding: Encoder.UnionType = Encoder.UnionType.Other
+
+  // Wrapping a text decoder in an Option changes its union shape, but
+  // decimal bytes must still be kept distinct from UTF-8.
+  private[avro4s] def isTextDecoder: Boolean = unionDecoding == Encoder.UnionType.Text
 
   // Only derived sealed-record unions opt into the expanded right side of Either.
   private[avro4s] def isUnionDecoder: Boolean = false
@@ -71,6 +75,7 @@ trait Decoder[T] extends Serializable {
   final def map[U](f: T => U): Decoder[U] = new Decoder[U] {
     override private[avro4s] def isUnionDecoder: Boolean = self.isUnionDecoder
     override private[avro4s] def unionDecoding: Encoder.UnionType = self.unionDecoding
+    override private[avro4s] def isTextDecoder: Boolean = self.isTextDecoder
     override private[avro4s] def decodeRaw(field: decoders.FieldSchemas.RawField): Any => U =
       self.decodeRaw(field).andThen(f)
 
@@ -106,6 +111,7 @@ object Decoder
   class Delegating[T](underlying: Decoder[T]) extends Decoder[T] {
     override def decode(schema: Schema): Any => T = underlying.decode(schema)
     override private[avro4s] def unionDecoding: Encoder.UnionType = underlying.unionDecoding
+    override private[avro4s] def isTextDecoder: Boolean = underlying.isTextDecoder
     override private[avro4s] def isUnionDecoder: Boolean = underlying.isUnionDecoder
     override private[avro4s] def isOptionDecoder: Boolean = underlying.isOptionDecoder
     override private[avro4s] def absentValue: Option[() => T] = underlying.absentValue

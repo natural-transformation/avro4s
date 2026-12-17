@@ -46,6 +46,7 @@ private[avro4s] final class PreparedDecoder[T](decoder: Decoder[T], schema: Sche
     if (other ne schema) decoder.directReader(other) else readers.direct
 
   override private[avro4s] def unionDecoding: Encoder.UnionType = decoder.unionDecoding
+  override private[avro4s] def isTextDecoder: Boolean = decoder.isTextDecoder
   override private[avro4s] def decodeRaw(field: decoders.FieldSchemas.RawField): Any => T = decoder.decodeRaw(field)
 
   override private[avro4s] def absentValue: Option[() => T] = decoder.absentValue

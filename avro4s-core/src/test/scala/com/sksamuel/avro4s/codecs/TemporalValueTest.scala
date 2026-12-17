@@ -19,6 +19,7 @@ object TemporalValueTest {
   case class Clock(at: LocalTime)
   case class Schedule(times: List[Option[LocalTime]])
   case class Detail(at: Instant)
+  case class OptionalDetail(at: Option[Instant])
   case class NumberOrInstant(at: Either[Int, Instant])
   case class Timeline(id: Int,
                       at: Instant = Instant.ofEpochSecond(1, 234567890),
@@ -182,6 +183,31 @@ class TemporalValueTest extends AnyFunSuite with Matchers {
     for (writer <- writerOrders(AvroSchema[Int], timeMicros)) {
       clock(recordOf(writer, "at" -> 7)) shouldBe Clock(LocalTime.ofNanoOfDay(7))
       clock(recordOf(writer, "at" -> 7L)) shouldBe Clock(LocalTime.ofNanoOfDay(7000))
+    }
+  }
+
+  test("wrapped optional instants keep the selected unit and apply the decoder override once") {
+    val base = Decoder[Option[Instant]]
+    def shift(value: Option[Instant]): Option[Instant] = value.map(_.plusSeconds(1))
+    val decorated = new Decoder.Delegating[Option[Instant]](base) {
+      override def decode(schema: Schema): Any => Option[Instant] = super.decode(schema).andThen(shift)
+    }
+    val subclass = new decoders.OptionDecoder[Instant](Decoder[Instant]) {
+      override def decode(schema: Schema): Any => Option[Instant] = super.decode(schema).andThen(shift)
+    }
+    val unionOnly = new Decoder[Option[Instant]] {
+      def decode(schema: Schema): Any => Option[Instant] = {
+        require(schema.isUnion && schema.isNullable)
+        base.decode(schema).andThen(shift)
+      }
+    }
+    val writer = atSchema(Schema.createUnion(AvroSchema[None.type], AvroSchema[Int], micros))
+    for (decoder <- List(decorated, subclass, unionOnly); policy <- DecodingPolicy.values) {
+      given Decoder[Option[Instant]] = decoder
+      val read = Decoder[OptionalDetail].withPolicy(policy).decode(AvroSchema[OptionalDetail])
+      read(recordOf(writer, "at" -> 7)) shouldBe OptionalDetail(Some(Instant.ofEpochSecond(1, 7000000)))
+      read(recordOf(writer, "at" -> 7L)) shouldBe OptionalDetail(Some(Instant.ofEpochSecond(1, 7000)))
+      read(recordOf(writer, "at" -> null)) shouldBe OptionalDetail(None)
     }
   }
 

@@ -75,9 +75,10 @@ object StringDecoder extends Decoder[String] :
 
   // Arbitrary byte strings can represent UTF-8. Decimal bytes instead
   // represent an unscaled integer, even when they happen to be valid text.
-  private[avro4s] def rawText[T](field: FieldSchemas.RawField, read: Any => T): Any => T =
-    if (field.schema.getLogicalType.isInstanceOf[org.apache.avro.LogicalTypes.Decimal])
-      _ => throw new Avro4sConfigurationException(s"Cannot read decimal ${field.schema} as text")
+  private[avro4s] def rawText[T](field: FieldSchemas.RawField, read: Any => T): Any => T = {
+    val storage = if (field.schema.isUnion) field.written else field.schema
+    if (storage.getLogicalType.isInstanceOf[org.apache.avro.LogicalTypes.Decimal])
+      _ => throw new Avro4sConfigurationException(s"Cannot read decimal $storage as text")
     else if (field.written.isUnion) {
       value => {
         val source = field.writerBranch(field.alternativeName(value))
@@ -86,6 +87,7 @@ object StringDecoder extends Decoder[String] :
         read(value)
       }
     } else read
+  }
 
   override def decode(schema: Schema): Any => String = { string =>
     string match {
@@ -106,8 +108,7 @@ object StringDecoder extends Decoder[String] :
     else super.directReader(schema)
 
 object CharSequenceDecoder extends Decoder[CharSequence]:
-  override private[avro4s] def decodeRaw(field: FieldSchemas.RawField): Any => CharSequence =
-    StringDecoder.rawText(field, decode(field.schema))
+  override private[avro4s] def isTextDecoder: Boolean = true
 
   override def decode(schema: Schema): Any => CharSequence = { string =>
     string match {
@@ -136,8 +137,7 @@ object CharSequenceDecoder extends Decoder[CharSequence]:
   * the schema, but are nevertheless useable.
   */
 object UTF8Decoder extends Decoder[Utf8] :
-  override private[avro4s] def decodeRaw(field: FieldSchemas.RawField): Any => Utf8 =
-    StringDecoder.rawText(field, decode(field.schema))
+  override private[avro4s] def isTextDecoder: Boolean = true
 
   override def decode(schema: Schema): Any => Utf8 = { string =>
     string match {

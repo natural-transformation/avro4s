@@ -11,10 +11,11 @@ import scala.jdk.CollectionConverters.*
 class OptionDecoder[T](decoder: Decoder[T]) extends Decoder[Option[T]] {
 
   override private[avro4s] def isOptionDecoder: Boolean = true
+  override private[avro4s] def isTextDecoder: Boolean = decoder.isTextDecoder
   override private[avro4s] def absentValue: Option[() => Option[T]] = Some(() => None)
 
   override private[avro4s] def decodeRaw(field: FieldSchemas.RawField): Any => Option[T] =
-    if (!(getClass eq classOf[OptionDecoder[?]]) || field.schema.getType == Schema.Type.NULL) decode(field.schema)
+    if (!(getClass eq classOf[OptionDecoder[?]]) || field.schema.getType == Schema.Type.NULL) super.decodeRaw(field)
     else {
       val element = decoder.decodeRaw(field.withoutNulls)
       value => if (value == null) None else Some(element(value))

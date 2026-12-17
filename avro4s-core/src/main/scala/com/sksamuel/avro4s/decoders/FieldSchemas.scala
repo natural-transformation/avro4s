@@ -56,10 +56,11 @@ private[avro4s] object FieldSchemas {
         val readers = choices.map { source =>
           // Use the same unit comparison as a standalone field. The reader
           // schema can supply the unit, but the writer still names the branch.
-          val s = RawField(source, prepared).schema
+          val raw = RawField(source, prepared)
+          val s = raw.schema
           val read = if (s eq prepared) original else try prepare(s) catch {
             case e: Avro4sConfigurationException if StrictDecoding.current.rejects(e) => (_: Any) => throw e
-            case NonFatal(_) if s.getType == Schema.Type.STRING && s.getProp("logicalType") == null => original
+            case NonFatal(_) if !raw.requiresWriterUnits && source.getProp("logicalType") == null => original
             // Report unsupported units only when their branch is read.
             case e: Avro4sConfigurationException => (_: Any) => throw e
             case NonFatal(e) =>
@@ -262,7 +263,14 @@ private[avro4s] object FieldSchemas {
           val it = updated.iterator
           Schema.createUnion(prepared.getTypes.asScala.map(s => if (s.getType == Schema.Type.NULL) s else it.next()).asJava)
         }
-        RawField(written, prepared, effective, collision || branches.exists(_.requiresWriterUnits), branches = branches)
+        // A custom nullable decoder or decorator prepares the whole union.
+        // It still needs to choose the unit of its one non-null side per datum.
+        val alternatives = branches match {
+          case List(single) => single.alternatives
+          case _ => None
+        }
+        RawField(written, prepared, effective, collision || branches.exists(_.requiresWriterUnits),
+          branches = branches, alternatives = alternatives)
       }
     }
   }
