@@ -31,8 +31,8 @@ import org.apache.avro.io.{Encoder => AvroEncoder}
   *    unsynchronised mutable state.
   *  - '''Serializable when its encode functions are.''' A writer survives Java
   *    serialization when the functions that `encode(schema)` returns, for it and for the
-  *    writers inside it, do. Most built-in writers do. The writers of a BYTES or FIXED
-  *    decimal do not, because their functions hold Avro's decimal logical type.
+  *    writers inside it, do. Enum and decimal codecs rebuild their prepared
+  *    functions from the codec and schema after deserialization.
   *  - '''Complete or nothing.''' When a value cannot be written, `write` throws. The
   *    stream then discards everything written for that record, so a writer does not
   *    need to undo partial output, but it must have no other lasting side effect.

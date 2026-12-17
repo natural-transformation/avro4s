@@ -5,13 +5,18 @@ reader schema. Schema derivation now converts values at each level of a
 record, array or map. For example, a `LocalDate` becomes a signed 32-bit
 epoch day, `Byte` and `Short` become Avro ints, and byte collections with
 a bytes schema stay binary. Dates outside that range fail during derivation.
-The built-in `java.time` default conversions cover `LocalDate` and `Instant`.
-`LocalTime` and `LocalDateTime` still need a custom default converter.
+Temporal defaults include `LocalDate`, `Instant`, `LocalTime`, `LocalDateTime`,
+`OffsetDateTime`, `java.sql.Date` and `java.sql.Timestamp`. Check the
+[field units and range limits](logical-types.md) before registering a reader schema.
 
 Derived record defaults use the Avro field names and skip transient fields.
 Nested values respect explicit `SchemaFor` default converters, derived enum
 symbols and [decimal storage](decimal-defaults.md). An enum case with fields
 cannot be represented by a symbol.
+
+Tuple elements and Cats non-empty collections use their child converters too.
+For wrapper types and stable optional union order, see the
+[5.x migration guide](codec-migration.md#defaults-and-custom-codecs).
 
 A derived schema with a small `Long` or a `Float` default could compare
 unequal to a schema parsed from its own JSON. That made binary readers
@@ -19,6 +24,20 @@ take the schema resolution path even when the fields matched. Derived
 record fields now use the same numeric representation as Avro's JSON
 parser, including inside collection defaults. Union selection still uses
 the original Scala type. No data migration is needed.
+
+## Upgrading from 5.4.0
+
+Check tuple defaults that contain a sealed trait. Suppose `Card(id)` and
+`Cash(id)` implement `Pay` and the union lists `Card` first. For
+`payment: (Pay, Int) = (Cash(2), 7)`, 5.4.0 could publish a default that
+Avro would read as `(Card(2), 7)` when the field was missing. Derivation now
+raises `AvroTypeException` at startup. Choose a default Avro can distinguish,
+or put `@AvroNoDefault` on `payment` if all writers supply it.
+
+An `@AvroFixed` annotation directly on an option with a default, such as
+`@AvroFixed(4) note: Option[String] = Some("abcd")`, can also fail during
+derivation. Version 5.4.0 could derive this layout but could not encode the
+option. Use an optional field whose element has its own fixed schema.
 
 ## Upgrading from 5.3.0
 

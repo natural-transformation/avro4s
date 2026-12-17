@@ -1,13 +1,13 @@
 package com.sksamuel.avro4s
 
 import java.nio.ByteBuffer
-import java.time.{Instant, LocalDate}
+import java.time.{Instant, LocalDate, LocalDateTime, LocalTime, OffsetDateTime}
 import java.util.UUID
 
 import com.sksamuel.avro4s.avroutils.{ByteBufferHelper, SchemaHelper}
 import com.sksamuel.avro4s.encoders.DirectPreparation
 import com.sksamuel.avro4s.schemas.TimestampNanosLogicalType
-import org.apache.avro.generic.{GenericEnumSymbol, GenericFixed}
+import org.apache.avro.generic.{GenericData, GenericEnumSymbol, GenericFixed, IndexedRecord}
 import org.apache.avro.LogicalTypes.{Decimal, TimestampMicros}
 import org.apache.avro.util.Utf8
 import org.apache.avro.{AvroTypeException, JsonProperties, Schema}
@@ -40,7 +40,17 @@ object DefaultResolver {
     case choice: Either[?, ?] => either(choice, schema)(nested, nested)
     case x: Byte => Integer.valueOf(x.toInt)
     case x: Short => Integer.valueOf(x.toInt)
-    case date: LocalDate => Integer.valueOf(Math.toIntExact(date.toEpochDay))
+    case date: LocalDate => Encoder[LocalDate].encode(branch(schema, Type.INT))(date)
+    case date: java.sql.Date => Encoder[java.sql.Date].encode(branch(schema, Type.INT))(date)
+    case ts: java.sql.Timestamp => Encoder[java.sql.Timestamp].encode(branch(schema, Type.LONG))(ts)
+    case dt: LocalDateTime => Encoder[LocalDateTime].encode(branch(schema, Type.LONG))(dt)
+    case dt: OffsetDateTime => Encoder[OffsetDateTime].encode(branch(schema, Type.STRING))(dt)
+    case time: LocalTime =>
+      val target = if (schema.isUnion)
+        schema.getTypes.asScala.find(_.getLogicalType.isInstanceOf[org.apache.avro.LogicalTypes.TimeMillis])
+          .getOrElse(branch(schema, Type.LONG))
+      else schema
+      Encoder[LocalTime].encode(target)(time)
     case u: Utf8 => u.toString
     case uuid: UUID => uuid.toString
     case enumSymbol: GenericEnumSymbol[_] => enumSymbol.toString
@@ -64,7 +74,10 @@ object DefaultResolver {
       val entries = new java.util.LinkedHashMap[Any, AnyRef]()
       x.foreach { case (k, v) => entries.put(k, nested(v, valueType)) }
       entries
-    case x: Iterable[_] if hasBranch(schema, Schema.Type.BYTES) && !hasBranch(schema, Schema.Type.ARRAY) =>
+    // @AvroFixed replaces the byte collection's BYTES schema at the field.
+    // Both storage types use the same binary representation for defaults.
+    case x: Iterable[_] if schema.getType == Type.FIXED ||
+        (hasBranch(schema, Type.BYTES) && !hasBranch(schema, Type.ARRAY)) =>
       x.iterator.map(_.asInstanceOf[Byte]).toArray
     case x: Iterable[_] =>
       val element = branch(schema, Schema.Type.ARRAY).getElementType
@@ -95,6 +108,43 @@ object DefaultResolver {
   }
 
   private def nested(value: Any, schema: Schema): AnyRef = checkedUnion(apply(value, schema), schema)
+
+  // The encoder produces an Avro datum. Schema defaults instead contain
+  // untagged JSON values, with records as maps and binary strings as bytes.
+  private[avro4s] def fromEncoded(datum: Any, target: Schema): AnyRef = {
+    val value = datum match {
+      case n: Byte => Integer.valueOf(n.toInt)
+      case n: Short => Integer.valueOf(n.toInt)
+      case other => other.asInstanceOf[AnyRef]
+    }
+    val schema = if (!target.isUnion) target else {
+      val index = GenericData.get().resolveUnion(target, value)
+      val selected = target.getTypes.get(index)
+      if (target.getTypes.asScala.take(index).exists(s => accepts(s.getType, selected.getType)))
+        throw new AvroTypeException(s"Avro cannot resolve the default to branch ${selected.getFullName}")
+      selected
+    }
+    value match {
+      case null => JsonProperties.NULL_VALUE
+      case record: IndexedRecord =>
+        val entries = new java.util.LinkedHashMap[String, Any]()
+        schema.getFields.asScala.foreach { field =>
+          entries.put(field.name(), fromEncoded(record.get(field.pos()), field.schema()))
+        }
+        CustomUnionDefault(schema.getFullName, entries)
+      case items: java.util.Collection[?] =>
+        items.asScala.iterator.map(fromEncoded(_, schema.getElementType)).toList.asJava
+      case items: java.util.Map[?, ?] =>
+        val entries = new java.util.LinkedHashMap[String, AnyRef]()
+        items.asScala.foreach { case (k, v) => entries.put(k.toString, fromEncoded(v, schema.getValueType)) }
+        entries
+      case symbol: GenericEnumSymbol[?] => CustomUnionWithEnumDefault(schema.getName, symbol.toString, symbol.toString)
+      case buffer: ByteBuffer => ByteBufferHelper.asArray(buffer)
+      case fixed: GenericFixed => fixed.bytes()
+      case text: CharSequence => text.toString
+      case other => other
+    }
+  }
 
   // A nested default shares its schema with every other element or record.
   // The field's branch order is already fixed, so it cannot be changed here.

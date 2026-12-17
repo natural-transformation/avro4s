@@ -37,11 +37,13 @@ object BigDecimalBytesDecoder extends Decoder[BigDecimal] {
   override def decode(schema: Schema): Any => BigDecimal = {
     require(schema.getType == Schema.Type.BYTES)
 
-    val logical = schema.getLogicalType.asInstanceOf[Decimal]
+    val logical = schema.getLogicalType match {
+      case decimal: Decimal => decimal
+      case _ => return DirectDecimals.missingScale(schema)
+    }
     val converter = new Conversions.DecimalConversion()
-    val rm = java.math.RoundingMode.HALF_UP
 
-    { value =>
+    new PreparedDecodeFunction[BigDecimal](this, schema, value => {
       value match {
         // Up to 8 bytes fit in a Long. Reading them directly skips the copied array
         // and the BigInteger that Avro's converter builds. The buffer's position does
@@ -52,9 +54,11 @@ object BigDecimalBytesDecoder extends Decoder[BigDecimal] {
         case bytes: Array[Byte] if fitsInLong(bytes.length) =>
           fromUnscaled(DecimalBytes.readLong(bytes, 0, bytes.length), logical.getScale)
         case bytes: Array[Byte] => converter.fromBytes(ByteBuffer.wrap(bytes), schema, logical)
+        case fixed: GenericFixed =>
+          throw new Avro4sDecodingException(s"Cannot read fixed ${fixed.getSchema.getFullName} as $schema", fixed)
         case _ => throw new Avro4sDecodingException(s"Unable to decode '$value' to BigDecimal via ByteBuffer", value)
       }
-    }
+    })
   }
 
   /**
@@ -75,6 +79,11 @@ object BigDecimalBytesDecoder extends Decoder[BigDecimal] {
 
 /** The conversions of the decimal decoders, on a byte array that is read directly. */
 private object DirectDecimals {
+
+  // A nullable decimal or an unselected union alternative needs no scale.
+  // Report the configuration error only when there is a decimal to convert.
+  def missingScale(schema: Schema): Any => BigDecimal = _ =>
+    throw new Avro4sConfigurationException(s"Cannot decode a decimal without a decimal logical type on $schema")
 
   /**
     * The same value as decode: up to 8 bytes through DecimalBytes, as decode's fast path.
@@ -106,11 +115,13 @@ object BigDecimalFixedDecoder extends Decoder[BigDecimal] {
   override def decode(schema: Schema): Any => BigDecimal = {
     require(schema.getType == Schema.Type.FIXED)
 
-    val logical = schema.getLogicalType.asInstanceOf[Decimal]
+    val logical = schema.getLogicalType match {
+      case decimal: Decimal => decimal
+      case _ => return DirectDecimals.missingScale(schema)
+    }
     val converter = new Conversions.DecimalConversion()
-    val rm = java.math.RoundingMode.HALF_UP
 
-    { value =>
+    new PreparedDecodeFunction[BigDecimal](this, schema, value => {
       value match {
         // Same fast path as BigDecimalBytesDecoder, for fixed sizes up to 8 bytes.
         case f: GenericFixed =>
@@ -119,7 +130,7 @@ object BigDecimalFixedDecoder extends Decoder[BigDecimal] {
           else converter.fromFixed(f, schema, logical)
         case _ => throw new Avro4sDecodingException(s"Unable to decode $value to BigDecimal via GenericFixed", value)
       }
-    }
+    })
   }
 
   /**

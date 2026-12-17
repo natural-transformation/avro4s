@@ -74,10 +74,10 @@ private[avro4s] final class DirectDataFileReader[T](generic: DatumReader[Any],
                                                     decoder: Decoder[T]) extends DatumReader[Any] {
   // Header-only streams defer preparation until the first read, which can run
   // inside a different caller's strict scope. Use the policy from stream construction.
-  private val strict = readerSchema.isEmpty && StrictDecoding.enabled
+  private val policy = if (readerSchema.isEmpty) StrictDecoding.current else DecodingPolicy.Compatible
 
   def prepareWriterDecoder(): Any => T =
-    StrictDecoding.withPolicy(strict)(decoder.decode(writerSchema))
+    StrictDecoding.withPolicy(policy)(decoder.decode(writerSchema))
 
   // The file's schema. Set by DataFileStream's constructor, before any read.
   private var writerSchema: Schema = null
@@ -109,7 +109,7 @@ private[avro4s] final class DirectDataFileReader[T](generic: DatumReader[Any],
     if (direct != null) readDirect(in)
     else if (readerSchema.isEmpty && DirectStreamReading.applies(writerSchema, writerSchema)) {
       // Without given schemas: prepare at the first record.
-      try direct = StrictDecoding.withPolicy(strict)(decoder.directReader(writerSchema))
+      try direct = StrictDecoding.withPolicy(policy)(decoder.directReader(writerSchema))
       catch {
         // Every error, also a fatal one: a record that stays unread would be tried again for ever.
         case e: Throwable =>

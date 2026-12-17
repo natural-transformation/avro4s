@@ -18,6 +18,17 @@ trait Decoder[T] extends Serializable {
 
   def decode(schema: Schema): Any => T
 
+  // A raw record still carries its writer schema. An Either may need the
+  // original branch identity even when adapting a child changes its storage.
+  private[avro4s] def decodeRaw(field: decoders.FieldSchemas.RawField): Any => T =
+    if (isTextDecoder) decoders.StringDecoder.rawText(field, decode(field.schema))
+    else field.decodeAlternatives(decode)
+  private[avro4s] def unionDecoding: Encoder.UnionType = Encoder.UnionType.Other
+
+  // Wrapping a text decoder in an Option changes its union shape, but
+  // decimal bytes must still be kept distinct from UTF-8.
+  private[avro4s] def isTextDecoder: Boolean = unionDecoding == Encoder.UnionType.Text
+
   // Only derived sealed-record unions opt into the expanded right side of Either.
   private[avro4s] def isUnionDecoder: Boolean = false
 
@@ -31,7 +42,13 @@ trait Decoder[T] extends Serializable {
     * this decode call, on both generic and direct paths; the original decoder is unchanged.
     * Explicit null Boolean and Byte values also fail instead of becoming false or zero.
     */
-  final def strict: Decoder[T] = new StrictDecoder[T](self)
+  final def strict: Decoder[T] = withPolicy(DecodingPolicy.Strict)
+
+  /** Apply a recovery policy to this read and its nested decoders. A wrapper
+    * never weakens an existing stricter policy.
+    */
+  final def withPolicy(policy: DecodingPolicy): Decoder[T] =
+    if (policy == DecodingPolicy.Compatible) self else new StrictDecoder[T](self, policy)
 
   /**
     * The value of a record field of this type that the data does not have at all, for example
@@ -57,6 +74,10 @@ trait Decoder[T] extends Serializable {
 
   final def map[U](f: T => U): Decoder[U] = new Decoder[U] {
     override private[avro4s] def isUnionDecoder: Boolean = self.isUnionDecoder
+    override private[avro4s] def unionDecoding: Encoder.UnionType = self.unionDecoding
+    override private[avro4s] def isTextDecoder: Boolean = self.isTextDecoder
+    override private[avro4s] def decodeRaw(field: decoders.FieldSchemas.RawField): Any => U =
+      self.decodeRaw(field).andThen(f)
 
     override def decode(schema: Schema): Any => U = {
       val decodeT = self.decode(schema)
@@ -81,6 +102,21 @@ object Decoder
     with StringDecoders
     with TemporalDecoders
     with MagnoliaDerivedDecoder {
+
+  /**
+    * Base for a decorator that preserves union and missing-field behavior.
+    * Override decode and call super.decode to add behavior. The default direct
+    * reader calls the decorated decode function too.
+    */
+  class Delegating[T](underlying: Decoder[T]) extends Decoder[T] {
+    override def decode(schema: Schema): Any => T = underlying.decode(schema)
+    override private[avro4s] def unionDecoding: Encoder.UnionType = underlying.unionDecoding
+    override private[avro4s] def isTextDecoder: Boolean = underlying.isTextDecoder
+    override private[avro4s] def isUnionDecoder: Boolean = underlying.isUnionDecoder
+    override private[avro4s] def isOptionDecoder: Boolean = underlying.isOptionDecoder
+    override private[avro4s] def absentValue: Option[() => T] = underlying.absentValue
+  }
+
   // Magnolia calls join inline with the concrete product type. The JVM
   // accessor can erase this distinction, e.g. for an AnyVal wrapping Option.
   override inline def join[T](ctx: magnolia1.CaseClass[Decoder, T]): Decoder[T] =

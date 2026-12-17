@@ -52,10 +52,21 @@ Schema defaults still have no union tag. See [composite defaults](composite-defa
 
 ## A sealed-record union on Either's right side
 
-The existing two-branch contract remains positional: branch zero prepares Left
-and branch one prepares Right. Existing public two-branch schema helpers keep
-that validation. Custom left guards retain precedence. Built-in numeric
-guards prefer an exact match as described above.
+Two named alternatives retain the 5.x positional contract. Branch zero
+prepares Left and branch one prepares Right. For scalar alternatives,
+including numbers, times, booleans and text, the built-in codecs recognize
+a reversed order when both representations identify the opposite branch.
+For example, a date uses the int branch beside a double. One exact match
+and a plain numeric promotion can also identify the sides when the original
+order cannot work. For `Either[Double, Long]` with `[int, double]`, the
+double goes to Left and the int widens to Right. If both sides can widen
+in the supplied order, that order wins. Custom left guards retain precedence.
+
+With two records of the same shape, a reversed schema can silently exchange
+Left and Right. Strict decoding cannot infer which side the writer intended.
+For external unions with distinct named branches, the next 5.x release offers
+[`EitherCodec.byName`](codec-migration.md#either-and-existing-data).
+Check the producer of historical messages before switching.
 
 For more than two branches, branch zero must be a single non-null Left.
 A derived sealed-record union on the right consumes the remaining record

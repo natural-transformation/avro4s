@@ -129,6 +129,8 @@ private[avro4s] final class IntValueDirectWriter[T](schemaType: Schema.Type, toI
   * such as the epoch day of a `LocalDate`. The direct writer writes the int unboxed.
   */
 private[avro4s] final class IntValueEncoder[T](toInt: T => Int) extends Encoder[T] {
+  override private[avro4s] def unionEncoding: Encoder.UnionType = Encoder.UnionType.Int
+
   override def encode(schema: Schema): T => AnyRef = value => java.lang.Integer.valueOf(toInt(value))
 
   override def directWriter(schema: Schema): DirectWriter[T] =

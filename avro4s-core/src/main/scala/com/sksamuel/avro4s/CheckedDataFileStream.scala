@@ -1,7 +1,7 @@
 package com.sksamuel.avro4s
 
 import java.io.{IOException, InputStream}
-import java.lang.reflect.Field
+import java.lang.reflect.{Field, Modifier}
 import java.nio.ByteBuffer
 import org.apache.avro.AvroRuntimeException
 import org.apache.avro.file.DataFileStream
@@ -10,9 +10,11 @@ import scala.util.control.NonFatal
 
 /** Checks Avro's buffered block boundary without replacing its parser or decompressor. */
 private[avro4s] final class CheckedDataFileStream[T](in: InputStream, reader: DatumReader[T],
-                                                   inspectFraming: Boolean = true)
+                                                   access: Option[CheckedDataFileStream.FrameAccess])
   extends DataFileStream[T](in, reader) {
-  private val access = if (inspectFraming) CheckedDataFileStream.access else None
+  def this(in: InputStream, reader: DatumReader[T], inspectFraming: Boolean = true) =
+    this(in, reader, if (inspectFraming) CheckedDataFileStream.access else None)
+
   private[avro4s] def checksFraming: Boolean = access.isDefined
 
   private var previousBuffer: ByteBuffer = null
@@ -67,17 +69,23 @@ private[avro4s] final class CheckedDataFileStream[T](in: InputStream, reader: Da
   }
 }
 
-private object CheckedDataFileStream {
+private[avro4s] object CheckedDataFileStream {
+  private val avro = classOf[DataFileStream[?]].getPackage
+  val access: Option[FrameAccess] = accessFor(avro.getImplementationTitle, avro.getImplementationVersion)
+
   // Package fields in Avro 1.12.2. A different layout or denied reflective access
   // must not prevent ordinary files from being read (including on the module path).
-  val access: Option[FrameAccess] = try {
+  // An assembly can replace both manifest attributes with the application's.
+  // Only an Avro manifest can identify a different Avro version.
+  def accessFor(title: => String, version: => String): Option[FrameAccess] = try {
     val cls = classOf[DataFileStream[?]]
-    if (cls.getPackage.getImplementationVersion != "1.12.2") None
+    val reported = if (title == "Apache Avro") version else null
+    if (reported != null && !reported.isBlank && reported != "1.12.2") None
     else {
       def field(name: String, expected: Class[?]): Field = {
         val result = cls.getDeclaredField(name)
-        require(result.getType == expected)
-        result.setAccessible(true)
+        require(result.getType == expected && !Modifier.isStatic(result.getModifiers) &&
+          !Modifier.isFinal(result.getModifiers) && result.trySetAccessible())
         result
       }
       Some(new FrameAccess(field("vin", classOf[BinaryDecoder]),

@@ -35,6 +35,21 @@ class DirectEncodeDifferentialTest extends AnyFunSuite with Matchers {
   private val float = SchemaBuilder.builder.floatType
   private val double = SchemaBuilder.builder.doubleType
 
+  test("a checked long rejects narrowing overflow and keeps the long branch in a reversed Either") {
+    given Encoder[Long] = Encoder.checkedLong
+    for (n <- Seq(Int.MinValue.toLong, 0L, Int.MaxValue.toLong))
+      directBytes(Encoder[Long], int, n) shouldBe genericBytes(Encoder[Int], int, n.toInt)
+    for (n <- Seq(Int.MinValue.toLong - 1, 5000000000L)) {
+      intercept[ArithmeticException](genericBytes(Encoder[Long], int, n))
+      intercept[ArithmeticException](directBytes(Encoder[Long], int, n))
+    }
+    val value: Either[Int, Long] = Right(5000000000L)
+    val schema = Schema.createUnion(long, int)
+    val expected = DirectDecodeSupport.rawBytes { out => out.writeIndex(0); out.writeLong(5000000000L) }
+    genericBytes(Encoder[Either[Int, Long]], schema, value) shouldBe expected
+    directBytes(Encoder[Either[Int, Long]], schema, value) shouldBe expected
+  }
+
   test("primitives in a record, including extreme values") {
     same(primsEncoder, primsSchema,
       Prims(0, 0L, 0, 0, 0.0, 0f, false),

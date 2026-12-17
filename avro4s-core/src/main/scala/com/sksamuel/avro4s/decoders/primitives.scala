@@ -1,12 +1,16 @@
 package com.sksamuel.avro4s.decoders
 
-import com.sksamuel.avro4s.{Avro4sDecodingException, Decoder}
+import com.sksamuel.avro4s.{Avro4sDecodingException, Decoder, Encoder}
 import com.sksamuel.avro4s.{DirectReader, StrictDecoding}
 import org.apache.avro.Schema
 
 trait PrimitiveDecoders {
 
+  private def numberType(schema: Schema): Schema.Type =
+    if (schema.isUnion) FieldSchemas.withoutNulls(schema).getType else schema.getType
+
   given Decoder[Byte] = new StrictNullCheckingDecoder[Byte]("BYTE") {
+    override private[avro4s] def unionDecoding = Encoder.UnionType.Narrow
     override def decode(value: Any): Byte = value match {
       case b: Byte => b
       case _ => value.asInstanceOf[Int].byteValue
@@ -19,6 +23,7 @@ trait PrimitiveDecoders {
   }
 
   given Decoder[Short] = new BasicDecoder[Short] {
+    override private[avro4s] def unionDecoding = Encoder.UnionType.Narrow
     override def decode(value: Any): Short = value match {
       case b: Byte => b
       case s: Short => s
@@ -31,6 +36,7 @@ trait PrimitiveDecoders {
   }
 
   given IntDecoder: Decoder[Int] = new BoxReusingDecoder[Int](classOf[java.lang.Integer]) {
+    override private[avro4s] def unionDecoding = Encoder.UnionType.Int
     override def decode(value: Any): Int = value match {
       case byte: Byte => byte.toInt
       case short: Short => short.toInt
@@ -45,6 +51,7 @@ trait PrimitiveDecoders {
   }
 
   given Decoder[Long] = new BoxReusingDecoder[Long](classOf[java.lang.Long]) {
+    override private[avro4s] def unionDecoding = Encoder.UnionType.Long
     override def decode(value: Any): Long = value match {
       case byte: Byte => byte.toLong
       case short: Short => short.toLong
@@ -60,6 +67,16 @@ trait PrimitiveDecoders {
   }
 
   given Decoder[Double] = new BoxReusingDecoder[Double](classOf[java.lang.Double]) {
+    override private[avro4s] def unionDecoding = Encoder.UnionType.Double
+    // With no resolving reader Avro returns the writer's numeric box. Only
+    // widen a value of the declared type, keeping malformed data detectable.
+    override def decode(schema: Schema): Any => Double = numberType(schema) match {
+      case Schema.Type.INT => { case n: Int => n.toDouble; case value => decode(value) }
+      case Schema.Type.LONG => { case n: Long => n.toDouble; case value => decode(value) }
+      case Schema.Type.FLOAT => { case n: Float => n.toDouble; case value => decode(value) }
+      case _ => super.decode(schema)
+    }
+
     override def decode(value: Any): Double = value match {
       case d: Double => d
       case d: java.lang.Double => d
@@ -71,6 +88,13 @@ trait PrimitiveDecoders {
   }
 
   given Decoder[Float] = new BoxReusingDecoder[Float](classOf[java.lang.Float]) {
+    override private[avro4s] def unionDecoding = Encoder.UnionType.Float
+    override def decode(schema: Schema): Any => Float = numberType(schema) match {
+      case Schema.Type.INT => { case n: Int => n.toFloat; case value => decode(value) }
+      case Schema.Type.LONG => { case n: Long => n.toFloat; case value => decode(value) }
+      case _ => super.decode(schema)
+    }
+
     override def decode(value: Any): Float = value match {
       case f: Float => f
       case f: java.lang.Float => f
@@ -82,6 +106,7 @@ trait PrimitiveDecoders {
   }
 
   given Decoder[Boolean] = new StrictNullCheckingDecoder[Boolean]("BOOLEAN") {
+    override private[avro4s] def unionDecoding = Encoder.UnionType.Bool
     override def decode(value: Any): Boolean = value.asInstanceOf[Boolean]
 
     override def directReader(schema: Schema): DirectReader[Boolean] =

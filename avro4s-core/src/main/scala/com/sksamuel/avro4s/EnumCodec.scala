@@ -72,7 +72,7 @@ final class EnumCodec[T](mapping: EnumMapping, deriveCases: () => EnumCodec.Case
       symbol.foreach(symbol => written.put(value, GenericData.get.createEnum(symbol, schema)))
     }
 
-    new PreparedEnumEncoder[T](this, schema, value => {
+    new PreparedEncodeFunction[T](this, schema, value => {
       val symbol = written.get(value)
       if (symbol != null) symbol
       else cases.collectFirst { case (other, names) if isSame(other, value) => names.head } match {
@@ -100,7 +100,7 @@ final class EnumCodec[T](mapping: EnumMapping, deriveCases: () => EnumCodec.Case
     // By name, all symbols, and not only those in this schema: a record of another version of it can have others.
     val caseOf: Map[String, T] = table(schema).flatMap((value, names) => names.map(_ -> value)).toMap
 
-    new PreparedEnumDecoder[T](this, schema, value => caseOf.getOrElse(symbolOf(value), throw unknown(value, caseOf)))
+    new PreparedDecodeFunction[T](this, schema, value => caseOf.getOrElse(symbolOf(value), throw unknown(value, caseOf)))
   }
 
   /**
@@ -165,23 +165,6 @@ object EnumCodec {
     override def split[T](ctx: SealedTrait[Cases, T]): Cases[T] =
       new Cases(ctx.typeInfo.full, ctx.subtypes.toSeq.sortBy(_.index).sorted(EnumOrdering).flatMap(_.typeclass.cases))
   }
-}
-
-// A prepared lookup holds Avro EnumSymbols and possibly non-serializable Scala
-// enum members. Keep only the codec and schema in the object stream. Rebuild
-// once on deserialization, preserving eager validation and lazy subtype decoding.
-private[avro4s] final class PreparedEnumEncoder[T](owner: Encoder[T], schema: Schema,
-                                                  @transient private val encode: T => AnyRef)
-  extends (T => AnyRef) with Serializable {
-  override def apply(value: T): AnyRef = encode(value)
-  private def readResolve(): AnyRef = owner.encode(schema)
-}
-
-private[avro4s] final class PreparedEnumDecoder[T](owner: Decoder[T], schema: Schema,
-                                                  @transient private val decode: Any => T)
-  extends (Any => T) with Serializable {
-  override def apply(value: Any): T = decode(value)
-  private def readResolve(): AnyRef = owner.decode(schema)
 }
 
 /** See [[EnumCodec.directWriter]]. */

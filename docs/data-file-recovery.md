@@ -29,10 +29,15 @@ or immediately after the file header remains a clean end.
 ## Avro integration constraint
 
 On Avro 1.12.2, `CheckedDataFileStream` inspects the buffered input and block
-state after checking the field types. This detects EOF inside a multi-byte
-record count. With another Avro version or when reflection is denied, the
-public API can report that incomplete count as clean EOF. Counting reads
-on the underlying stream cannot resolve the ambiguity because Avro reads ahead.
+state to detect EOF inside a multi-byte record count. An application packaged
+as a fat jar may omit Avro's manifest or replace it with its own title and
+version. Only a manifest titled `Apache Avro` supplies the Avro version.
+When the version is unknown, the same check runs if the three fields have the
+expected names and types and are accessible, mutable instance fields.
+A different reported Avro version, a layout mismatch or denied reflective
+access selects Avro's public API, which can report that
+incomplete count as clean EOF. Counting reads on the underlying stream cannot
+resolve the ambiguity because Avro reads ahead.
 
 Once a positive count is complete, a missing or truncated block size is
 terminal in both modes. Avro can return the previous block's buffer when

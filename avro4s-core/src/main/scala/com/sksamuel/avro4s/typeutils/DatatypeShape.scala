@@ -1,6 +1,6 @@
 package com.sksamuel.avro4s.typeutils
 
-import com.sksamuel.avro4s.SchemaFor
+import com.sksamuel.avro4s.AvroUnion
 import magnolia1.{CaseClass, SealedTrait}
 
 enum CaseClassShape:
@@ -12,8 +12,9 @@ enum SealedTraitShape:
 object DatatypeShape:
 
   def of[T](ctx: SealedTrait[_, T]): SealedTraitShape = {
-    val allSubtypesAreObjects = ctx.subtypes.forall(_.isObject)
-    if (ctx.isEnum || allSubtypesAreObjects) SealedTraitShape.Enum else SealedTraitShape.TypeUnion
+    if (ctx.annotations.exists(_.isInstanceOf[AvroUnion])) SealedTraitShape.TypeUnion
+    else if (ctx.isEnum || ctx.subtypes.forall(_.isObject)) SealedTraitShape.Enum
+    else SealedTraitShape.TypeUnion
   }
 
   def of[Typeclass[_], T](ctx: CaseClass[Typeclass, T]): CaseClassShape =

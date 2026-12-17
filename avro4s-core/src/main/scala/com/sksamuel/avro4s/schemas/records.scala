@@ -2,11 +2,11 @@ package com.sksamuel.avro4s.schemas
 
 import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.databind.node.{ArrayNode, DoubleNode, FloatNode, IntNode, LongNode, ObjectNode}
-import com.sksamuel.avro4s.avroutils.SchemaHelper
+import com.sksamuel.avro4s.avroutils.{SchemaCopy, SchemaHelper}
 import com.sksamuel.avro4s.typeutils.{Annotations, Names}
 import com.sksamuel.avro4s.{CustomDefaults, DefaultResolver, SchemaFor}
 import magnolia1.CaseClass
-import org.apache.avro.{AvroTypeException, Schema, SchemaBuilder}
+import org.apache.avro.{AvroRuntimeException, AvroTypeException, Schema, SchemaBuilder}
 import org.apache.avro.util.internal.{Accessor, JacksonUtils}
 import scala.jdk.CollectionConverters._
 import org.apache.avro.JsonProperties
@@ -68,8 +68,10 @@ object Records:
           val annotations = Annotations(param.annotations)
           if (!annotations.transient) {
             val name = getOr(annotations.name, param.label)
-            val field = target.getField(name)
-            entries.put(name, param.typeclass.nestedDefault(param.deref(value), field.schema()))
+            val field = SchemaCopy.fieldFor(target, name)
+            if (field == null)
+              throw new AvroTypeException(s"No field '$name' in default for ${target.getFullName}")
+            entries.put(field.name(), param.typeclass.nestedDefault(param.deref(value), field.schema()))
           }
         }
         CustomUnionDefault(target.getFullName, entries)
@@ -96,10 +98,11 @@ object Records:
   private inline def withDefaultContext[A](record: Schema, name: String)(inline body: A): A =
     try body
     catch {
-      case e: (AvroTypeException | ArithmeticException) =>
+      case e: (AvroRuntimeException | ArithmeticException | IllegalArgumentException) =>
         throw new AvroTypeException(
           s"Invalid default for field '${record.getFullName}.$name'. ${e.getMessage}. " +
-            "Check the default against the field schema, or use @AvroNoDefault to omit the schema default.", e)
+            "Check the default against the field schema. For a wrapper type, use .withEncoderDefaults on its SchemaFor. " +
+            "Use @AvroNoDefault to omit the schema default.", e)
     }
 
   private def buildSchemaField[T](param: CaseClass.Param[SchemaFor, T],
@@ -154,7 +157,7 @@ object Records:
         case Some(null) => JsonProperties.NULL_VALUE
         case Some(UserConvertedValue(jsonNode)) => UserConvertedValue(jsonNode)
         case Some(other) =>
-          schemaFor.resolveDefault(other.asInstanceOf[param.PType], baseSchema)
+          schemaFor.resolveDefault(other.asInstanceOf[param.PType], schema)
       }
     }
 
@@ -169,6 +172,7 @@ object Records:
       // accepts a matching default on a later branch.
       else if (default.exists(isEitherDefault)) schemaWithPossibleNull
       else encodedDefault match {
+        case _: UserConvertedValue => schemaWithPossibleNull
         case null =>
           SchemaHelper.moveNullToHead(schemaWithPossibleNull)
         case JsonProperties.NULL_VALUE =>
@@ -180,9 +184,17 @@ object Records:
         case record: CustomUnionDefault =>
           // 5.3.0 compared the Scala class name with each Avro name. In
           // particular, a renamed optional record kept its null-first tags.
+          def markerFor(p: Product): CustomUnionDefault = p match {
+            // Specialized Tuple2 classes and anonymous enum singletons
+            // have JVM names unrelated to the selected Avro branch.
+            case _: Tuple2[?, ?] | _: scala.reflect.Enum => record
+            case _ =>
+              val name = CustomDefaults.trimmedClassName(p)
+              if (record.className.endsWith("." + name)) record else record.copy(className = name)
+          }
           val marker = default match {
-            case Some(Some(p: Product)) => record.copy(className = CustomDefaults.trimmedClassName(p))
-            case Some(p: Product) => record.copy(className = CustomDefaults.trimmedClassName(p))
+            case Some(Some(p: Product)) => markerFor(p)
+            case Some(p: Product) => markerFor(p)
             case _ => record
           }
           val ordered = SchemaHelper.moveDefaultToHead(schemaWithPossibleNull, marker)
@@ -235,7 +247,7 @@ object Records:
   // Schema.Field equality includes the Jackson node type. Parsing the same
   // JSON produces IntNodes for small integers and DoubleNodes for floats.
   // Work on the fresh JSON tree, leaving caller-owned defaults untouched.
-  private def normalizeNumbers(node: JsonNode): JsonNode = node match {
+  private[avro4s] def normalizeNumbers(node: JsonNode): JsonNode = node match {
     case n: LongNode if n.canConvertToInt => IntNode.valueOf(n.intValue())
     // Widening the binary float directly would change the printed decimal.
     case n: FloatNode => DoubleNode.valueOf(java.lang.Double.parseDouble(n.asText()))

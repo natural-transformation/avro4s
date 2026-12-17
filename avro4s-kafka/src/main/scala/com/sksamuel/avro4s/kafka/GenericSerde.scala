@@ -12,12 +12,9 @@ import org.apache.kafka.common.serialization.{Deserializer, Serde, Serializer}
   * Kafka Serde using Avro4s for serializing to/deserialising from case classes into Avro records, without integration
   * with the Confluent schema registry.
  *
- * The implicit schemaFor instance is used as the writer schema when deserializing, in case it needs to diverge
- * from both writer schema used in serialize, and the desired schema in deserialize.
- *
- * The schema is read from the SchemaFor instance once, when the serde is built. A SchemaFor
- * whose schema changes later does not change an existing serde.
- */
+  * The serde captures its schema once at construction. Binary and JSON messages carry no schema,
+  * so reads assume the same layout by default. Use [[deserializerFor]] for a known older layout.
+  */
 class GenericSerde[T >: Null : SchemaFor : Encoder : Decoder](avroFormat: AvroFormat = AvroFormat.Binary) extends Serde[T]
   with Deserializer[T]
   with Serializer[T]
@@ -58,7 +55,21 @@ class GenericSerde[T >: Null : SchemaFor : Encoder : Decoder](avroFormat: AvroFo
 
   override def deserializer(): Deserializer[T] = this
 
-  override def deserialize(topic: String, data: Array[Byte]): T = {
+  /**
+    * Resolve messages from a known writer schema into this serde's reader schema. A change to a
+    * Scala default can reorder union tags, so the caller must identify the writer version before
+    * decoding. Data files always use the schema from the container header.
+    */
+  def deserializerFor(writerSchema: Schema): Deserializer[T] = {
+    require(writerSchema != null, "A writer schema is required")
+    new Deserializer[T] with Serializable {
+      override def deserialize(topic: String, data: Array[Byte]): T = readMessage(data, writerSchema)
+    }
+  }
+
+  override def deserialize(topic: String, data: Array[Byte]): T = readMessage(data, schema)
+
+  private def readMessage(data: Array[Byte], messageSchema: Schema): T = {
     if (data == null) null else withCodec(decoding, preparedDecoder, summon[Decoder[T]]) { decoder =>
 
       val avroInputStream = avroFormat match {
@@ -67,7 +78,7 @@ class GenericSerde[T >: Null : SchemaFor : Encoder : Decoder](avroFormat: AvroFo
         case AvroFormat.Data   => AvroInputStream.data[T](using decoder)
       }
 
-      val input = avroInputStream.from(data).build(schema, schema)
+      val input = avroInputStream.from(data).build(messageSchema, schema)
       readStream(input)
     }
   }

@@ -1,6 +1,6 @@
 package com.sksamuel.avro4s.decoders
 
-import com.sksamuel.avro4s.{Decoder, DirectReader, GenericValueReader, PreparedEnumDecoder}
+import com.sksamuel.avro4s.{Decoder, DirectReader, GenericValueReader, PreparedDecodeFunction}
 import org.apache.avro.io.{Decoder => AvroDecoder}
 import org.apache.avro.Schema
 import com.sksamuel.avro4s.typeutils.EnumOrdering
@@ -22,7 +22,7 @@ object SealedTraits {
       val decoderForSymbol: Map[GenericData.EnumSymbol, SymbolDecoder[T]] =
         typeForSymbol.map { (symbol, st) => symbol -> new SymbolDecoder[T](st, schema, symbol) }
 
-      new PreparedEnumDecoder[T](this, schema, {
+      new PreparedDecodeFunction[T](this, schema, {
         case value: GenericData.EnumSymbol => decoderForSymbol(value).decode(value)
       })
     }

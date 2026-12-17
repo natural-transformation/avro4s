@@ -15,7 +15,15 @@ class ArrayDecoder[T: ClassTag](decoder: Decoder[T]) extends Decoder[Array[T]] :
     require(schema.getType == Schema.Type.ARRAY, {
       s"Require schema type ARRAY (was $schema)"
     })
-    val decodeT = decoder.decode(schema.getElementType)
+    elements(decoder.decode(schema.getElementType))
+  }
+
+  override private[avro4s] def decodeRaw(field: FieldSchemas.RawField): Any => Array[T] =
+    if ((getClass eq classOf[ArrayDecoder[?]]) && field.schema.getType == Schema.Type.ARRAY)
+      elements(decoder.decodeRaw(field.child))
+    else decode(field.schema)
+
+  private def elements(decodeT: Any => T): Any => Array[T] =
     { value =>
       value match {
         case array: Array[_] => array.map(decodeT)
@@ -27,8 +35,6 @@ class ArrayDecoder[T: ClassTag](decoder: Decoder[T]) extends Decoder[Array[T]] :
         case other => throw new Avro4sDecodingException("Unsupported array " + other, value)
       }
     }
-  }
-
   // Reads the elements straight into the result array. Other schemas fall back.
   // A user's subclass falls back too, because it may override decode.
   override def directReader(schema: Schema): DirectReader[Array[T]] =
@@ -69,7 +75,14 @@ trait CollectionDecoders:
         require(schema.getType == Schema.Type.ARRAY, {
           s"Require schema type ARRAY (was $schema)"
         })
-        val decodeT = decoder.decode(schema.getElementType)
+        elements(decoder.decode(schema.getElementType))
+      }
+
+      override private[avro4s] def decodeRaw(field: FieldSchemas.RawField): Any => C[T] =
+        if (field.schema.getType == Schema.Type.ARRAY) elements(decoder.decodeRaw(field.child))
+        else decode(field.schema)
+
+      private def elements(decodeT: Any => T): Any => C[T] =
         { value =>
           val decoded = SeqDecoding.direct(target, value, decodeT).asInstanceOf[C[T]]
           if (decoded != null) decoded
@@ -82,8 +95,6 @@ trait CollectionDecoders:
             case other => throw new Avro4sDecodingException("Unsupported collection type " + other, value)
           }
         }
-      }
-
       // Reads the elements straight into the target collection. See SeqDirectReader.
       // Other schemas fall back, so they fail in decode's `require` as before.
       override def directReader(schema: Schema): DirectReader[C[T]] =
@@ -95,7 +106,15 @@ trait CollectionDecoders:
 class MapDecoder[T](decoder: Decoder[T]) extends Decoder[Map[String, T]] :
   override def decode(schema: Schema): Any => Map[String, T] = {
     require(schema.getType == Schema.Type.MAP)
-    val decode = decoder.decode(schema.getValueType)
+    values(decoder.decode(schema.getValueType))
+  }
+
+  override private[avro4s] def decodeRaw(field: FieldSchemas.RawField): Any => Map[String, T] =
+    if ((getClass eq classOf[MapDecoder[?]]) && field.schema.getType == Schema.Type.MAP)
+      values(decoder.decodeRaw(field.child))
+    else decode(field.schema)
+
+  private def values(decode: Any => T): Any => Map[String, T] =
     { value =>
       value match {
         case map: java.util.Map[_, _] =>
@@ -113,8 +132,6 @@ class MapDecoder[T](decoder: Decoder[T]) extends Decoder[Map[String, T]] :
           if (large && decoded.size <= 4) inEntryOrder(map, decoded) else decoded
       }
     }
-  }
-
   // Keys can have the same text. If few are left, Map.newBuilder would have kept them in their order.
   // Another thread may have changed the map since, so `decoded` says which values there are.
   private def inEntryOrder(map: java.util.Map[_, _], decoded: Map[String, T]): Map[String, T] = {

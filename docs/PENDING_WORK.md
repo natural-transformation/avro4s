@@ -63,9 +63,10 @@ separate from codec changes when attributing performance results.
   should not become pass/fail performance thresholds.
 - Schema evolution follow-ups. `SchemaEvolutionTest` is live again; byte streams
   with a reader schema use Avro's resolver, and the GenericRecord path matches
-  fields by name and `@AvroAlias`. Still not covered on the GenericRecord path:
-  schema-only defaults (a reader field default with no Scala default), enum symbol
-  defaults and union branch matching. Add tests first if a user needs them.
+  fields by name and `@AvroAlias`. Raw records also match union branches for
+  [writer units and numeric conversions](codec-migration.md#decimals-time-and-numeric-conversions).
+  Schema-only defaults (a reader field default with no Scala default), enum
+  symbol defaults and full Avro resolution remain separate work.
 - Track [AVRO-4361](https://issues.apache.org/jira/browse/AVRO-4361) on an
   Avro upgrade. Keep bounds checks enabled. Use the [writer-schema recipes](array-promotion.md)
   for affected arrays and maps until the fast and classic readers both pass

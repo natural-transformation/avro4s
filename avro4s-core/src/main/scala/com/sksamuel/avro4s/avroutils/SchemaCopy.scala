@@ -3,6 +3,7 @@ package com.sksamuel.avro4s.avroutils
 import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.databind.node.JsonNodeFactory
 import com.sksamuel.avro4s.{CustomUnionDefault, FieldMapper}
+import com.sksamuel.avro4s.CustomDefaults.UserConvertedValue
 import org.apache.avro.{AvroTypeException, Schema}
 import org.apache.avro.Schema.Type
 import org.apache.avro.util.internal.{Accessor, JacksonUtils}
@@ -17,6 +18,12 @@ private[avro4s] object SchemaCopy {
   private val OriginalName = "avro4s.originalName"
 
   def originalName(field: Schema.Field): String = field.getProp(OriginalName)
+
+  /** A schema from another producer can use our mapped name without the mapping property. */
+  def inheritOriginalName(copy: Schema.Field, param: Schema.Field): Unit = {
+    val original = originalName(param)
+    if (original != null && originalName(copy) == null) copy.addProp(OriginalName, original)
+  }
 
   def fieldFor(schema: Schema, name: String): Schema.Field = {
     val exact = schema.getField(name)
@@ -34,7 +41,7 @@ private[avro4s] object SchemaCopy {
   }
 
   def apply(root: Schema, mapper: Option[FieldMapper] = None, namespace: Option[String] = None,
-            error: Boolean = false): Schema = {
+            error: Boolean = false, nullFirst: Boolean = false): Schema = {
     val copies = new IdentityHashMap[Schema, Schema]()
     val names = new IdentityHashMap[Schema.Field, String]()
 
@@ -71,7 +78,10 @@ private[avro4s] object SchemaCopy {
         case Type.ENUM =>
           Schema.createEnum(source.getName, source.getDoc, ns, source.getEnumSymbols, source.getEnumDefault)
         case Type.FIXED => Schema.createFixed(source.getName, source.getDoc, ns, source.getFixedSize)
-        case Type.UNION => Schema.createUnion(source.getTypes.asScala.map(copy).asJava)
+        case Type.UNION =>
+          val branches = source.getTypes.asScala.map(copy)
+          val ordered = if (nullFirst) branches.sortBy(_.getType != Type.NULL) else branches
+          Schema.createUnion(ordered.asJava)
         case Type.ARRAY => Schema.createArray(copy(source.getElementType))
         case Type.MAP => Schema.createMap(copy(source.getValueType))
         case _ => return source
@@ -95,6 +105,7 @@ private[avro4s] object SchemaCopy {
   // Copy the containers directly so Float, bytes and nested union markers survive.
   def mapValue(source: Schema, value: AnyRef, mapper: FieldMapper): AnyRef =
     value match {
+      case UserConvertedValue(converted) => UserConvertedValue(mapValue(source, converted, mapper))
       case record: CustomUnionDefault =>
         // A sibling with defaults on every field accepts any JSON object.
         // The Scala value already identifies the intended record.

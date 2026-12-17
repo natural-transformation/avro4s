@@ -2,7 +2,7 @@ package com.sksamuel.avro4s.decoders
 
 import com.sksamuel.avro4s.{Avro4sDecodingException, Decoder, DirectReader, Encoder, GenericValueReader}
 import com.sksamuel.avro4s.avroutils.SchemaHelper
-import com.sksamuel.avro4s.typeutils.{Annotations, Names}
+import com.sksamuel.avro4s.typeutils.UnionBranches
 import magnolia1.SealedTrait
 import org.apache.avro.Schema
 import org.apache.avro.generic.GenericContainer
@@ -23,10 +23,9 @@ object TypeUnions {
       require(schema.isUnion)
 
       val decodersByName = ctx.subtypes.map { st =>
-        val annos: Annotations = new Annotations(st.annotations, st.inheritedAnnotations)
-        val names = Names(st.typeInfo, annos)
-        val subschema = SchemaHelper.extractTraitSubschema(names.fullName, schema)
-        names.fullName -> st.typeclass.decode(subschema)
+        val name = UnionBranches.fullName(ctx, st)
+        val subschema = SchemaHelper.extractTraitSubschema(name, schema)
+        name -> st.typeclass.decode(subschema)
       }.toMap
 
       { value => decodeValue(decodersByName, value) }
@@ -60,8 +59,7 @@ object TypeUnions {
         var i = 0
         while (i < subtypes.length) {
           val st = subtypes(i)
-          val annos: Annotations = new Annotations(st.annotations, st.inheritedAnnotations)
-          names(i) = Names(st.typeInfo, annos).fullName
+          names(i) = UnionBranches.fullName(ctx, st)
           val subschema = SchemaHelper.extractTraitSubschema(names(i), schema)
           if (readsDirectly(subschema, names(i), schema)) readers(i) = st.typeclass.directReader(subschema).asInstanceOf[DirectReader[T]]
           else decodes(i) = st.typeclass.decode(subschema).asInstanceOf[Any => T]

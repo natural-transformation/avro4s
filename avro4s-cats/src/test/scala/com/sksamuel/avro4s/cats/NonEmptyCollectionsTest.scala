@@ -2,7 +2,7 @@ package com.sksamuel.avro4s.cats
 
 import _root_.cats.data.{NonEmptyChain, NonEmptyList, NonEmptyVector}
 import com.sksamuel.avro4s.*
-import org.apache.avro.Schema
+import org.apache.avro.{Schema, SchemaBuilder}
 import org.scalatest.funsuite.AnyFunSuite
 import org.scalatest.matchers.should.Matchers
 
@@ -16,6 +16,11 @@ object NonEmptyCollectionsTest {
     @AvroNamespace("items.vector") vector: NonEmptyVector[Option[Item]],
     @AvroNamespace("items.chain") chain: NonEmptyChain[Option[Item]])
   enum Tone { case Soft, Loud }
+  final case class Defaults(
+    id: Int,
+    list: NonEmptyList[Short] = NonEmptyList.of[Short](-1, 10),
+    vector: NonEmptyVector[Option[Int]] = NonEmptyVector.of(Some(12), None),
+    chain: NonEmptyChain[Item] = NonEmptyChain.of(Item(3, "three"), Item(4, "four")))
 }
 
 class NonEmptyCollectionsTest extends AnyFunSuite with Matchers {
@@ -59,6 +64,14 @@ class NonEmptyCollectionsTest extends AnyFunSuite with Matchers {
     val values = List(Some(item), None)
     roundTrip(RenamedItems(NonEmptyList.fromListUnsafe(values),
       NonEmptyVector.fromVectorUnsafe(values.toVector), NonEmptyChain.fromSeq(values).get))
+  }
+
+  test("Avro resolves missing non-empty collections from nested schema defaults") {
+    val reader = new Schema.Parser().parse(AvroSchema[Defaults].toString)
+    val writer = SchemaBuilder.record(reader.getFullName).fields().requiredInt("id").endRecord()
+    val input = AvroInputStream.binary[Defaults](using Decoder[Defaults].strict)
+      .from(Array[Byte](2)).build(writer, reader)
+    try input.iterator.next() shouldBe Defaults(1) finally input.close()
   }
 
   test("each decoder prepares its element once with the supplied element schema") {

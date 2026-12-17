@@ -18,6 +18,7 @@ trait StringEncoders:
   given Encoder[UUID] = UUIDEncoder
 
 object StringEncoder extends Encoder[String] :
+  override private[avro4s] def unionEncoding = Encoder.UnionType.Text
   override def encode(schema: Schema): String => AnyRef = schema.getType match {
     case Schema.Type.STRING if schema.getObjectProp("avro.java.string") == "String" => Encoder.identity[String].encode(schema)
     case Schema.Type.STRING => UTF8StringEncoder.encode(schema)
@@ -36,6 +37,7 @@ object StringEncoder extends Encoder[String] :
   }
 
 object UUIDEncoder extends Encoder[UUID] :
+  override private[avro4s] def unionEncoding = Encoder.UnionType.Text
   // Writes the text of uuid.toString straight into the Utf8's byte array.
   // This skips the String and its byte array. The Utf8 has the same bytes as before.
   // It no longer caches a String, so a later utf8.toString builds one on demand.

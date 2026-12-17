@@ -2,6 +2,15 @@ package com.sksamuel.avro4s
 
 import org.apache.avro.Schema
 
+// Enum symbols and decimal conversions cannot be serialized. Preserve eager
+// validation and rebuild the captured state once when reading a saved function.
+private[avro4s] final class PreparedEncodeFunction[T](owner: Encoder[T], schema: Schema,
+                                                     @transient private val encode: T => AnyRef)
+  extends (T => AnyRef) with Serializable {
+  override def apply(value: T): AnyRef = encode(value)
+  private def readResolve(): AnyRef = owner.encode(schema)
+}
+
 /**
   * An [[Encoder]] that prepares `encoder` for one schema instance once, and returns that
   * function whenever it is asked for exactly this instance. Any other schema is prepared
@@ -22,6 +31,9 @@ import org.apache.avro.Schema
   * the encode function. Each of the two is prepared at most once per wrapper.
   */
 private[avro4s] final class PreparedEncoder[T](encoder: Encoder[T], schema: Schema) extends Encoder[T] {
+  override private[avro4s] def isUnionEncoder: Boolean = encoder.isUnionEncoder
+  override private[avro4s] def unionEncoding: Encoder.UnionType = encoder.unionEncoding
+
   @transient private lazy val prepared: T => AnyRef = encoder.encode(schema)
 
   // Same rules as `prepared`: transient, lazy, keyed by schema identity, and a failed

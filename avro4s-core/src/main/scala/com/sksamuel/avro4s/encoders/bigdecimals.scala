@@ -1,7 +1,7 @@
 package com.sksamuel.avro4s.encoders
 
 import com.sksamuel.avro4s.avroutils.DecimalBytes
-import com.sksamuel.avro4s.{Avro4sConfigurationException, DirectWriter, Encoder, GenericFallbackWriter}
+import com.sksamuel.avro4s.{Avro4sConfigurationException, DirectWriter, Encoder, GenericFallbackWriter, PreparedEncodeFunction}
 import org.apache.avro.LogicalTypes.Decimal
 import org.apache.avro.generic.GenericData
 import org.apache.avro.{Conversions, Schema}
@@ -63,13 +63,13 @@ object BigDecimalBytesEncoder extends Encoder[BigDecimal] {
     // Every other value goes through the converter, which keeps its exceptions.
     val fastPrecision = BigDecimalEncoders.fastPrecision(logical)
 
-    { value =>
+    new PreparedEncodeFunction[BigDecimal](this, schema, value => {
       val scaled = value.underlying().setScale(logical.getScale, rm)
       if (scaled.precision() <= fastPrecision)
         ByteBuffer.wrap(DecimalBytes.toByteArray(DecimalBytes.unscaledLong(scaled)))
       else
         converter.toBytes(scaled, schema, logical)
-    }
+    })
   }
 
   // The same fast path as encode, written straight to the encoder. Every other value
@@ -124,7 +124,7 @@ object BigDecimalFixedEncoder extends Encoder[BigDecimal] {
     // value needs more bytes than the fixed size, the converter runs and throws as before.
     val fastPrecision = BigDecimalEncoders.fastPrecision(logical)
 
-    { value =>
+    new PreparedEncodeFunction[BigDecimal](this, schema, value => {
       val scaled = value.underlying().setScale(logical.getScale, rm)
       if (scaled.precision() <= fastPrecision) {
         val unscaled = DecimalBytes.unscaledLong(scaled)
@@ -134,7 +134,7 @@ object BigDecimalFixedEncoder extends Encoder[BigDecimal] {
           new GenericData.Fixed(schema, bytes)
         } else converter.toFixed(scaled, schema, logical)
       } else converter.toFixed(scaled, schema, logical)
-    }
+    })
   }
 
   // The same fast path as encode, written straight to the encoder. Every other value
