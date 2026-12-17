@@ -19,6 +19,12 @@ private[avro4s] object SchemaCopy {
 
   def originalName(field: Schema.Field): String = field.getProp(OriginalName)
 
+  /** A schema from another producer can use our mapped name without the mapping property. */
+  def inheritOriginalName(copy: Schema.Field, param: Schema.Field): Unit = {
+    val original = originalName(param)
+    if (original != null && originalName(copy) == null) copy.addProp(OriginalName, original)
+  }
+
   def fieldFor(schema: Schema, name: String): Schema.Field = {
     val exact = schema.getField(name)
     if (exact != null && originalName(exact) == null) return exact

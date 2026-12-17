@@ -21,6 +21,11 @@ object ValidatedPayloadTest {
   case class Shipping(kind: OtherSize)
   case class Order(billing: Billing, shipping: Shipping)
   case class User(id: Int, name: String)
+  case class Customer(id: Int, emailAddress: Option[String], loginCount: Int = 0)
+  case class Nick(value: Option[String])
+  case class Member(id: Int, nick: Nick)
+  case class Note(text: String, lang: String)
+  case class Page(id: Int, note: Note = Note("none", "en"))
   case class Item(id: Int, size: Size, amount: BigDecimal)
   case class Renamed(id: Int, @AvroAlias("old") size: Size)
   case class Shared(@AvroAlias("old") first: Size, @AvroAlias("old") second: Size)
@@ -56,25 +61,61 @@ class ValidatedPayloadTest extends AnyFunSuite with Matchers {
     checkReads(wire, value, bytes, resolve)
   }
 
-  private def checkReads[T: SchemaFor: Decoder](wire: Schema, value: T, bytes: Array[Byte],
-                                               resolve: Boolean = true): Unit = {
-    val raw = new GenericDatumReader[AnyRef](wire).read(null, DecoderFactory.get().binaryDecoder(bytes, null))
-    for (decoder <- List(Decoder[T], Decoder[T].strict)) {
-      decoder.decode(AvroSchema[T])(raw) shouldBe value
-      decoder.decode(wire)(raw) shouldBe value
-    }
-
+  private def dataFile(wire: Schema, bytes: Array[Byte]): Array[Byte] = {
     val file = new ByteArrayOutputStream()
     Using.resource(new DataFileWriter[AnyRef](new GenericDatumWriter[AnyRef](wire))) { writer =>
       writer.create(wire, file)
       writer.appendEncoded(ByteBuffer.wrap(bytes))
     }
-    val input = AvroInputStream.data[T].from(file.toByteArray).build
-    Using.resource(input)(_.iterator.toList shouldBe List(value))
+    file.toByteArray
+  }
+
+  private def checkReads[T: SchemaFor: Decoder](wire: Schema, value: T, bytes: Array[Byte],
+                                               resolve: Boolean = true): Unit = {
+    val raw = new GenericDatumReader[AnyRef](wire).read(null, DecoderFactory.get().binaryDecoder(bytes, null))
+    val file = dataFile(wire, bytes)
+    for (decoder <- List(Decoder[T], Decoder[T].strict)) {
+      decoder.decode(AvroSchema[T])(raw) shouldBe value
+      decoder.decode(wire)(raw) shouldBe value
+      val input = AvroInputStream.data[T](using decoder).from(file).build
+      Using.resource(input)(_.iterator.toList shouldBe List(value))
+    }
     if (resolve) {
-      val resolved = AvroInputStream.data[T].from(file.toByteArray).buildWithReaderSchema(AvroSchema[T])
+      val resolved = AvroInputStream.data[T].from(file).buildWithReaderSchema(AvroSchema[T])
       Using.resource(resolved)(_.iterator.toList shouldBe List(value))
     }
+  }
+
+  test("external snake-case fields retain their values and wire order without avro4s metadata") {
+    type Result = Validated[String, Customer]
+    given SchemaFor[Customer] = SchemaFor.derived[Customer].withFieldMapper(SnakeCase)
+    val customer = Schema.createRecord(AvroSchema[Customer].getFullName, null, null, false, java.util.List.of(
+      new Schema.Field("login_count", AvroSchema[Int]), new Schema.Field("email_address", AvroSchema[Option[String]]),
+      new Schema.Field("id", AvroSchema[Int])))
+    check[Result](payload[Result](customer), Validated.Valid(Customer(1, Some("ann"), 42)),
+      Array(2, 84, 2, 6, 97, 110, 110, 2))
+    customer.getField("email_address").getProp("avro4s.originalName") shouldBe null
+  }
+
+  test("a missing custom nullable field receives null through its own decoder") {
+    type Result = Validated[String, Member]
+    given SchemaFor[Nick] = SchemaFor[Option[String]].forType[Nick]
+    given Decoder[Nick] = new Decoder[Nick] {
+      def decode(schema: Schema): Any => Nick = value => Nick(Option(value).map(_.toString))
+    }
+    val member = Schema.createRecord("Member", null, "wire", false, java.util.List.of(new Schema.Field("id", AvroSchema[Int])))
+    checkReads[Result](payload[Result](member), Validated.Valid(Member(1, Nick(None))), Array(2, 2), resolve = false)
+  }
+
+  test("an incomplete nested payload uses the enclosing default in compatible mode and fails in strict mode") {
+    type Result = Validated[String, Page]
+    val note = Schema.createRecord("Note", null, "wire", false, java.util.List.of(new Schema.Field("text", AvroSchema[String])))
+    val page = Schema.createRecord("Page", null, "wire", false, java.util.List.of(
+      new Schema.Field("id", AvroSchema[Int]), new Schema.Field("note", note)))
+    val file = dataFile(payload[Result](page), Array(2, 2, 6, 97, 110, 110))
+    fromHeader[Result](file) shouldBe Validated.Valid(Page(1))
+    val error = intercept[Avro4sDecodingException](fromHeader[Result](file)(using Decoder[Result].strict))
+    error.getMessage should include("lang")
   }
 
   test("a written null default does not invalidate a present field that is required today") {
@@ -188,9 +229,29 @@ class ValidatedPayloadTest extends AnyFunSuite with Matchers {
     val nil = Schema.create(Schema.Type.NULL)
     check[Required](payload[Required](Schema.createUnion(nil, text)), Validated.Valid("a"), Array(2, 2, 2, 97))
     check[Required](payload[Required](Schema.createUnion(text, nil)), Validated.Valid("a"), Array(2, 0, 2, 97))
+    check[Optional](payload[Optional](Schema.createUnion(nil, text)), Validated.Valid(None), Array(2, 0))
+    check[Optional](payload[Optional](Schema.createUnion(text, nil)), Validated.Valid(None), Array(2, 2))
     val wire = payload[Optional](text)
     check[Optional](wire, Validated.Valid(Some("a")), Array(2, 2, 97))
     intercept[Avro4sEncodingException](Encoder[Optional].encode(wire)(Validated.Valid(None)))
+  }
+
+  test("a required payload selects its own branch in singleton and larger unions") {
+    type Text = Validated[String, String]
+    val text = AvroSchema[String]
+    val int = AvroSchema[Int]
+    val nil = Schema.create(Schema.Type.NULL)
+    check[Text](payload[Text](Schema.createUnion(text)), Validated.Valid("a"), Array(2, 0, 2, 97))
+    check[Text](payload[Text](Schema.createUnion(text, int)), Validated.Valid("a"), Array(2, 0, 2, 97))
+    check[Text](payload[Text](Schema.createUnion(nil, text, int)), Validated.Valid("a"), Array(2, 2, 2, 97))
+
+    type Result = Validated[String, Accepted]
+    val choices = Schema.createUnion(AvroSchema[Rejected], AvroSchema[Accepted])
+    val value: Result = Validated.Valid(Accepted(7))
+    check(payload[Result](choices), value, Array(2, 2, 14), resolve = false)
+    val foreign = Schema.createRecord("Accepted", null, "foreign", false, java.util.List.of(new Schema.Field("id", int)))
+    val missing = Schema.createUnion(AvroSchema[Rejected], foreign)
+    intercept[Avro4sConfigurationException](Encoder[Result].encode(payload[Result](missing))(value))
   }
 
   test("a single nullable branch keeps its external name and the Scala enum symbol") {
@@ -208,21 +269,21 @@ class ValidatedPayloadTest extends AnyFunSuite with Matchers {
       Array(2, 0, 2, 2), resolve = false)
   }
 
-  test("nullable decimal writes use the supplied scale and never guess between binary branches") {
+  test("required and optional decimals prefer a unique annotated branch over bare bytes") {
     type Result = Validated[String, BigDecimal]
     val nil = Schema.create(Schema.Type.NULL)
     val decimal = LogicalTypes.decimal(8, 4).addToSchema(Schema.create(Schema.Type.BYTES))
     val value: Result = Validated.Valid(BigDecimal("12.3456"))
     check(payload[Result](Schema.createUnion(nil, decimal)), value, Array(2, 2, 6, 1, 0xe2.toByte, 0x40), resolve = false)
     val fixed = LogicalTypes.decimal(8, 4).addToSchema(Schema.createFixed("Amount", null, "wire", 4))
-    val ambiguous = Schema.createUnion(nil, Schema.create(Schema.Type.BYTES), fixed)
-    intercept[Avro4sConfigurationException](Encoder[Result].encode(payload[Result](ambiguous))(value))
-
-    // An optional decimal already binds to the annotated fixed branch.
-    // Reading both binary representations must not change its writer tag.
+    val mixed = Schema.createUnion(nil, Schema.create(Schema.Type.BYTES), fixed)
+    val expected = Array[Byte](2, 4, 0, 1, 0xe2.toByte, 0x40)
+    check(payload[Result](mixed), value, expected, resolve = false)
     type Optional = Validated[String, Option[BigDecimal]]
-    check[Optional](payload[Optional](ambiguous), Validated.Valid(Some(BigDecimal("12.3456"))),
-      Array(2, 4, 0, 1, 0xe2.toByte, 0x40), resolve = false)
+    check[Optional](payload[Optional](mixed), Validated.Valid(Some(BigDecimal("12.3456"))), expected, resolve = false)
+    val other = LogicalTypes.decimal(8, 3).addToSchema(Schema.createFixed("Other", null, "wire", 4))
+    val ambiguous = Schema.createUnion(nil, fixed, other)
+    intercept[Avro4sConfigurationException](Encoder[Result].encode(payload[Result](ambiguous))(value))
     val plain = Schema.createUnion(nil, AvroSchema[String], Schema.create(Schema.Type.BYTES))
     check[Optional](payload[Optional](plain), Validated.Valid(Some(BigDecimal("1.23"))),
       Array(2, 4, 2, 123), resolve = false)

@@ -22,12 +22,11 @@ private[cats] object ValidatedPayload {
     copy
   }
 
-  private def renamedFields(wire: Schema, expected: Schema): List[(Schema.Field, Schema.Field)] =
-    for {
-      param <- expected.getFields.asScala.toList
-      if SchemaCopy.fieldFor(wire, originalName(param)) == null && wire.getField(param.name()) == null
-      old <- param.aliases().asScala.iterator.map(SchemaCopy.fieldFor(wire, _)).find(_ != null)
-    } yield param -> old
+  private def namedField(wire: Schema, param: Schema.Field): Option[Schema.Field] =
+    Option(SchemaCopy.fieldFor(wire, originalName(param))).orElse(Option(wire.getField(param.name())))
+
+  private def aliasedField(wire: Schema, param: Schema.Field): Option[Schema.Field] =
+    param.aliases().asScala.iterator.map(SchemaCopy.fieldFor(wire, _)).find(_ != null)
 
   private def optional(union: Schema): Boolean =
     union.getTypes.size() == 2 && union.isNullable
@@ -46,10 +45,49 @@ private[cats] object ValidatedPayload {
     // The same Avro record may be projected into different Scala types.
     val records = new IdentityHashMap[Schema, IdentityHashMap[Schema, Schema]]()
 
+    // Keep every Scala field, including absent parameters and independent
+    // interpretations of a shared alias. The record decoder looks up the
+    // actual position and units in each input record.
+    def readerFields(wire: Schema, expected: Schema) =
+      expected.getFields.asScala.map { param =>
+        val source = namedField(wire, param).orElse(aliasedField(wire, param))
+        val child = source.fold(param.schema())(field => align(field.schema(), param.schema()))
+        val copy = codecField(param, child)
+        // A caller can supply a mapped schema even when the record itself
+        // has lost its avro4s.originalName properties.
+        source.foreach { field =>
+          if (field.name() != param.name()) copy.addAlias(field.name())
+          field.aliases().asScala.foreach(copy.addAlias)
+        }
+        copy
+      }.asJava
+
+    def writerFields(wire: Schema, expected: Schema) = {
+      val renamed = for {
+        param <- expected.getFields.asScala.toList
+        if namedField(wire, param).isEmpty
+        old <- aliasedField(wire, param)
+      } yield param -> old
+      wire.getFields.asScala.map { field =>
+        val named = SchemaCopy.fieldFor(expected, originalName(field))
+        if (named != null) {
+          val copy = codecField(field, align(field.schema(), named.schema()))
+          SchemaCopy.inheritOriginalName(copy, named)
+          copy
+        } else renamed.collect { case (param, old) if old eq field => param } match {
+          case Nil => codecField(field, field.schema())
+          case List(param) => codecField(param, align(field.schema(), param.schema()))
+          case _ => throw new Avro4sConfigurationException(
+            s"Multiple parameters would write field '${field.name()}' in ${expected.getFullName}")
+        }
+      }.asJava
+    }
+
     def align(wire: Schema, expected: Schema): Schema = {
       if (wire eq expected) return wire
+      val base = if (writing) wire else expected
       def withProps(copy: Schema): Schema = {
-        copy.addAllProps(wire)
+        copy.addAllProps(base)
         copy
       }
 
@@ -58,27 +96,10 @@ private[cats] object ValidatedPayload {
           val copies = records.computeIfAbsent(wire, _ => new IdentityHashMap[Schema, Schema]())
           val seen = copies.get(expected)
           if (seen != null) return seen
-          val record = Schema.createRecord(wire.getName, wire.getDoc, wire.getNamespace, wire.isError)
+          val record = Schema.createRecord(base.getName, base.getDoc, base.getNamespace, base.isError)
           copies.put(expected, record)
-          wire.getAliases.asScala.foreach(record.addAlias(_, ""))
-          val renamed = renamedFields(wire, expected)
-          val fields = wire.getFields.asScala.map { field =>
-            val named = SchemaCopy.fieldFor(expected, originalName(field))
-            if (named != null) codecField(field, align(field.schema(), named.schema()))
-            else if (!writing) codecField(field, field.schema())
-            else renamed.collect { case (param, old) if old eq field => param } match {
-              case Nil => codecField(field, field.schema())
-              case List(param) => codecField(param, align(field.schema(), param.schema()))
-              case _ => throw new Avro4sConfigurationException(
-                s"Multiple parameters would write field '${field.name()}' in ${expected.getFullName}")
-            }
-          }
-          // On reads every parameter can interpret the same old value independently.
-          // These additional fields are never part of a writer's positional layout.
-          val aliases = if (writing) Nil else renamed.map { (param, old) =>
-            codecField(param, align(old.schema(), param.schema()))
-          }
-          record.setFields((fields ++ aliases).asJava)
+          base.getAliases.asScala.foreach(record.addAlias(_, ""))
+          record.setFields(if (writing) writerFields(wire, expected) else readerFields(wire, expected))
           withProps(record)
         case (ARRAY, ARRAY) =>
           withProps(Schema.createArray(align(wire.getElementType, expected.getElementType)))
@@ -93,10 +114,17 @@ private[cats] object ValidatedPayload {
             else branch
           }
           withProps(Schema.createUnion(branches.asJava))
-        // Adapt only a single nullable alternative. A wider union may hold
-        // several representations of the same logical type.
-        case (UNION, _) if writing && optional(wire) =>
-          align(element(wire), expected)
+        // Use the same logical and physical branch selection as an Option.
+        // A single named alternative can have an external name. Never infer
+        // a record from its shape when several alternatives are available.
+        case (UNION, _) if writing =>
+          val selected = FieldSchemas.RawField.unionForWrite(wire, expected)
+          val index = wire.getIndexNamed(selected.getFullName)
+          if (index != null) align(wire.getTypes.get(index), expected)
+          else if (optional(wire) || wire.getTypes.size() == 1 && !wire.isNullable)
+            align(element(wire), expected)
+          else throw new Avro4sConfigurationException(
+            s"No matching branch for ${expected.getFullName} in Validated payload ${wire.getTypes}")
         case (_, UNION) if writing && wire.getType != NULL && optional(expected) =>
           Schema.createUnion(expected.getTypes.asScala.map { branch =>
             if (branch.getType == NULL) branch else align(wire, branch)
