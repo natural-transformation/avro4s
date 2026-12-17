@@ -194,10 +194,18 @@ finished schema. Reapply the encoder before deriving new enclosing defaults.
 
 For a transparent wrapper extend `Encoder.Delegating(base)` or
 `Decoder.Delegating(base)` and call the corresponding superclass method.
-This retains union and absent-field behavior. For example, a decorated
-`Decoder[Option[Instant]]` prepared with `[null, timestamp-millis]` reads
+This preserves missing-field behavior and scalar union selection. For
+example, a decorated `Decoder[Option[Instant]]` prepared with
+`[null, timestamp-millis]` reads
 the int and long in `[null, int, timestamp-micros]` as milliseconds and
 microseconds respectively. An explicit null still gives `None`.
+
+When reading raw records, `Decoder.Delegating` around a whole list or map
+uses one schema for all elements. For `[int, timestamp-micros]` elements,
+it can read the int `7` as seven microseconds instead of seven milliseconds.
+To preserve each element's unit, apply your transformation with `.map` on
+the built-in collection decoder, or decorate the `Instant` decoder before
+deriving the collection decoder.
 
 Narrow integer encoders composed with `contramap` now write integers in
 options and unions.
