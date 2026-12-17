@@ -102,12 +102,20 @@ package object cats:
   private def validatedBranches(union: Schema): (Schema, Schema) =
     SchemaHelper.orderedPair(union, "Validated")(isInvalid, isValid)
 
-  private def valueField(wrapper: Schema, mappedName: String = "value"): Schema.Field = {
+  private def valueField(wrapper: Schema, mappedName: String = "value", aliases: List[String] = Nil): Schema.Field = {
     val original = SchemaCopy.fieldFor(wrapper, "value")
     val field = if (original == null) wrapper.getField(mappedName) else original
-    if (field == null)
+    if (field != null) return field
+
+    // A nested reader keeps the supplied spelling as an alias on its derived
+    // field. A canonical record has only that spelling, without the mapping.
+    val matches = aliases.iterator.map(SchemaCopy.fieldFor(wrapper, _)).filter(_ != null)
+    val first = matches.nextOption().getOrElse {
       throw new Avro4sConfigurationException(s"Missing value field in Validated wrapper ${wrapper.getFullName}")
-    field
+    }
+    if (matches.exists(_ ne first))
+      throw new Avro4sConfigurationException(s"Ambiguous value field aliases in Validated wrapper ${wrapper.getFullName}")
+    first
   }
 
   // Validate both wrapper layouts at preparation. Prepare each child only
@@ -132,6 +140,7 @@ package object cats:
     val field = valueField(wrapper)
     val pos = field.pos()
     val name = field.name()
+    val aliases = field.aliases().asScala.toList
     val supplied = field.schema()
     val policy = StrictDecoding.current
     lazy val expected = ValidatedPayload.codecSchema(supplied, derived.schema, writing = false)
@@ -143,7 +152,7 @@ package object cats:
     record =>
       if (record.getSchema eq wrapper) decode(record.get(pos))
       else {
-        val actual = valueField(record.getSchema, name)
+        val actual = valueField(record.getSchema, name, aliases)
         val read = if (actual.schema() eq supplied) decode else prepare(actual.schema())
         read(record.get(actual.pos()))
       }

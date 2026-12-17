@@ -361,6 +361,37 @@ class ValidatedPayloadTest extends AnyFunSuite with Matchers {
     Decoder[Nested].decode(mapped)(wrapper) shouldBe Validated.Valid(Defaulted(7))
   }
 
+  test("nested Validated wrappers find both mapped branches in canonical records") {
+    type Result = Validated[Boolean, Validated[String, Int]]
+    val mapped = SchemaFor[Result].withFieldMapper(PascalCase).schema
+    val canonical = new Schema.Parser().parse(SchemaNormalization.toParsingForm(mapped))
+    val reader = new GenericDatumReader[AnyRef](canonical)
+    def raw(bytes: Byte*) = reader.read(null, DecoderFactory.get().binaryDecoder(bytes.toArray, null))
+    for (decoder <- List(Decoder[Result], Decoder[Result].strict)) {
+      val read = decoder.decode(mapped)
+      read(raw(2, 2, 14)) shouldBe Validated.Valid(Validated.Valid(7))
+      read(raw(2, 0, 2, 97)) shouldBe Validated.Valid(Validated.Invalid("a"))
+    }
+  }
+
+  test("wrapper names take priority over aliases and competing aliases are rejected") {
+    type Result = Validated[String, Int]
+    val mapped = SchemaFor[Result].withFieldMapper(PascalCase).schema
+    val valid = mapped.getTypes.get(1)
+    valid.getField("Value").addAlias("old")
+    valid.getField("Value").addAlias("older")
+    val decode = Decoder[Result].decode(mapped)
+    def read(names: String*): Result = {
+      val fields = names.map(name => new Schema.Field(name, AvroSchema[Int]))
+      val raw = new GenericData.Record(Schema.createRecord(valid.getFullName, null, null, false, java.util.List.of(fields*)))
+      names.indices.foreach(i => raw.put(i, i))
+      decode(raw)
+    }
+    read("old", "older", "Value", "value") shouldBe Validated.Valid(3)
+    read("old", "older", "Value") shouldBe Validated.Valid(2)
+    intercept[Avro4sConfigurationException](read("old", "older")).getMessage should include("Ambiguous")
+  }
+
   test("both codecs reject a missing wrapper field during preparation") {
     val ok = AvroSchema[Nested].getTypes.get(0)
     val missing = Schema.createRecord("ValidWrapper__Missing", null, null, false, java.util.List.of[Schema.Field]())

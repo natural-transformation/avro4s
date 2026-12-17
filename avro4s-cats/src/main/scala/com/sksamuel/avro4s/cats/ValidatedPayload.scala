@@ -35,6 +35,8 @@ private[cats] object ValidatedPayload {
     union.getTypes.asScala.find(_.getType != NULL).get
 
   /**
+    * Readers start with the derived Scala fields and add the supplied names
+    * as aliases so each parameter can find its value in the input record.
     * Avro writes wrapper payloads by record position but selects a union or enum
     * index by name. Keep the supplied fields and logical types. The Scala codecs
     * need the derived order to emit the same symbol and branch names as 5.4.0.
