@@ -9,6 +9,7 @@ import org.apache.avro.generic.GenericFixed
 
 import scala.collection.mutable
 import scala.jdk.CollectionConverters.*
+import scala.util.control.NonFatal
 
 /** Compares the schemas of one value: the one a decoder was prepared with, and the one of the data. */
 private[avro4s] object FieldSchemas {
@@ -49,19 +50,33 @@ private[avro4s] object FieldSchemas {
     def decodeAlternatives[T](prepare: Schema => Any => T): Any => T =
       if (alternatives.isEmpty) prepare(schema)
       else {
-        val readers = alternatives.map(s => s.getFullName -> prepare(s)).toMap
+        // A custom decoder may support only some of these representations.
+        // Report a preparation error only when its branch is actually read.
+        val readers = alternatives.map { s =>
+          val read = try prepare(s) catch { case NonFatal(e) => (_: Any) => throw e }
+          s.getFullName -> read
+        }.toMap
         value => {
-          val name = value match {
-            case fixed: GenericFixed => fixed.getSchema.getFullName
-            case _: java.nio.ByteBuffer | _: Array[Byte] => "bytes"
-            case _: CharSequence => "string"
-            case _: Int => "int"
-            case _: Long => "long"
-            case _ => throw new Avro4sDecodingException(s"Cannot identify a branch of $written", value)
-          }
+          val name = alternativeName(value)
           readers.getOrElse(name, throw new Avro4sDecodingException(s"Cannot read $name as $prepared", value))(value)
         }
       }
+
+    private def alternativeName(value: Any): String = value match {
+      case fixed: GenericFixed => fixed.getSchema.getFullName
+      case _: java.nio.ByteBuffer | _: Array[Byte] => "bytes"
+      case _: CharSequence => "string"
+      case _: Int => "int"
+      case _: Long => "long"
+      case _ => "<unknown>"
+    }
+
+    private[decoders] def hasAlternatives: Boolean = alternatives.nonEmpty
+
+    private[decoders] def acceptsAlternative(value: Any): Boolean = {
+      val name = alternativeName(value)
+      alternatives.exists(_.getFullName == name)
+    }
 
     /** Remove the enclosing Option only. Element nulls belong to the child decoder. */
     def withoutNulls: RawField = branches match {
@@ -156,14 +171,22 @@ private[avro4s] object FieldSchemas {
         }
       }
 
+      // When a logical type changes storage, an old unannotated branch
+      // can still use the reader unit. Leave it for a numeric side that
+      // needs it for widening, e.g. the int in Either[Double, LocalTime].
+      def unclaimedStorage(target: Schema): Boolean = remaining.exists { s =>
+        s.getFullName == target.getFullName && isPlain(s) && !unmatched.exists(compatibleAlternative(s, _))
+      }
+
       def adapt(target: Schema): RawField = {
         // Keep separate units when multiple representations feed a single
         // reader. An Either still needs a unique assignment to each side.
         if (targets.size == 1 && sources.size > 1) {
+          // Plain storage of the same type inherits the reader's unit.
           val candidates =
-            if (target.getLogicalType.isInstanceOf[LogicalTypes.Decimal])
-              sources.filter(s => compatibleAlternative(s, target) || s.getFullName == target.getFullName)
-            else if (TemporalLogicalTypes.isTime(target)) sources.filter(TemporalLogicalTypes.isTime)
+            if (target.getLogicalType.isInstanceOf[LogicalTypes.Decimal] || TemporalLogicalTypes.isTime(target))
+              sources.filter(s => compatibleAlternative(s, target) ||
+                (logicalTypeName(s) == null && s.getFullName == target.getFullName))
             else Nil
           if (candidates.size > 1 && !writing) {
             val alternatives = candidates.map(s => apply(s, target).schema)
@@ -181,6 +204,9 @@ private[avro4s] object FieldSchemas {
           }
         }
         choose(target) match {
+          case Some(source) if !writing && targets.size == 2 && sameLogicalFamily(source, target) &&
+              source.getFullName != target.getFullName && unclaimedStorage(target) =>
+            RawField(source, target, source, requiresWriterUnits = true, alternatives = List(source, target))
           case Some(source) => apply(source, target)
           case None => RawField(target, target, target, requiresWriterUnits = false, matched = false)
         }

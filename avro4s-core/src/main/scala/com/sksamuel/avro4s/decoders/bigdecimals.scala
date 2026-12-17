@@ -4,7 +4,6 @@ import java.nio.ByteBuffer
 
 import com.sksamuel.avro4s.avroutils.DecimalBytes
 import com.sksamuel.avro4s.avroutils.DecimalBytes.{fitsInLong, fromUnscaled}
-import com.sksamuel.avro4s.decoders.FieldSchemas
 import org.apache.avro.LogicalTypes.Decimal
 import org.apache.avro.generic.GenericFixed
 import org.apache.avro.{Conversions, Schema, SchemaBuilder}
@@ -14,9 +13,6 @@ import scala.math.BigDecimal.RoundingMode.RoundingMode
 
 trait BigDecimalDecoders:
   given Decoder[BigDecimal] = new Decoder[BigDecimal] :
-    override private[avro4s] def decodeRaw(field: FieldSchemas.RawField): Any => BigDecimal =
-      field.decodeAlternatives(decode)
-
     override def decode(schema: Schema): Any => BigDecimal = {
       schema.getType match {
         case Schema.Type.BYTES => BigDecimalBytesDecoder.decode(schema)

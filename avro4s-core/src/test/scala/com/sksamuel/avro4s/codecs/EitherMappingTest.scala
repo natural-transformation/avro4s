@@ -20,6 +20,9 @@ object EitherMappingTest {
   case class Age(years: Short) extends AnyVal
   case class Note(note: Option[Int])
   case class UserId(value: Long)
+  case class ManualId(value: Long)
+  case class Quantity(value: Int)
+  case class Reading(id: Int, amount: Either[Long, Quantity])
   case class Times(values: List[Option[Either[String, LocalTime]]])
 }
 
@@ -163,6 +166,43 @@ class EitherMappingTest extends AnyFunSuite with Matchers {
     val hidden = write(Encoder[Choice], schema, Right(UserId(7)))
     intercept[Avro4sDecodingException](generic(reader, schema, hidden))
     intercept[Avro4sDecodingException](direct(reader, schema, hidden))
+  }
+
+  test("a Long retains its exact value beside a hand-written int decoder in a reversed union") {
+    given Decoder[Quantity] = new Decoder[Quantity] {
+      def decode(schema: Schema): Any => Quantity = { case n: Int => Quantity(n) }
+    }
+    val union = Schema.createUnion(AvroSchema[Int], AvroSchema[Long])
+    val schema = SchemaBuilder.record("Reading").fields().requiredInt("id")
+      .name("amount").`type`(union).noDefault().endRecord()
+    val bytes = Array[Byte](2, 2, 18)
+    for (reader <- List(Decoder[Reading], Decoder[Reading].strict)) {
+      generic(reader, schema, bytes) shouldBe Reading(1, Left(9L))
+      direct(reader, schema, bytes) shouldBe Reading(1, Left(9L))
+    }
+  }
+
+  test("a mapped Long can widen its own int while an opaque Long keeps the other branch") {
+    given Decoder[UserId] = Decoder[Long].map(UserId.apply)
+    given Decoder[ManualId] = new Decoder[ManualId] {
+      def decode(schema: Schema): Any => ManualId = { case n: Long => ManualId(n) }
+    }
+    val schema = Schema.createUnion(AvroSchema[Int], AvroSchema[Long])
+    val reader = Decoder[Either[UserId, ManualId]].strict
+    val first = Array[Byte](0, 14)
+    val second = Array[Byte](2, 18)
+    generic(reader, schema, first) shouldBe Left(UserId(7))
+    direct(reader, schema, first) shouldBe Left(UserId(7))
+    generic(reader, schema, second) shouldBe Right(ManualId(9))
+    direct(reader, schema, second) shouldBe Right(ManualId(9))
+
+    // A hand-written left side may legitimately consume the long itself.
+    val mirror = Decoder[Either[ManualId, Long]]
+    val swapped = Schema.createUnion(AvroSchema[Long], AvroSchema[Int])
+    generic(mirror, swapped, first) shouldBe Left(ManualId(7))
+    direct(mirror, swapped, first) shouldBe Left(ManualId(7))
+    generic(mirror, swapped, second) shouldBe Right(9L)
+    direct(mirror, swapped, second) shouldBe Right(9L)
   }
 
   test("a hand-built int without an int branch can still widen to long") {

@@ -13,6 +13,7 @@ import java.time.{Instant, LocalDate, LocalTime}
 object UnionFieldEvolutionTest {
   type Amount = Either[String, BigDecimal]
   case class Payment(value: Amount)
+  case class Reversed(value: Either[BigDecimal, String])
   case class Payments(value: Map[String, List[Option[Amount]]])
   case class Balance(value: Either[Boolean, BigDecimal])
   case class Label(value: Either[String, Int])
@@ -97,6 +98,15 @@ class UnionFieldEvolutionTest extends AnyFunSuite with Matchers {
     }
   }
 
+  test("a time side can also read a plain long when the other side is text") {
+    val millis = LogicalTypes.timeMillis().addToSchema(Schema.create(Schema.Type.INT))
+    val writer = Schema.createUnion(AvroSchema[Long], text, millis)
+    val read = Decoder[Clock].strict.decode(AvroSchema[Clock])
+    read(record(writer, 8L)) shouldBe Clock(Right(LocalTime.ofNanoOfDay(8L)))
+    read(record(writer, 8)) shouldBe Clock(Right(LocalTime.ofNanoOfDay(8000000L)))
+    read(record(writer, new Utf8("8"))) shouldBe Clock(Left("8"))
+  }
+
   test("decimal bytes keep their scale beside a textual writer alternative") {
     val read = Decoder[Price].strict.decode(AvroSchema[Price])
     val bytes = Schema.create(Schema.Type.BYTES)
@@ -104,6 +114,45 @@ class UnionFieldEvolutionTest extends AnyFunSuite with Matchers {
     for (union <- List(Schema.createUnion(text, bytes), Schema.createUnion(bytes, text))) {
       read(record(union, ByteBuffer.wrap(Array[Byte](49)))) shouldBe Price(BigDecimal("0.49"))
       read(record(union, new Utf8("1.25"))) shouldBe Price(BigDecimal("1.25"))
+    }
+  }
+
+  test("a delegating decoder keeps its transformation and selects the stored decimal representation") {
+    val base = Decoder[BigDecimal]
+    locally {
+      given Decoder[BigDecimal] = new Decoder.Delegating[BigDecimal](base) {
+        override def decode(schema: Schema): Any => BigDecimal = super.decode(schema).andThen(_ + 1)
+      }
+      val read = Decoder[Price].strict.decode(AvroSchema[Price])
+      val mixed = Schema.createUnion(text, decimal)
+      read(record(mixed, amount)) shouldBe Price(BigDecimal("13.5000"))
+      read(record(mixed, new Utf8("1.25"))) shouldBe Price(BigDecimal("2.25"))
+    }
+  }
+
+  test("an unsupported text alternative does not disable a custom binary decimal decoder") {
+    given Decoder[BigDecimal] = BigDecimalBytesDecoder
+    val read = Decoder[Price].strict.decode(AvroSchema[Price])
+    val mixed = Schema.createUnion(text, decimal)
+    read(record(mixed, amount)) shouldBe Price(BigDecimal("12.5000"))
+    intercept[IllegalArgumentException](read(record(mixed, new Utf8("1.25"))))
+  }
+
+  test("a decimal side accepts both bare bytes and a fixed decimal when the other side is text") {
+    val fixed = LogicalTypes.decimal(8, 4).addToSchema(Schema.createFixed("Cash", null, "shop", 4))
+    val plain = Schema.create(Schema.Type.BYTES)
+    val right = Decoder[Payment].strict.decode(AvroSchema[Payment])
+    val left = Decoder[Reversed].strict.decode(AvroSchema[Reversed])
+    for (writer <- List(Schema.createUnion(plain, fixed), Schema.createUnion(fixed, text, plain))) {
+      def check(value: AnyRef, expected: String): Unit = {
+        val row = record(writer, value)
+        right(row) shouldBe Payment(Right(BigDecimal(expected)))
+        left(row) shouldBe Reversed(Left(BigDecimal(expected)))
+      }
+      check(ByteBuffer.wrap(Array[Byte](49)), "0.49")
+      check(Array[Byte](49), "0.49")
+      check(new GenericData.Fixed(fixed, Array[Byte](0, 0, 0, 49)), "0.0049")
+      if (writer.getIndexNamed("string") != null) right(record(writer, new Utf8("49"))) shouldBe Payment(Left("49"))
     }
   }
 
@@ -123,8 +172,9 @@ class UnionFieldEvolutionTest extends AnyFunSuite with Matchers {
     val cents = LogicalTypes.decimal(8, 2).addToSchema(Schema.createFixed("Price", null, "a", 4))
     val mills = LogicalTypes.decimal(8, 3).addToSchema(Schema.createFixed("Price", null, "b", 4))
     val bytes = ByteBuffer.allocate(4).putInt(125000).array()
-    val read = Decoder[Price].strict.decode(AvroSchema[Price])
-    for (writer <- List(Schema.createUnion(text, cents, mills, decimal), Schema.createUnion(decimal, mills, cents, text))) {
+    for (prepared <- List(AvroSchema[Price], record(cents, null).getSchema);
+         writer <- List(Schema.createUnion(text, cents, mills, decimal), Schema.createUnion(decimal, mills, cents, text))) {
+      val read = Decoder[Price].strict.decode(prepared)
       val row = record(writer, null)
       def check(value: AnyRef, expected: String): Unit = {
         row.put(0, value)

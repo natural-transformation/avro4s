@@ -25,19 +25,21 @@ trait EitherDecoders:
         if (native && !ordered) leftDecoder.unionDecoding else Encoder.UnionType.Other,
         if (native && !ordered) rightDecoder.unionDecoding else Encoder.UnionType.Other)
 
-    // A hand-written wrapper can hide its representation. If the opposite
-    // branch is an exact floating-point match, retain 5.x exact dispatch and
-    // reject an unknown box instead of widening it onto the wrong side.
-    private def exactOnly(own: Decoder[?], peer: Decoder[?], opposite: Schema): Boolean =
+    // A hand-written wrapper can hide its representation. Retain the 5.x
+    // guard order for an exact numeric match on the opposite branch. A
+    // mapped Long can have a schema-based guard that must keep its own int
+    // branch, so only the built-in Long guard opts into this fallback.
+    private def exactOnly(own: Decoder[?], guard: TypeGuardedDecoding[?], peer: Decoder[?], opposite: Schema): Boolean =
       native && !ordered && peer.unionDecoding == Encoder.UnionType.Other &&
-        (own.unionDecoding == Encoder.UnionType.Double || own.unionDecoding == Encoder.UnionType.Float) &&
+        (own.unionDecoding == Encoder.UnionType.Double || own.unionDecoding == Encoder.UnionType.Float ||
+          (own.unionDecoding == Encoder.UnionType.Long && guard.isInstanceOf[TypeGuardedDecoding.LongGuard])) &&
         own.unionDecoding.matches(opposite)
 
     // A custom guard or a flattened union can have different dispatch rules.
     // Logical conversions can change the datum too.
     private def useAvro(left: Schema, right: Schema): Boolean =
       leftGuard.acceptsAvroBranch(left, rightGuard) && rightGuard.acceptsAvroBranch(right, leftGuard) &&
-        !exactOnly(leftDecoder, rightDecoder, right) && !exactOnly(rightDecoder, leftDecoder, left) &&
+        !exactOnly(leftDecoder, leftGuard, rightDecoder, right) && !exactOnly(rightDecoder, rightGuard, leftDecoder, left) &&
         !DirectReader.hasConversion(left) && !DirectReader.hasConversion(right)
 
     override def directReader(schema: Schema): DirectReader[Either[A, B]] = {
@@ -81,20 +83,29 @@ trait EitherDecoders:
             case ex: Avro4sConfigurationException if branch.requiresWriterUnits => _ => throw ex
           }
 
-        dispatch(field.written, left.schema, right.schema, index(left), index(right),
-          prepare(leftDecoder, left), prepare(rightDecoder, right))
+        val readLeft = prepare(leftDecoder, left)
+        val readRight = prepare(rightDecoder, right)
+        val read = dispatch(field.written, left.schema, right.schema, index(left), index(right), readLeft, readRight)
+        // A logical side can consume more than one physical writer branch.
+        // Only built-in guards can use this extra branch information.
+        if (!native || !(left.hasAlternatives || right.hasAlternatives)) read
+        else {
+          case value if left.acceptsAlternative(value) => Left(readLeft(value))
+          case value if right.acceptsAlternative(value) => Right(readRight(value))
+          case value => read(value)
+        }
       case _ => decode(field.schema)
     }
 
-    // Custom guards and opaque floating-point pairs go straight to the guards.
+    // Custom guards and opaque numeric pairs go straight to the guards.
     // Otherwise prefer the writer index, then a matched raw branch over an
     // unmatched one. Finally try the guards left to right. A widening guard
     // yields to a more specific match, but Long wins an unresolved int over
     // Float or Double. An int without an int branch can skip the index lookup.
     private def dispatch(schema: Schema, leftSchema: Schema, rightSchema: Schema, leftIndex: Int, rightIndex: Int,
                          leftDecode: Any => A, rightDecode: Any => B): Any => Either[A, B] = {
-      val leftP = leftGuard.guard(if (exactOnly(leftDecoder, rightDecoder, rightSchema)) rightSchema else leftSchema)
-      val rightP = rightGuard.guard(if (exactOnly(rightDecoder, leftDecoder, leftSchema)) leftSchema else rightSchema)
+      val leftP = leftGuard.guard(if (exactOnly(leftDecoder, leftGuard, rightDecoder, rightSchema)) rightSchema else leftSchema)
+      val rightP = rightGuard.guard(if (exactOnly(rightDecoder, rightGuard, leftDecoder, leftSchema)) leftSchema else rightSchema)
       val resolve = useAvro(leftSchema, rightSchema)
       // Hand-built records often supply an Int for a Long. Avoid throwing
       // UnresolvedUnionException per datum when there is no int branch.

@@ -109,6 +109,23 @@ class TemporalValueTest extends AnyFunSuite with Matchers {
     }
   }
 
+  test("plain storage inherits the reader unit beside an annotated time, including through a decorator") {
+    def clock(field: Schema): Schema =
+      SchemaBuilder.record("Clock").fields().name("at").`type`(field).noDefault().endRecord()
+    def check(using Decoder[LocalTime]): Unit = {
+      val writer = clock(Schema.createUnion(AvroSchema[Long], timeMillis))
+      val read = Decoder[Clock].strict.decode(AvroSchema[Clock])
+      read(recordOf(writer, "at" -> 8L)) shouldBe Clock(LocalTime.ofNanoOfDay(8L))
+      read(recordOf(writer, "at" -> 8)) shouldBe Clock(LocalTime.ofNanoOfDay(8000000L))
+      val reverse = clock(Schema.createUnion(timeMicros, AvroSchema[Int]))
+      val millis = Decoder[Clock].strict.decode(clock(timeMillis))
+      millis(recordOf(reverse, "at" -> 8)) shouldBe Clock(LocalTime.ofNanoOfDay(8000000L))
+      millis(recordOf(reverse, "at" -> 8L)) shouldBe Clock(LocalTime.ofNanoOfDay(8000L))
+    }
+    check
+    check(using new Decoder.Delegating(Decoder[LocalTime]))
+  }
+
   test("optional millisecond times write the int union tag") {
     given SchemaFor[LocalTime] = SchemaFor[LocalTime](timeMillis)
     val schema = AvroSchema[Option[LocalTime]]

@@ -20,7 +20,8 @@ trait Decoder[T] extends Serializable {
 
   // A raw record still carries its writer schema. An Either may need the
   // original branch identity even when adapting a child changes its storage.
-  private[avro4s] def decodeRaw(field: decoders.FieldSchemas.RawField): Any => T = decode(field.schema)
+  private[avro4s] def decodeRaw(field: decoders.FieldSchemas.RawField): Any => T =
+    field.decodeAlternatives(decode)
   private[avro4s] def unionDecoding: Encoder.UnionType = Encoder.UnionType.Other
 
   // Only derived sealed-record unions opt into the expanded right side of Either.
