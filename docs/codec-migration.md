@@ -80,12 +80,21 @@ the two histories.
   amount of `12.5000` could previously become `1250.00` inside an `Either`
   prepared at scale 2. Re-read the original records. Streams with explicit
   writer and reader schemas still reject incompatible [units](logical-types.md).
-  Decimal bytes and fixed values cannot be interpreted as UTF-8 by a raw
-  string field. A decimal value needs a scale from the writer or reader.
+  A raw string field now rejects a decimal branch even in a union that
+  also contains text. For example, 5.4.0 could read the decimal `0.0065`
+  as `"A"`. Use `Either[String, BigDecimal]` to keep both representations.
+  A decimal value needs a scale from the writer or reader.
   When one decimal field accepts text, bytes or several fixed types, keep
   the full Avro name on each fixed value so the reader can find its scale.
   For a union of `time-millis` and `time-micros`, preserve the raw `Int` and
   `Long` values. Widening both to `Long` loses the distinction between units.
+* In mixed raw unions, a plain value uses the reader's conversion. In
+  `[int, timestamp-micros]`, the default `Instant` reader interprets `7` as
+  seven milliseconds and `7L` as seven microseconds. A custom money decoder
+  can still read a plain long as cents beside text and decimal bytes.
+  A fixed value must match a declared representation by full Avro name.
+  Check historical data for incompatible units or unmatched fixed types
+  with `.strict` to prevent Scala defaults from hiding failed conversions.
 * Cats `Validated` uses each wrapper's `value` schema for units and preserves
   the derived enum symbols and `Either` sides. Use the generated
   `InvalidWrapper` and `ValidWrapper` name prefixes. Earlier versions could
