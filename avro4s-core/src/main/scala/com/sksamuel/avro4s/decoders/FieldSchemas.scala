@@ -1,6 +1,6 @@
 package com.sksamuel.avro4s.decoders
 
-import com.sksamuel.avro4s.{Avro4sConfigurationException, Avro4sDecodingException, ReleasingData}
+import com.sksamuel.avro4s.{Avro4sConfigurationException, Avro4sDecodingException, ReleasingData, StrictDecoding}
 import com.sksamuel.avro4s.avroutils.SchemaHelper.promotes
 import com.sksamuel.avro4s.schemas.{NanosOfTheDayLogicalType, TemporalLogicalTypes, TimestampNanosLogicalType}
 import org.apache.avro.{LogicalTypes, Resolver, Schema}
@@ -50,15 +50,25 @@ private[avro4s] object FieldSchemas {
     def decodeAlternatives[T](prepare: Schema => Any => T): Any => T =
       if (alternatives.isEmpty) prepare(schema)
       else {
-        // A custom decoder may support only some of these representations.
-        // Report a preparation error only when its branch is actually read.
+        // A custom decoder can require its own schema to prepare even
+        // when it accepts text. Keep this separate from the writer scale.
+        val original = try prepare(prepared) catch { case NonFatal(e) => (_: Any) => throw e }
         val readers = alternatives.map { s =>
-          val read = try prepare(s) catch { case NonFatal(e) => (_: Any) => throw e }
+          val read = if (s eq prepared) original else try prepare(s) catch {
+            case e: Avro4sConfigurationException if StrictDecoding.current.rejects(e) => (_: Any) => throw e
+            case NonFatal(_) if s.getType == Schema.Type.STRING && s.getProp("logicalType") == null => original
+            // Report unsupported units only when their branch is read.
+            case NonFatal(e) => (_: Any) => throw e
+          }
           s.getFullName -> read
         }.toMap
-        value => {
-          val name = alternativeName(value)
-          readers.getOrElse(name, throw new Avro4sDecodingException(s"Cannot read $name as $prepared", value))(value)
+        // Converted values and null carry no raw storage to rescale.
+        // A named fixed datum must still match a declared writer branch.
+        value => value match {
+          case null | _: java.math.BigDecimal | _: BigDecimal | _: java.time.LocalTime => original(value)
+          case _ =>
+            val name = alternativeName(value)
+            readers.getOrElse(name, throw new Avro4sDecodingException(s"Cannot read $name as $prepared", value))(value)
         }
       }
 
@@ -68,7 +78,8 @@ private[avro4s] object FieldSchemas {
       case _: CharSequence => "string"
       case _: Int => "int"
       case _: Long => "long"
-      case _ => "<unknown>"
+      case null => "null"
+      case _ => value.getClass.getName
     }
 
     private[decoders] def hasAlternatives: Boolean = alternatives.nonEmpty
@@ -171,42 +182,37 @@ private[avro4s] object FieldSchemas {
         }
       }
 
-      // When a logical type changes storage, an old unannotated branch
-      // can still use the reader unit. Leave it for a numeric side that
-      // needs it for widening, e.g. the int in Either[Double, LocalTime].
-      def unclaimedStorage(target: Schema): Boolean = remaining.exists { s =>
-        s.getFullName == target.getFullName && isPlain(s) && !unmatched.exists(compatibleAlternative(s, _))
+      // Exact matches keep their side. Plain storage can inherit the reader
+      // unit unless a side without an exact match needs it for widening.
+      def belongsTo(source: Schema, target: Schema): Boolean = {
+        if (exact(source, target)) true
+        else if (logicalTypeName(source) == null && source.getFullName == target.getFullName)
+          !unmatched.exists(compatibleAlternative(source, _))
+        else compatibleAlternative(source, target) && !targets.exists { other =>
+          (other ne target) && (source.getFullName == other.getFullName || compatibleAlternative(source, other))
+        }
       }
 
       def adapt(target: Schema): RawField = {
-        // Keep separate units when multiple representations feed a single
-        // reader. An Either still needs a unique assignment to each side.
-        if (targets.size == 1 && sources.size > 1) {
-          // Plain storage of the same type inherits the reader's unit.
-          val candidates =
-            if (target.getLogicalType.isInstanceOf[LogicalTypes.Decimal] || TemporalLogicalTypes.isTime(target))
-              sources.filter(s => compatibleAlternative(s, target) ||
-                (logicalTypeName(s) == null && s.getFullName == target.getFullName))
-            else Nil
-          if (candidates.size > 1 && !writing) {
+        val decimal = target.getLogicalType.isInstanceOf[LogicalTypes.Decimal]
+        if (!writing && sources.size > 1 && (decimal || TemporalLogicalTypes.isTime(target))) {
+          val candidates = sources.filter(belongsTo(_, target))
+          if (candidates.size > 1) {
             val alternatives = candidates.map(s => apply(s, target).schema)
             val primary = alternatives.find(_.getFullName == target.getFullName).getOrElse(target)
             return RawField(written, target, primary, requiresWriterUnits = true, alternatives = alternatives)
           }
-          // A text alternative does not displace an unannotated binary
-          // representation that inherits the Scala decimal's scale.
-          if (writing && candidates.exists(_.getType == Schema.Type.STRING) &&
-              !candidates.exists(sameLogicalFamily(_, target))) {
-            candidates.find(_.getFullName == target.getFullName) match {
-              case Some(binary) => return apply(binary, target)
-              case None =>
-            }
+        }
+        // A text alternative does not displace an unannotated binary
+        // representation that inherits the Scala decimal's scale.
+        if (writing && targets.size == 1 && decimal && sources.exists(_.getType == Schema.Type.STRING) &&
+            !sources.exists(sameLogicalFamily(_, target))) {
+          sources.find(s => logicalTypeName(s) == null && s.getFullName == target.getFullName) match {
+            case Some(binary) => return apply(binary, target)
+            case None =>
           }
         }
         choose(target) match {
-          case Some(source) if !writing && targets.size == 2 && sameLogicalFamily(source, target) &&
-              source.getFullName != target.getFullName && unclaimedStorage(target) =>
-            RawField(source, target, source, requiresWriterUnits = true, alternatives = List(source, target))
           case Some(source) => apply(source, target)
           case None => RawField(target, target, target, requiresWriterUnits = false, matched = false)
         }

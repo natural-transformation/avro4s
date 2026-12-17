@@ -1,0 +1,89 @@
+package com.sksamuel.avro4s.record.decoder
+
+import com.sksamuel.avro4s.*
+import org.apache.avro.{LogicalTypes, Schema}
+import org.apache.avro.generic.GenericData
+import org.apache.avro.util.Utf8
+import org.scalatest.funsuite.AnyFunSuite
+import org.scalatest.matchers.should.Matchers
+
+import java.nio.ByteBuffer
+
+object CustomDecimalUnionTest {
+  case class Money(amount: BigDecimal)
+  case class Bill(amount: Money = Money(0))
+}
+
+class CustomDecimalUnionTest extends AnyFunSuite with Matchers {
+  import CustomDecimalUnionTest.*
+
+  private def decimal(scale: Int): Schema =
+    LogicalTypes.decimal(8, scale).addToSchema(Schema.create(Schema.Type.BYTES))
+
+  private def bill(amount: Schema): Schema =
+    Schema.createRecord("Bill", null, null, false, java.util.List.of(new Schema.Field("amount", amount)))
+
+  private val reader = bill(decimal(2))
+  private val writer = bill(Schema.createUnion(AvroSchema[None.type], AvroSchema[String], decimal(4)))
+
+  private def row(value: Any): GenericData.Record = {
+    val record = new GenericData.Record(writer)
+    record.put("amount", value)
+    record
+  }
+
+  // This decoder needs a decimal schema to prepare, even when the value is text.
+  private def money(onlyCents: Boolean = false): Decoder[Money] = new Decoder[Money] {
+    def decode(schema: Schema): Any => Money = {
+      val scale = schema.getLogicalType.asInstanceOf[LogicalTypes.Decimal].getScale
+      if (onlyCents && scale != 2) throw new Avro4sConfigurationException("Expected cents")
+      value => value match {
+        case text: CharSequence => Money(BigDecimal(text.toString))
+        case bytes: ByteBuffer => Money(BigDecimal(BigInt(bytes.array()), scale))
+        case converted: java.math.BigDecimal => Money(BigDecimal(converted))
+        case null => Money(-1)
+      }
+    }
+  }
+
+  test("valid text never becomes the Scala default and binary values retain the writer scale") {
+    given Decoder[Money] = money()
+    for (policy <- DecodingPolicy.values) {
+      val read = Decoder[Bill].withPolicy(policy).decode(reader)
+      read(row(new Utf8("1.25"))) shouldBe Bill(Money(BigDecimal("1.25")))
+      read(row(ByteBuffer.wrap(Array[Byte](125)))) shouldBe Bill(Money(BigDecimal("0.0125")))
+      read(row("2.50")) shouldBe Bill(Money(BigDecimal("2.50")))
+    }
+  }
+
+  test("the custom decoder receives converted decimal values and explicit nulls") {
+    given Decoder[Money] = money()
+    val read = Decoder[Bill].strict.decode(reader)
+    read(row(new java.math.BigDecimal("7.89"))) shouldBe Bill(Money(BigDecimal("7.89")))
+    read(row(null)) shouldBe Bill(Money(-1))
+  }
+
+  test("a plain text fallback preserves explicit configuration failures under checked policies") {
+    given Decoder[Money] = new Decoder.Delegating[Money](money()) {
+      override def decode(schema: Schema): Any => Money = {
+        if (schema.getType == Schema.Type.STRING) throw new Avro4sConfigurationException("Text disabled")
+        super.decode(schema)
+      }
+    }
+    for (policy <- List(DecodingPolicy.Strict, DecodingPolicy.RejectConfigurationErrors)) {
+      val read = Decoder[Bill].withPolicy(policy).decode(reader)
+      read(row(ByteBuffer.wrap(Array[Byte](125)))) shouldBe Bill(Money(BigDecimal("0.0125")))
+      intercept[Avro4sConfigurationException](read(row("1.25"))).getMessage should include("Text disabled")
+    }
+  }
+
+  test("an unsupported writer scale fails only for the binary branch and cannot fall back to cents") {
+    given Decoder[Money] = money(onlyCents = true)
+    for (policy <- List(DecodingPolicy.Strict, DecodingPolicy.RejectConfigurationErrors)) {
+      val read = Decoder[Bill].withPolicy(policy).decode(reader)
+      read(row("1.25")) shouldBe Bill(Money(BigDecimal("1.25")))
+      val error = intercept[Avro4sConfigurationException](read(row(ByteBuffer.wrap(Array[Byte](125)))))
+      error.getMessage should include("Expected cents")
+    }
+  }
+}

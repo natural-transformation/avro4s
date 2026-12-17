@@ -26,14 +26,14 @@ trait EitherDecoders:
         if (native && !ordered) rightDecoder.unionDecoding else Encoder.UnionType.Other)
 
     // A hand-written wrapper can hide its representation. Retain the 5.x
-    // guard order for an exact numeric match on the opposite branch. A
-    // mapped Long can have a schema-based guard that must keep its own int
-    // branch, so only the built-in Long guard opts into this fallback.
+    // guard order for a plain numeric match on the opposite branch. A
+    // timestamp still belongs to its own branch even though it uses a long.
+    // Only the built-in Long guard opts in, so mapped guards keep their int.
     private def exactOnly(own: Decoder[?], guard: TypeGuardedDecoding[?], peer: Decoder[?], opposite: Schema): Boolean =
       native && !ordered && peer.unionDecoding == Encoder.UnionType.Other &&
         (own.unionDecoding == Encoder.UnionType.Double || own.unionDecoding == Encoder.UnionType.Float ||
           (own.unionDecoding == Encoder.UnionType.Long && guard.isInstanceOf[TypeGuardedDecoding.LongGuard])) &&
-        own.unionDecoding.matches(opposite)
+        own.unionDecoding.matches(opposite) && opposite.getProp("logicalType") == null
 
     // A custom guard or a flattened union can have different dispatch rules.
     // Logical conversions can change the datum too.
@@ -72,7 +72,7 @@ trait EitherDecoders:
         val bound = branches(field.prepared)
         val (left, right) = if (bound.leftIndex == 0) (first, second) else (second, first)
         def index(branch: FieldSchemas.RawField): Int =
-          if (!branch.matched) -1
+          if (!branch.matched || branch.hasAlternatives) -1
           else if (!field.written.isUnion) 0
           else field.written.getIndexNamed(branch.written.getFullName).intValue
 

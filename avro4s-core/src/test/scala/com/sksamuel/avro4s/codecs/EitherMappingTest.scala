@@ -7,7 +7,7 @@ import org.apache.avro.generic.GenericData
 import org.scalatest.funsuite.AnyFunSuite
 import org.scalatest.matchers.should.Matchers
 import java.io.ByteArrayOutputStream
-import java.time.{LocalDate, LocalTime}
+import java.time.{Instant, LocalDate, LocalTime}
 import scala.util.Using
 
 object EitherMappingTest {
@@ -180,6 +180,20 @@ class EitherMappingTest extends AnyFunSuite with Matchers {
       generic(reader, schema, bytes) shouldBe Reading(1, Left(9L))
       direct(reader, schema, bytes) shouldBe Reading(1, Left(9L))
     }
+  }
+
+  test("a Long can widen an int without claiming a hand-written decoder's timestamp") {
+    given Decoder[Instant] = new Decoder[Instant] {
+      def decode(schema: Schema): Any => Instant = { case millis: Long => Instant.ofEpochMilli(millis) }
+    }
+    val schema = Schema.createUnion(AvroSchema[Int], AvroSchema[Instant])
+    val reader = Decoder[Either[Long, Instant]]
+    val number = Array[Byte](0, 18)
+    val timestamp = Array[Byte](2, 18)
+    generic(reader, schema, number) shouldBe Left(9L)
+    direct(reader, schema, number) shouldBe Left(9L)
+    generic(reader, schema, timestamp) shouldBe Right(Instant.ofEpochMilli(9L))
+    direct(reader, schema, timestamp) shouldBe Right(Instant.ofEpochMilli(9L))
   }
 
   test("a mapped Long can widen its own int while an opaque Long keeps the other branch") {

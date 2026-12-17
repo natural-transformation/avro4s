@@ -14,6 +14,7 @@ object UnionFieldEvolutionTest {
   type Amount = Either[String, BigDecimal]
   case class Payment(value: Amount)
   case class Reversed(value: Either[BigDecimal, String])
+  case class TwoPrices(value: Either[BigDecimal, BigDecimal])
   case class Payments(value: Map[String, List[Option[Amount]]])
   case class Balance(value: Either[Boolean, BigDecimal])
   case class Label(value: Either[String, Int])
@@ -96,6 +97,11 @@ class UnionFieldEvolutionTest extends AnyFunSuite with Matchers {
       read(record(writer, 7)) shouldBe DoubleOrTime(Left(7.0))
       read(record(writer, 42000L)) shouldBe DoubleOrTime(Right(LocalTime.ofNanoOfDay(42000000L)))
     }
+    // With its own exact branch the double no longer needs the plain int.
+    val all = Schema.createUnion(AvroSchema[Double], AvroSchema[Int], micros)
+    read(record(all, 7.0)) shouldBe DoubleOrTime(Left(7.0))
+    read(record(all, 7)) shouldBe DoubleOrTime(Right(LocalTime.ofNanoOfDay(7000000L)))
+    read(record(all, 7000L)) shouldBe DoubleOrTime(Right(LocalTime.ofNanoOfDay(7000000L)))
   }
 
   test("a time side can also read a plain long when the other side is text") {
@@ -135,7 +141,8 @@ class UnionFieldEvolutionTest extends AnyFunSuite with Matchers {
     val read = Decoder[Price].strict.decode(AvroSchema[Price])
     val mixed = Schema.createUnion(text, decimal)
     read(record(mixed, amount)) shouldBe Price(BigDecimal("12.5000"))
-    intercept[IllegalArgumentException](read(record(mixed, new Utf8("1.25"))))
+    val error = intercept[Avro4sDecodingException](read(record(mixed, new Utf8("1.25"))))
+    error.getMessage should include("1.25")
   }
 
   test("a decimal side accepts both bare bytes and a fixed decimal when the other side is text") {
@@ -214,13 +221,38 @@ class UnionFieldEvolutionTest extends AnyFunSuite with Matchers {
       Payments(Map("a" -> List(None, Some(Right(BigDecimal("12.5000"))), Some(Left("paid")))))
   }
 
-  test("a single unmatched decimal can change storage, but two candidates cannot be guessed") {
+  test("a decimal side accepts text and fixed when the other side is boolean") {
     val flag = Schema.create(Schema.Type.BOOLEAN)
     val read = Decoder[Balance].strict.decode(AvroSchema[Balance])
     read(record(Schema.createUnion(text, flag), new Utf8("12.34"))) shouldBe Balance(Right(BigDecimal("12.34")))
     val fixed = LogicalTypes.decimal(8, 3).addToSchema(Schema.createFixed("Other", null, "test", 4))
-    val ambiguous = Schema.createUnion(flag, text, fixed)
-    intercept[Avro4sConfigurationException](read(record(ambiguous, new Utf8("12.34"))))
+    val mixed = Schema.createUnion(flag, text, fixed)
+    read(record(mixed, new Utf8("12.34"))) shouldBe Balance(Right(BigDecimal("12.34")))
+    read(record(mixed, new GenericData.Fixed(fixed, Array[Byte](0, 0, 0, 125)))) shouldBe Balance(Right(BigDecimal("0.125")))
+    read(record(mixed, true)) shouldBe Balance(Left(true))
+  }
+
+  test("text keeps its Either side while distinct named fixed decimals supply their own scales") {
+    val cents = LogicalTypes.decimal(8, 2).addToSchema(Schema.createFixed("Cash", null, "a", 4))
+    val fine = LogicalTypes.decimal(8, 4).addToSchema(Schema.createFixed("Cash", null, "b", 4))
+    val bytes = Array[Byte](0, 0, 0, 125)
+    val right = Decoder[Payment].strict.decode(AvroSchema[Payment])
+    val left = Decoder[Reversed].decode(AvroSchema[Reversed])
+    for (writer <- List(Schema.createUnion(text, cents, fine), Schema.createUnion(fine, cents, text))) {
+      val row = record(writer, new Utf8("1.25"))
+      right(row) shouldBe Payment(Left("1.25"))
+      left(row) shouldBe Reversed(Right("1.25"))
+      for ((schema, expected) <- List(cents -> BigDecimal("1.25"), fine -> BigDecimal("0.0125"))) {
+        row.put(0, new GenericData.Fixed(schema, bytes))
+        right(row) shouldBe Payment(Right(expected))
+        left(row) shouldBe Reversed(Left(expected))
+      }
+    }
+
+    // Both sides could consume the same new branch. No name identifies one of them.
+    val two = Decoder[TwoPrices].strict.decode(record(Schema.createUnion(cents, fine), null).getSchema)
+    val different = LogicalTypes.decimal(8, 3).addToSchema(Schema.createFixed("Cash", null, "c", 4))
+    intercept[Avro4sConfigurationException](two(record(different, new GenericData.Fixed(different, bytes))))
   }
 
   test("a decimal cannot supply a missing String branch just because its bytes are valid UTF-8") {
