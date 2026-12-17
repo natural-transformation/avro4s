@@ -119,6 +119,12 @@ the two histories.
   `Either[Long, Double]` widens the two branches in place. A long value
   of 8 on the second branch now gives `Right(8.0)`. Version 5.4.0 could
   return `Left(8L)`. Review code that depends on the side of historical values.
+* For `Either[Long, X]` with a hand-written timestamp decoder for `X`,
+  the second branch of `[int, timestamp-millis]` now goes to that decoder.
+  Version 5.4.0 could return the raw milliseconds as a `Left`. Check both
+  branches against historical messages before switching readers. If your
+  producer used that timestamp branch for plain numbers, keep an explicit
+  decoder for those messages until you can rewrite them.
 * `Decoder[T].withPolicy(DecodingPolicy.RejectConfigurationErrors)` reports
   configuration exceptions and failed conversions between incompatible
   field types when a raw record and a separate reader schema are available.
@@ -154,12 +160,13 @@ registry previously saw `1.0`. Compare the exported JSON before registering it.
 
 **Check the binary tags of mapped enums.** With a same-type transformation
 such as `SchemaFor.derived[Color].map[Color](identity)`, 5.4.0 could derive
-`[null, Color]` for `color: Option[Color] = Some(Color.Green)`. The corrected
-schema puts `Color` first.
-Reading 5.4.0 bytes with just the new schema can turn a present color into
-`None` or fail. Keep the 5.4.0 writer schema for
-[Kafka and raw binary](#kafka-and-raw-binary) until old messages have been
-consumed or rewritten.
+`[null, Color]` for `color: Option[Color] = Some(Color.Green)`. Version 5.3.0
+and the corrected schema both put `Color` first. A Kafka topic spanning
+these versions can contain both orders. Reading 5.4.0 bytes with the new
+schema alone can turn a present color into `None` or fail. For
+[Kafka and raw binary](#kafka-and-raw-binary), identify the writer version
+for each message and keep both schemas until old data has been consumed
+or rewritten.
 
 Changing the Scala type with `map` or `forType` keeps schema construction
 independent of encoder lookup. Add `.withEncoderDefaults` to use the wrapper
