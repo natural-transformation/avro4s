@@ -1,0 +1,31 @@
+{
+  "type" : "record",
+  "name" : "Batch",
+  "namespace" : "com.sksamuel.avro4s.codecs.SingleSubtypeModel",
+  "fields" : [ {
+    "name" : "events",
+    "type" : {
+      "type" : "array",
+      "items" : [ {
+        "type" : "record",
+        "name" : "Created",
+        "fields" : [ {
+          "name" : "id",
+          "type" : "string"
+        }, {
+          "name" : "amount",
+          "type" : "long"
+        } ]
+      } ]
+    }
+  }, {
+    "name" : "byKey",
+    "type" : {
+      "type" : "map",
+      "values" : [ "Created" ]
+    }
+  }, {
+    "name" : "tail",
+    "type" : "int"
+  } ]
+}

@@ -15,6 +15,11 @@ object GenericSerdeSchemaTest {
   final case class OldMessage(id: Int, amount: Option[Int] = None, tail: Int)
   final case class Message(id: Int, amount: Option[Int] = Some(1), tail: Int)
 
+  sealed trait Action
+  final case class Created(id: String, amount: Long) extends Action
+  sealed trait Only
+  final case class Empty() extends Only
+
   val encoder: Encoder[SerdeEvent] = Encoder[SerdeEvent]
   val decoder: Decoder[SerdeEvent] = Decoder[SerdeEvent]
 
@@ -93,6 +98,43 @@ class GenericSerdeSchemaTest extends AnyFlatSpec with Matchers {
     val bytes = serde.serialize("t", current)
     bytes shouldBe Array[Byte](2, 0, 100, 14)
     serde.deserialize("t", bytes) shouldBe current
+  }
+
+  // Version 5.1.0 derived a one-branch union for a sealed trait with one record subtype. These are its
+  // bytes, as in the fixtures of avro4s-core. There was no Kafka module of 5.1.0 to write them.
+  private val created: Action = Created("a", 7L)
+  private val oldBytes = Array[Byte](0, 2, 'a', 14)
+  private val newBytes = Array[Byte](2, 'a', 14)
+
+  it should "read the one-branch union of 5.1.0 with the writer schema, and misread it without" in {
+    val serde = new GenericSerde[Action]()
+    val old = Schema.createUnion(serde.schema)
+    serde.serialize("t", created) shouldBe newBytes
+    serde.deserialize("t", newBytes) shouldBe created
+    serde.deserialize("t", oldBytes) shouldBe Created("", 1L)
+
+    val historical = serde.deserializerFor(old)
+    for (reader <- List(historical, GenericSerdeStreamsTest.roundTrip(historical))) {
+      reader.deserialize("t", oldBytes) shouldBe created
+      reader.deserialize("t", null) shouldBe null
+    }
+    // After first use as well.
+    GenericSerdeStreamsTest.roundTrip(historical).deserialize("t", oldBytes) shouldBe created
+    serde.serialize("t", null) shouldBe null
+  }
+
+  it should "only notice a wrong index of a record without fields with the writer schema" in {
+    val serde = new GenericSerde[Only]()
+    serde.serialize("t", Empty()) shouldBe empty
+    // The bare record has no bytes, so the serde looks at none of these.
+    for (message <- List(Array.emptyByteArray, Array[Byte](0), Array[Byte](1))) serde.deserialize("t", message) shouldBe Empty()
+    serde.deserialize("t", null) shouldBe null
+
+    val historical = serde.deserializerFor(Schema.createUnion(serde.schema))
+    historical.deserialize("t", Array[Byte](0)) shouldBe Empty()
+    historical.deserialize("t", null) shouldBe null
+    intercept[EOFException](historical.deserialize("t", Array.emptyByteArray))
+    for (index <- List[Byte](1, 2)) intercept[Exception](historical.deserialize("t", Array(index)))
   }
 
   it should "resolve JSON with a supplied writer schema and prefer the header of a data file" in {

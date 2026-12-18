@@ -1,0 +1,35 @@
+// Writes the files of one version of avro4s into <directory>. See ../README.md.
+package com.sksamuel.avro4s.codecs
+
+import com.sksamuel.avro4s.*
+import com.sksamuel.avro4s.codecs.SingleSubtypeModel.*
+import org.apache.avro.Schema
+
+import java.io.ByteArrayOutputStream
+import java.nio.file.{Files, Path, Paths}
+
+object WriteReleased {
+  private def write[T](out: Path, name: String, schema: Schema, encoder: Encoder[T], values: List[T]): Unit = {
+    Files.writeString(out.resolve(s"$name.avsc"), schema.toString(true) + "\n")
+    val formats = List("bin" -> AvroOutputStream.binary[T](schema, encoder),
+      "json" -> AvroOutputStream.json[T](schema, encoder), "avro" -> AvroOutputStream.data[T](schema, encoder))
+    for ((extension, builder) <- formats) {
+      val bytes = new ByteArrayOutputStream()
+      val stream = builder.to(bytes).build()
+      values.foreach(stream.write(_))
+      stream.close()
+      Files.write(out.resolve(s"$name.$extension"), bytes.toByteArray)
+    }
+  }
+
+  def main(args: Array[String]): Unit = {
+    val out = Files.createDirectories(Paths.get(args(0)))
+    write(out, "event", AvroSchema[Event], Encoder[Event], events)
+    write(out, "list", AvroSchema[List[Event]], Encoder[List[Event]], List(events))
+    write(out, "map", AvroSchema[Map[String, Event]], Encoder[Map[String, Event]], List(Map("k" -> first)))
+    write(out, "envelope", AvroSchema[Envelope], Encoder[Envelope], envelopes)
+    write(out, "batch", AvroSchema[Batch], Encoder[Batch], List(batch))
+    write(out, "only", AvroSchema[Only], Encoder[Only], List(Empty(), Empty()))
+    println(s"wrote $out")
+  }
+}
