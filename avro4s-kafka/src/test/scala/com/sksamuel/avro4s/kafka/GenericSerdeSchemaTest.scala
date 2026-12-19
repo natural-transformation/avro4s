@@ -155,7 +155,7 @@ class GenericSerdeSchemaTest extends AnyFlatSpec with Matchers {
     historical.deserialize("t", Array[Byte](0)) shouldBe Empty()
     historical.deserialize("t", null) shouldBe null
     intercept[EOFException](historical.deserialize("t", Array.emptyByteArray))
-    for (index <- List[Byte](1, 2)) intercept[Exception](historical.deserialize("t", Array(index)))
+    for (index <- List[Byte](1, 2)) intercept[AvroTypeException](historical.deserialize("t", Array(index)))
   }
 
   it should "resolve JSON with a supplied writer schema and prefer the header of a data file" in {

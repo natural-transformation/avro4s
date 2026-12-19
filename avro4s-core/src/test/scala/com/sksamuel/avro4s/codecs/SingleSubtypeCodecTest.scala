@@ -155,6 +155,16 @@ class SingleSubtypeCodecTest extends AnyFunSuite with StreamParity {
     refuses(encoder, union)
   }
 
+  test("a codec of the subtype that is not initialised yet does not fail the derivation") {
+    // For example two strict vals of an object in the wrong order. 5.5.0 gives null as well.
+    {
+      given Decoder[PlainOne] = null
+      Decoder.derived[Plain] shouldBe null
+    }
+    given Encoder[PlainOne] = null
+    Encoder.derived[Plain] shouldBe null
+  }
+
   test("an object and an enum with @AvroUnion never had a one-branch union, so their codecs are not wrapped") {
     Decoder[OneObject] shouldBe a[RecordDecoder[?]]
     Encoder[OneObject] shouldBe a[RecordEncoder[?]]

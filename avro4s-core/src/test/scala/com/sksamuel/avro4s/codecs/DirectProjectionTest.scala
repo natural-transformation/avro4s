@@ -275,9 +275,22 @@ class DirectProjectionTest extends AnyFunSuite with Matchers {
   }
 
   test("a supplied union of the one subtype is read and written directly too") {
+    // These codecs of a field cannot take the generic path, so nothing around them may take it either.
+    given Decoder[Long] = new Decoder[Long] {
+      def decode(schema: Schema): Any => Long = fail("read on the generic path")
+      override def directReader(schema: Schema): DirectReader[Long] = _.readLong()
+    }
+    given Encoder[Long] = new Encoder[Long] {
+      def encode(schema: Schema): Long => AnyRef = fail("written on the generic path")
+      override def directWriter(schema: Schema): DirectWriter[Long] = (value, out) => out.writeLong(value)
+    }
     val schema = Schema.createUnion(AvroSchema[Shape])
-    Decoder[Shape].directReader(schema).getClass should not be DirectReader.fallback(Decoder[Shape], schema).getClass
-    Encoder[Shape].directWriter(schema).getClass should not be new GenericFallbackWriter(Encoder[Shape], schema).getClass
+    val bytes = Array[Byte](0, 14, 2, 'a')
+    val out = new ByteArrayOutputStream()
+    val encoder = EncoderFactory.get().directBinaryEncoder(out, null)
+    Encoder.derived[Shape].directWriter(schema).write(Circle(7L, "a"), encoder)
+    out.toByteArray shouldBe bytes
+    Decoder.derived[Shape].directReader(schema).read(DecoderFactory.get().binaryDecoder(bytes, null)) shouldBe Circle(7L, "a")
   }
 
   test("a union of the one subtype, and a custom decoder of it, have no projection") {

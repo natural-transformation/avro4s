@@ -17,10 +17,15 @@ private[avro4s] object SingleSubtype {
     * one-branch union. A user's codec, and a subclass, a mapped or a strict version of the
     * built-in one, keeps the schemas it always saw. Enums and objects never had this layout.
     *
+    * The codec is null when a user's object reads it before it initialises it. That must not
+    * fail here: it would break the whole object, also when nothing uses the codec.
+    *
     * @param recordCodec the class of the built-in record codec
     */
-  def hasRecordCodec[F[_], T](ctx: SealedTrait[F, T], subtype: SealedTrait.Subtype[F, T, ?], recordCodec: Class[?]): Boolean =
-    !ctx.isEnum && !subtype.isObject && (subtype.typeclass.getClass eq recordCodec)
+  def hasRecordCodec[F[_], T](ctx: SealedTrait[F, T], subtype: SealedTrait.Subtype[F, T, ?], recordCodec: Class[?]): Boolean = {
+    val codec: Any = subtype.typeclass
+    !ctx.isEnum && !subtype.isObject && codec != null && (codec.getClass eq recordCodec)
+  }
 
   /** The full name that `Records.schema` gives the record of this subtype. */
   def recordName(subtype: SealedTrait.Subtype[?, ?, ?]): String = {

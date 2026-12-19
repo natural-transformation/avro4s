@@ -156,20 +156,25 @@ This uses generic Avro values and not the direct codecs. Both ways write the sam
 bytes. `.derived` avoids a given that refers to itself. Neither example covers a
 subtype that contains its own trait.
 
+When you move from `PinnedEvent` to the supplied schema, check for a custom, mapped or
+strict codec **of the subtype**. `PinnedEvent` gives it the record, but the supplied
+schema reaches it as the union, which it has to accept on its own. A custom encoder
+does not affect the derived decoder, and the other way round.
+
 Both ways have these limits:
 
 * The branch must be the record of the subtype, with its full name. An
   `@AvroNamespace` on a **field** gives the record another name there, and writing
   fails. An old class name that is now an `@AvroAlias` does not match either.
   Keep a separate mapping for such data.
-* A custom, mapped or strict codec **for the subtype** sees the union itself. It has
-  to handle that on its own. One custom side does not affect the other side.
 * `EitherCodec.byName` needs a record and rejects a union. Use the derived schema there.
 * Suppose a field has a default, and the subtype is generic or has an `@AvroName`. Then
-  the schema of the record around it fails to derive. After 5.5.0, add
-  `.withEncoderDefaults` to the supplied `SchemaFor`, and check the exported default.
+  the schema of the record around it fails to derive. Add `.withEncoderDefaults` to
+  the `SchemaFor` of the event, and check the exported default. It exists from 5.5.0,
+  and there it needs the encoder of `PinnedEvent`.
 * A default of `null` for a field that is not an `Option` is not exported, in either layout.
-* An enum or a single object with `@AvroUnion` never had the old layout, and does not accept it.
+* Do not supply a one-branch union for an enum or a single object with `@AvroUnion`.
+  They never had the old layout, and their encoders reject it.
 
 ### A subtype without fields
 
