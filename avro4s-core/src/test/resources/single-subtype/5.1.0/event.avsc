@@ -1,0 +1,12 @@
+[ {
+  "type" : "record",
+  "name" : "Created",
+  "namespace" : "com.sksamuel.avro4s.codecs.SingleSubtypeModel",
+  "fields" : [ {
+    "name" : "id",
+    "type" : "string"
+  }, {
+    "name" : "amount",
+    "type" : "long"
+  } ]
+} ]

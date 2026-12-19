@@ -1,0 +1,1 @@
+{"events":[{"com.sksamuel.avro4s.codecs.SingleSubtypeModel.Created":{"id":"a","amount":7}},{"com.sksamuel.avro4s.codecs.SingleSubtypeModel.Created":{"id":"","amount":1}}],"byKey":{"k":{"com.sksamuel.avro4s.codecs.SingleSubtypeModel.Created":{"id":"a","amount":7}}},"tail":43}

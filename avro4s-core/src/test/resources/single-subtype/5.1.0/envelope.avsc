@@ -1,0 +1,22 @@
+{
+  "type" : "record",
+  "name" : "Envelope",
+  "namespace" : "com.sksamuel.avro4s.codecs.SingleSubtypeModel",
+  "fields" : [ {
+    "name" : "event",
+    "type" : [ {
+      "type" : "record",
+      "name" : "Created",
+      "fields" : [ {
+        "name" : "id",
+        "type" : "string"
+      }, {
+        "name" : "amount",
+        "type" : "long"
+      } ]
+    } ]
+  }, {
+    "name" : "tail",
+    "type" : "int"
+  } ]
+}

@@ -1,0 +1,9 @@
+batch: {"events": [{"id": "a", "amount": 7}, {"id": "", "amount": 1}], "byKey": {"k": {"id": "a", "amount": 7}}, "tail": 43}
+envelope: {"event": {"id": "a", "amount": 7}, "tail": 41}
+envelope: {"event": {"id": "", "amount": 1}, "tail": 42}
+event: {"id": "a", "amount": 7}
+event: {"id": "", "amount": 1}
+list: [{"id": "a", "amount": 7}, {"id": "", "amount": 1}]
+map: {"k": {"id": "a", "amount": 7}}
+only: {}
+only: {}

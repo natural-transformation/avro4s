@@ -24,6 +24,8 @@ object DirectProjectionTest {
     require(id >= 0, "negative id")
   }
   case class Empty()
+  sealed trait Shape
+  final case class Circle(id: Long, label: String) extends Shape
 }
 
 class DirectProjectionTest extends AnyFunSuite with Matchers {
@@ -247,5 +249,71 @@ class DirectProjectionTest extends AnyFunSuite with Matchers {
     new GenericDatumReader[Any](writer, reader).read(null, DecoderFactory.get().binaryDecoder(bytes, null))
       .asInstanceOf[GenericData.Record].get("id").asInstanceOf[Int] shouldBe 7
     Using.resource(AvroInputStream.binary[Strict].from(bytes).build(writer, reader))(_.iterator.next().id) shouldBe 7
+  }
+
+  test("a sealed trait with one subtype keeps the direct paths and the projection of its bare record") {
+    val schema = AvroSchema[Shape]
+    schema shouldBe AvroSchema[Circle]
+    Decoder[Shape].directReader(schema).getClass shouldBe Decoder[Circle].directReader(schema).getClass
+    Encoder[Shape].directWriter(schema).getClass shouldBe Encoder[Circle].directWriter(schema).getClass
+    // Its writer names its branch, so an Option or an Either around it stays direct too.
+    val union = Schema.createUnion(Schema.create(Schema.Type.NULL), schema)
+    val out = new ByteArrayOutputStream()
+    val encoder = EncoderFactory.get().directBinaryEncoder(out, null)
+    Encoder[Shape].directWriter(schema).writeInUnion(Circle(7L, "a"), union, encoder) shouldBe true
+    out.toByteArray.toSeq shouldBe Seq[Byte](2, 14, 2, 'a')
+
+    val writer = wider(schema)
+    DirectStreamReading.prepare(Decoder[Shape], writer, schema).getClass shouldBe
+      DirectStreamReading.prepare(Decoder[Circle], writer, schema).getClass
+    val shapes = List(Circle(1L, "a"), Circle(2L, "b"))
+    val records = shapes.map(c => record(writer, "id" -> c.id, "label" -> c.label))
+    Using.resource(AvroInputStream.binary[Shape].from(binary(writer, records*)).build(writer, schema))(
+      _.iterator.toList) shouldBe shapes
+    Using.resource(AvroInputStream.data[Shape].from(data(writer, records*)).buildWithReaderSchema(schema))(
+      _.iterator.toList) shouldBe shapes
+  }
+
+  test("a supplied union of the one subtype is read and written directly too") {
+    // These codecs of a field cannot take the generic path, so nothing around them may take it either.
+    given Decoder[Long] = new Decoder[Long] {
+      def decode(schema: Schema): Any => Long = fail("read on the generic path")
+      override def directReader(schema: Schema): DirectReader[Long] = _.readLong()
+    }
+    given Encoder[Long] = new Encoder[Long] {
+      def encode(schema: Schema): Long => AnyRef = fail("written on the generic path")
+      override def directWriter(schema: Schema): DirectWriter[Long] = (value, out) => out.writeLong(value)
+    }
+    val schema = Schema.createUnion(AvroSchema[Shape])
+    val bytes = Array[Byte](0, 14, 2, 'a')
+    val out = new ByteArrayOutputStream()
+    val encoder = EncoderFactory.get().directBinaryEncoder(out, null)
+    Encoder.derived[Shape].directWriter(schema).write(Circle(7L, "a"), encoder)
+    out.toByteArray shouldBe bytes
+    Decoder.derived[Shape].directReader(schema).read(DecoderFactory.get().binaryDecoder(bytes, null)) shouldBe Circle(7L, "a")
+  }
+
+  test("a union of the one subtype, and a custom decoder of it, have no projection") {
+    val schema = AvroSchema[Shape]
+    val writer = wider(schema)
+    def none(decoder: Decoder[Shape], written: Schema, read: Schema) =
+      DirectStreamReading.prepare(decoder, written, read) shouldBe null
+    none(Decoder[Shape], Schema.createUnion(writer), schema)
+    none(Decoder[Shape], Schema.createUnion(schema), schema)
+    none(Decoder[Shape], Schema.createUnion(writer), Schema.createUnion(schema))
+    // Avro resolves it, index and extra fields included.
+    val wide = Schema.createUnion(writer)
+    val bytes = Array[Byte](0) ++ binary(writer, record(writer, "id" -> 1L, "label" -> "a"))
+    for (reader <- List(schema, Schema.createUnion(schema)))
+      Using.resource(AvroInputStream.binary[Shape].from(bytes ++ bytes).build(wide, reader))(
+        _.iterator.toList) shouldBe List.fill(2)(Circle(1L, "a"))
+    val mapped = Decoder[Circle].map(identity)
+    val strict = Decoder[Circle].strict
+    for (custom <- List(mapped, strict)) {
+      given Decoder[Circle] = custom
+      none(Decoder.derived[Shape], writer, schema)
+    }
+    none(Decoder[Shape].strict, writer, schema)
+    none(new Decoder.Delegating(Decoder[Shape]) {}, writer, schema)
   }
 }
