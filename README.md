@@ -18,8 +18,12 @@ These updates may introduce breaking changes for projects using older Java or Sc
 Upgrading from 5.3.0? Check the [5.4.0 release notes](docs/RELEASE_NOTES_5.4.0.md)
 for changes to schema defaults, mapped fields, timestamps and buffer handling.
 
-For the **next 5.x release**, see the [codec migration guide](docs/codec-migration.md)
+Upgrading to 5.5.0 or later? See the [codec migration guide](docs/codec-migration.md)
 before changing union order, decimal scales or field defaults.
+
+Upgrading from **5.1.0 or earlier** with stored data? A sealed trait with one record subtype has
+another layout since 5.2.0, and old bytes can be misread without an error. See
+[how to read and keep the old layout](docs/codec-migration.md#upgrading-from-510-or-earlier).
 
 To integrate Avro4s Fork into your Scala project, add the following dependency to your build.sbt:
 
