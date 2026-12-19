@@ -18,6 +18,8 @@ object SingleSubtypeCodecTest {
   // Names that Avro does not allow as they are, and an annotation that the subtype inherits.
   @AvroNamespace("na-med.sp ace") sealed trait Inherited
   @AvroName("foo-bar") final case class InheritedOne(x: Int) extends Inherited
+  sealed trait Renamed
+  @AvroName("Other") final case class RenamedOne(x: Int) extends Renamed
   sealed trait Own
   @AvroNamespace("own.space") final case class OwnOne(x: Int) extends Own
   @AvroNamespace("") sealed trait NoNamespace
@@ -37,6 +39,7 @@ object SingleSubtypeCodecTest {
   sealed trait Checked
   final case class Positive(n: Int) extends Checked { require(n >= 0, "negative") }
   final case class CheckedBox(value: Checked = Positive(99), tail: Int)
+  final case class RenamedBox(value: Renamed = RenamedOne(1), tail: Int)
   final case class OtherNamespace(@AvroNamespace("other") value: Plain, tail: Int)
 
   /** The derivation of avro4s with a subclass of its record codecs. */
@@ -169,6 +172,20 @@ class SingleSubtypeCodecTest extends AnyFunSuite with StreamParity {
     intercept[org.apache.avro.AvroRuntimeException](Encoder[OtherNamespace].encode(schema)).getMessage should startWith("Not a record")
     // The record around it retries a failed field without its union, so it can read such data.
     DirectDecodeSupport.direct(Decoder[OtherNamespace], schema, Array[Byte](0, 6, 8)) shouldBe OtherNamespace(PlainOne(3), 4)
+  }
+
+  test("a default of a renamed subtype needs withEncoderDefaults, as the migration guide says") {
+    val one = Schema.createUnion(SchemaFor.derived[Renamed].schema)
+    def derive(using SchemaFor[Renamed]): Schema = AvroSchema[RenamedBox]
+    intercept[AvroTypeException](derive(using SchemaFor[Renamed](one))).getMessage should include("withEncoderDefaults")
+
+    val schema = derive(using SchemaFor[Renamed](one).withEncoderDefaults)
+    schema.getField("value").schema() shouldBe one
+    schema.getField("value").defaultVal() shouldBe java.util.Map.of("x", 1)
+    val value = RenamedBox(RenamedOne(3), 4)
+    val bytes = DirectDecodeSupport.write(Encoder[RenamedBox], schema, value)
+    bytes shouldBe Array[Byte](0, 6, 8)
+    DirectDecodeSupport.direct(Decoder[RenamedBox], schema, bytes) shouldBe value
   }
 
   // ---- failures ----

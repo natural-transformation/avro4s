@@ -287,6 +287,13 @@ class DirectProjectionTest extends AnyFunSuite with Matchers {
       DirectStreamReading.prepare(decoder, written, read) shouldBe null
     none(Decoder[Shape], Schema.createUnion(writer), schema)
     none(Decoder[Shape], Schema.createUnion(schema), schema)
+    none(Decoder[Shape], Schema.createUnion(writer), Schema.createUnion(schema))
+    // Avro resolves it, index and extra fields included.
+    val wide = Schema.createUnion(writer)
+    val bytes = Array[Byte](0) ++ binary(writer, record(writer, "id" -> 1L, "label" -> "a"))
+    for (reader <- List(schema, Schema.createUnion(schema)))
+      Using.resource(AvroInputStream.binary[Shape].from(bytes ++ bytes).build(wide, reader))(
+        _.iterator.toList) shouldBe List.fill(2)(Circle(1L, "a"))
     val mapped = Decoder[Circle].map(identity)
     val strict = Decoder[Circle].strict
     for (custom <- List(mapped, strict)) {
