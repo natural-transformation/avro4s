@@ -60,7 +60,8 @@ final case class Created(id: String, amount: Long) extends Event
 The leading `00` is the index of the only branch. Reading the old bytes with the
 current schema alone gives `Created("", 1L)` **without an error**, also with
 `.strict`. Inside a record, the next field is wrong as well. `Option[Event]` and
-`Either[A, Event]` are not affected: they have the same branches in both layouts.
+`Either[String, Event]` have the same branches in both layouts, but the derived
+encoders in 5.1.0 could not write values of these types.
 
 ### Reading the old data
 
@@ -72,20 +73,25 @@ collection around the event.
 | Binary | `build(old, current)` |
 | JSON | `build(old, current)`, from 5.4.0 |
 | Data file | `buildWithReaderSchema(current)` from 5.4.0, `build(old, current)` before |
-| Kafka, binary or JSON | `new GenericSerde[Event]().deserializerFor(old)`, from 5.5.0 |
+| Kafka, binary | `new GenericSerde[Event]().deserializerFor(old)`, from 5.5.0 |
+| Kafka, JSON | `new GenericSerde[Event](AvroFormat.Json).deserializerFor(old)`, from 5.5.0 |
 | A generic record, already read by Avro | `Decoder[Event].decode(current)`, or `FromRecord[Envelope](current)` for a record around it |
 
-The old schema on its own is not enough for every codec. Up to 5.5.0 the codecs of a
-top-level `Event`, `List[Event]` or `Map[String, Event]` reject it, and so does the
-header of a data file with such values. A field of a record is fine from 5.4.0.
+In 5.2.0 through 5.5.0 the derived codecs for a top-level `Event`, `List[Event]`
+or `Map[String, Event]` reject the old schema on its own, including when it comes
+from a data-file header. From 5.4.0, an enclosing record can read these fields
+with the old schema alone.
 
-In a Kafka adapter for 5.2.0 to 5.4.0, return `null` for a tombstone first. Then
-read the one message:
+In a Kafka adapter for 5.2.0 to 5.4.0, return `null` for a tombstone first.
+For a binary message, read one value with the writer schema.
 
 ```scala
+import scala.util.Using
+
 Using.resource(AvroInputStream.binary[Event].from(bytes).build(old, current))(_.iterator.next())
 ```
 
+For JSON in 5.4.0, use `AvroInputStream.json[Event]` in the same example.
 In 5.2.0 and 5.3.0 the JSON stream ignores the reader schema. Upgrade first, or
 read with Avro's own `GenericDatumReader` and decode the generic record.
 
@@ -161,13 +167,19 @@ strict codec **of the subtype**. `PinnedEvent` gives it the record, but the supp
 schema reaches it as the union, which it has to accept on its own. A custom encoder
 does not affect the derived decoder, and the other way round.
 
+If you pinned the union for a Cats `Validated` payload but wrote it as a bare
+record, check any nested enums against the source data. When the wire schema
+listed the symbols in a different order, 5.5.0 could write the wrong symbol.
+The corrected writer preserves the symbol. A reader cannot recover the
+intended value from those bytes alone.
+
 Both ways have these limits:
 
 * The branch must be the record of the subtype, with its full name. An
   `@AvroNamespace` on a **field** gives the record another name there, and writing
   fails. An old class name that is now an `@AvroAlias` does not match either.
   Keep a separate mapping for such data.
-* `EitherCodec.byName` needs a record and rejects a union. Use the derived schema there.
+* `EitherCodec.byName` rejects a union on either side. Use the bare record there.
 * Suppose a field has a default, and the subtype is generic or has an `@AvroName`. Then
   the schema of the record around it fails to derive. Add `.withEncoderDefaults` to
   the `SchemaFor` of the event, and check the exported default. It exists from 5.5.0,
@@ -181,11 +193,12 @@ Both ways have these limits:
 `case class Empty() extends Only` was one byte, `00`, in the union. The bare record
 has **no bytes at all**.
 
-* A raw stream of bare empty records has no end and no count. Reading the old bytes
-  `00 00` with the bare schema gives `Empty()` for ever. With the old schema as the
-  writer schema there are two records. Frame or count new raw streams yourself.
-* The Kafka serde returns `Empty()` for any message with the bare schema, also for an
-  index that was never valid. It cannot tell old messages from new ones.
+* A raw binary stream of bare empty records has zero bytes, so iteration ends
+  immediately. Frame or count these records yourself. Reading the old bytes
+  `00 00` with the bare schema yields `Empty()` indefinitely because the reader
+  consumes no bytes. With the old writer schema it reads exactly two records.
+* With the bare schema, the binary Kafka serde returns `Empty()` for any non-null
+  payload, including zero bytes or an invalid union index. A tombstone returns `null`.
 * A stream of bare empty records in JSON is empty text. Use a data file, which counts them.
 * Avro 1.12.2 can reject an array of bare empty records that is resolved to the
   union, even with the right writer schema. This is [AVRO-4361](array-promotion.md).

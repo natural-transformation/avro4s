@@ -127,6 +127,11 @@ private[cats] object ValidatedPayload {
             align(element(wire), expected)
           else throw new Avro4sConfigurationException(
             s"No matching branch for ${expected.getFullName} in Validated payload ${wire.getTypes}")
+        // A pinned one-branch union can be written as a bare record. Align its fields
+        // as for two records so nested enums use the Scala symbol order.
+        case (RECORD, UNION) if writing && expected.getTypes.size() == 1 =>
+          val branch = expected.getTypes.get(0)
+          if (branch.getType == RECORD) align(wire, branch) else wire
         case (_, UNION) if writing && wire.getType != NULL && optional(expected) =>
           Schema.createUnion(expected.getTypes.asScala.map { branch =>
             if (branch.getType == NULL) branch else align(wire, branch)

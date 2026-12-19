@@ -14,6 +14,10 @@ object SingleSubtypeValidatedTest {
   sealed trait Event
   final case class Created(id: String, amount: Long) extends Event
 
+  enum Size { case Small, Large }
+  sealed trait Action
+  final case class Resize(size: Size) extends Action
+
   private val record = SchemaFor.derived[Event].schema
   private val union = Schema.createUnion(record)
 
@@ -93,5 +97,24 @@ class SingleSubtypeValidatedTest extends AnyFunSuite with Matchers {
     given SchemaFor[Event] = SchemaFor[Event](union)
     AvroSchema[Validated[String, Event]].getTypes.get(1).getField("value").schema() shouldBe union
     checkAll
+  }
+
+  test("a nested enum keeps its symbol across both payload layouts when the wire order is reversed") {
+    type Result = Validated[String, Action]
+    val action = AvroSchema[Action]
+    val size = AvroSchema[Size]
+    val reversed = Schema.createEnum(size.getName, null, size.getNamespace, java.util.List.of("Large", "Small"))
+    val bare = Schema.createRecord(action.getFullName, null, null, false,
+      java.util.List.of(new Schema.Field("size", reversed)))
+    val wrapped = Schema.createUnion(bare)
+
+    for (schema <- List(action, Schema.createUnion(action))) withClue(s"derived $schema: ") {
+      given SchemaFor[Action] = SchemaFor[Action](schema)
+      val derived = AvroSchema[Result]
+      val encoder = Encoder[Result]
+      val decoder = Decoder[Result]
+      check(derived, encoder, decoder)(Resize(Size.Small), bare -> List(2), wrapped -> List(0, 2))
+      check(derived, encoder, decoder)(Resize(Size.Large), bare -> List(0), wrapped -> List(0, 0))
+    }
   }
 }

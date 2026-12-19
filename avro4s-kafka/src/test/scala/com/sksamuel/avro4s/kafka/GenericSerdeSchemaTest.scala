@@ -123,6 +123,16 @@ class GenericSerdeSchemaTest extends AnyFlatSpec with Matchers {
     serde.serialize("t", null) shouldBe null
   }
 
+  it should "read the JSON union wrapper of 5.1.0 and keep writing the bare record" in {
+    val serde = new GenericSerde[Action](AvroFormat.Json)
+    val old = Schema.createUnion(serde.schema)
+    val input = s"""{"${serde.schema.getFullName}":{"id":"a","amount":7}}""".getBytes("UTF-8")
+    val historical = serde.deserializerFor(old)
+    historical.deserialize("t", input) shouldBe created
+    historical.deserialize("t", null) shouldBe null
+    new String(serde.serialize("t", created), "UTF-8") shouldBe """{"id":"a","amount":7}"""
+  }
+
   it should "write the one-branch union of 5.1.0 when its schema is supplied" in {
     val bare = SchemaFor.derived[Action].schema
     given SchemaFor[Action] = SchemaFor[Action](Schema.createUnion(bare))
