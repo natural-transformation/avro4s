@@ -83,4 +83,15 @@ class SingleSubtypeValidatedTest extends AnyFunSuite with Matchers {
     AvroSchema[Validated[String, Event]].getTypes.get(1).getField("value").schema() shouldBe union
     checkAll
   }
+
+  test("the derived codecs write and read a payload in both layouts") {
+    AvroSchema[Validated[String, Event]].getTypes.get(1).getField("value").schema() shouldBe record
+    checkAll
+  }
+
+  test("the derived codecs do so too with the old layout as the derived schema") {
+    given SchemaFor[Event] = SchemaFor[Event](union)
+    AvroSchema[Validated[String, Event]].getTypes.get(1).getField("value").schema() shouldBe union
+    checkAll
+  }
 }

@@ -1,0 +1,35 @@
+// Prints what one version of avro4s reads in the files of some directories, with its derived codecs. See ../README.md.
+package com.sksamuel.avro4s.codecs
+
+import com.sksamuel.avro4s.*
+import com.sksamuel.avro4s.codecs.SingleSubtypeModel.*
+import org.apache.avro.Schema
+
+import java.nio.file.{Files, Path, Paths}
+import scala.util.{Failure, Success, Try}
+
+object ReadReleased {
+  private def read[T](directory: Path, name: String)(using schemaFor: SchemaFor[T], decoder: Decoder[T]): Unit = {
+    val schema = schemaFor.schema
+    def show(extension: String)(stream: Array[Byte] => AvroInputStream[T]): Unit = {
+      // A wrong schema can yield values for ever.
+      val values = Try(stream(Files.readAllBytes(directory.resolve(s"$name.$extension"))).iterator.take(4).toList)
+      println(s"${directory.getFileName}/$name.$extension: " + (values match {
+        case Success(values) => values.mkString("[", ", ", "]")
+        case Failure(error) => error.getClass.getName
+      }))
+    }
+    show("bin")(AvroInputStream.binary[T].from(_).build(schema, schema))
+    show("json")(AvroInputStream.json[T].from(_).build(schema, schema))
+    show("avro")(AvroInputStream.data[T].from(_).build)
+  }
+
+  def main(args: Array[String]): Unit = for (directory <- args.map(Paths.get(_))) {
+    read[Event](directory, "event")
+    read[List[Event]](directory, "list")
+    read[Map[String, Event]](directory, "map")
+    read[Envelope](directory, "envelope")
+    read[Batch](directory, "batch")
+    read[Only](directory, "only")
+  }
+}

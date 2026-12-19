@@ -1,6 +1,6 @@
 package com.sksamuel.avro4s
 
-import com.sksamuel.avro4s.decoders.RecordDecoder
+import com.sksamuel.avro4s.decoders.{RecordDecoder, SingleSubtypeDecoder}
 import org.apache.avro.{Schema, SystemLimitException}
 import org.apache.avro.generic.GenericData
 import org.apache.avro.io.{DatumReader, Decoder => AvroDecoder}
@@ -34,6 +34,7 @@ private[avro4s] object DirectStreamReading {
     else if ((writer eq reader) || writer == reader) decoder.directReader(reader)
     else decoder match {
       case record: RecordDecoder[?] => record.projectedReader(writer, reader).asInstanceOf[DirectReader[T]]
+      case single: SingleSubtypeDecoder[?] => single.projectedReader(writer, reader).asInstanceOf[DirectReader[T]]
       case _ => null
     }
 

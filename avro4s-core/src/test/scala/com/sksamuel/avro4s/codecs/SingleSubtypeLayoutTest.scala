@@ -3,9 +3,11 @@ package com.sksamuel.avro4s.codecs
 import com.sksamuel.avro4s.*
 import com.sksamuel.avro4s.codecs.SingleSubtypeLayouts.*
 import com.sksamuel.avro4s.codecs.SingleSubtypeModel.*
+import org.apache.avro.{AvroTypeException, Schema}
 import org.scalatest.funsuite.AnyFunSuite
 import org.scalatest.matchers.should.Matchers
 
+import java.io.EOFException
 import scala.jdk.CollectionConverters.*
 import scala.util.Try
 
@@ -79,11 +81,11 @@ class SingleSubtypeLayoutTest extends AnyFunSuite with Matchers {
     }
   }
 
-  test("inside a record, the writer schema alone is enough for the derived codecs") {
-    for (fixture <- fixtures.filter(f => Set("envelope", "batch")(f.name))) withClue(s"${fixture.name}: ") {
-      reads(fixture, default, written = Union, reader = Union)
-      readsHeaderOnly(fixture, default, Union)
-    }
+  // In 5.5.0 this worked inside a record only.
+  for (fixture <- fixtures) test(s"${fixture.name}: the derived codecs read either layout with the schema of 5.1.0") {
+    reads(fixture, default, written = Union, reader = Union)
+    reads(fixture, default, written = Bare, reader = Union)
+    readsHeaderOnly(fixture, default, Union)
   }
 
   // ---- the layout of 5.1.0 by choice ----
@@ -143,8 +145,8 @@ class SingleSubtypeLayoutTest extends AnyFunSuite with Matchers {
   test("some bytes are a valid value in both layouts") {
     final case class Count(number: Long, name: String)
     val record = AvroSchema[Count]
-    val union = org.apache.avro.Schema.createUnion(record)
-    def one(writer: org.apache.avro.Schema) =
+    val union = Schema.createUnion(record)
+    def one(writer: Schema) =
       read(source(AvroFormat.Binary, Decoder[Count], Array[Byte](0, 2, 0)).build(writer, record))
     one(union) shouldBe List(Count(1L, ""))
     one(record) shouldBe List(Count(0L, "\u0000"))
@@ -167,6 +169,33 @@ class SingleSubtypeLayoutTest extends AnyFunSuite with Matchers {
       read(source(AvroFormat.Data, only.decoder, file).buildWithReaderSchema(only.schema), limit = 3) shouldBe
         List(Empty(), Empty())
     }
+  }
+
+  test("a supplied union gives an empty record its byte back") {
+    val old = schemaOf(Union, "only")
+    val both = List(Empty(), Empty())
+    for ((format, extension) <- formats) withClue(s"$format: ") {
+      val data = write(format, only, old, both)
+      data.toSeq shouldBe bytes(s"$Union/only.$extension").toSeq
+      for (reader <- List(old, only.schema)) read(source(format, only.decoder, data).build(old, reader), limit = 3) shouldBe both
+    }
+    val file = write(AvroFormat.Data, only, old, both)
+    plain(file) shouldBe plain(bytes(s"$Union/only.avro"))
+    read(source(AvroFormat.Data, only.decoder, file).build, limit = 3) shouldBe both
+    for (index <- List[Byte](1, 2)) // -1 and 1
+      intercept[AvroTypeException](read(source(AvroFormat.Binary, only.decoder, Array[Byte](0, index)).build(old, old), limit = 3))
+  }
+
+  test("Avro 1.12.2 can refuse to resolve an array of bare empty records to the union, see AVRO-4361") {
+    val list = Typed.of[List[Only]]
+    val (bare, union) = (list.schema, Schema.createArray(schemaOf(Union, "only")))
+    def items(writer: Schema, reader: Schema): List[Only] =
+      read(source(AvroFormat.Binary, list.decoder, write(AvroFormat.Binary, list, writer, List(List(Empty(), Empty()))))
+        .build(writer, reader)).head
+    items(bare, bare) shouldBe List(Empty(), Empty())
+    items(union, bare) shouldBe List(Empty(), Empty())
+    items(union, union) shouldBe List(Empty(), Empty())
+    intercept[EOFException](items(bare, union)).getMessage should startWith("Collection claims 2 elements")
   }
 
   test("the bare schema yields an empty record for ever on the old bytes") {

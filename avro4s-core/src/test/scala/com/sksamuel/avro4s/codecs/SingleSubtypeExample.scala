@@ -9,7 +9,12 @@ import scala.util.Using
 // The examples of docs/codec-migration.md, "Upgrading from 5.1.0 or earlier". They are compiled
 // here, because a pull request that only changes documents runs no tests. Keep both the same.
 
-/** Pins the layout of 5.1.0 with the codecs of 5.2.0 to 5.5.0. */
+/** Supplies the layout of 5.1.0. The derived codecs accept it, so the schema is all it takes. */
+object UnionEvent {
+  given SchemaFor[Event] = SchemaFor[Event](Schema.createUnion(SchemaFor.derived[Event].schema))
+}
+
+/** Pins the layout of 5.1.0 with the codecs of 5.2.0 to 5.5.0, which do not accept it. */
 object PinnedEvent {
   private val record = SchemaFor.derived[Event].schema
   private val recordEncoder = Encoder.derived[Event]
@@ -33,7 +38,7 @@ object PinnedEvent {
 }
 
 object LegacyEventIO {
-  import PinnedEvent.given
+  import UnionEvent.given
 
   val schema = AvroSchema[Event]
   def output = AvroOutputStream.binary[Event]

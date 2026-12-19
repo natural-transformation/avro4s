@@ -17,7 +17,7 @@ trait MagnoliaDerivedDecoder extends AutoDerivation[Decoder] :
     DatatypeShape.of[T](ctx) match {
       case SealedTraitShape.TypeUnion =>
         ctx.subtypes match
-          case IArray(single) => single.typeclass.asInstanceOf[Decoder[T]]
+          case IArray(single) => SingleSubtypeDecoder(ctx, single)
           case _ => TypeUnions.decoder(ctx)
       case SealedTraitShape.Enum => SealedTraits.decoder(ctx)
     }

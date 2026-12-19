@@ -39,11 +39,14 @@ object SingleSubtypeLayouts {
   /** The derived codecs, without any choice of a layout. */
   val default: Layout = new Layout(using SchemaFor.derived, Encoder.derived, Decoder.derived)
 
+  /** The derived codecs with only the schema supplied. */
+  val supplied: Layout = { import UnionEvent.given; new Layout }
+
   /** The workaround of the migration guide for 5.2.0 to 5.5.0. */
   val workaround: Layout = { import PinnedEvent.given; new Layout }
 
   /** The layouts that put Event in a one-branch union, as 5.1.0 did. */
-  val unions: List[(String, Layout)] = List("the workaround" -> workaround)
+  val unions: List[(String, Layout)] = List("the supplied schema" -> supplied, "the workaround" -> workaround)
 
   val layouts: List[(String, Layout)] = ("the derived layout" -> default) :: unions
 

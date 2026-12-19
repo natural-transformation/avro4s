@@ -1,7 +1,7 @@
 package com.sksamuel.avro4s.kafka
 
 import com.sksamuel.avro4s.{AvroFormat, AvroName, AvroOutputStream, Decoder, Encoder, SchemaFor}
-import org.apache.avro.{Schema, SchemaBuilder}
+import org.apache.avro.{AvroTypeException, Schema, SchemaBuilder}
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
@@ -121,6 +121,27 @@ class GenericSerdeSchemaTest extends AnyFlatSpec with Matchers {
     // After first use as well.
     GenericSerdeStreamsTest.roundTrip(historical).deserialize("t", oldBytes) shouldBe created
     serde.serialize("t", null) shouldBe null
+  }
+
+  it should "write the one-branch union of 5.1.0 when its schema is supplied" in {
+    val bare = SchemaFor.derived[Action].schema
+    given SchemaFor[Action] = SchemaFor[Action](Schema.createUnion(bare))
+    val serde = new GenericSerde[Action]()
+    def check(serde: GenericSerde[Action]): Unit = {
+      serde.serialize("t", created) shouldBe oldBytes
+      serde.deserialize("t", oldBytes) shouldBe created
+      serde.deserializerFor(bare).deserialize("t", newBytes) shouldBe created
+      serde.deserialize("t", null) shouldBe null
+      intercept[AvroTypeException](serde.deserialize("t", newBytes))
+    }
+    check(GenericSerdeStreamsTest.roundTrip(serde))
+    check(serde)
+    // The prepared codecs are not part of the serialized serde.
+    check(GenericSerdeStreamsTest.roundTrip(serde))
+    for (format <- List(AvroFormat.Json, AvroFormat.Data)) {
+      val other = new GenericSerde[Action](format)
+      other.deserialize("t", other.serialize("t", created)) shouldBe created
+    }
   }
 
   it should "only notice a wrong index of a record without fields with the writer schema" in {

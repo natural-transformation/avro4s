@@ -274,6 +274,12 @@ class DirectProjectionTest extends AnyFunSuite with Matchers {
       _.iterator.toList) shouldBe shapes
   }
 
+  test("a supplied union of the one subtype is read and written directly too") {
+    val schema = Schema.createUnion(AvroSchema[Shape])
+    Decoder[Shape].directReader(schema).getClass should not be DirectReader.fallback(Decoder[Shape], schema).getClass
+    Encoder[Shape].directWriter(schema).getClass should not be new GenericFallbackWriter(Encoder[Shape], schema).getClass
+  }
+
   test("a union of the one subtype, and a custom decoder of it, have no projection") {
     val schema = AvroSchema[Shape]
     val writer = wider(schema)

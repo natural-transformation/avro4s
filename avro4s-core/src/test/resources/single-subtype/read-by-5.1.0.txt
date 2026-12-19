@@ -1,0 +1,36 @@
+5.1.0/event.bin: [Created(a,7), Created(,1)]
+5.1.0/event.json: [Created(a,7), Created(,1)]
+5.1.0/event.avro: [Created(a,7), Created(,1)]
+5.1.0/list.bin: [List(Created(a,7), Created(,1))]
+5.1.0/list.json: [List(Created(a,7), Created(,1))]
+5.1.0/list.avro: [List(Created(a,7), Created(,1))]
+5.1.0/map.bin: [Map(k -> Created(a,7))]
+5.1.0/map.json: [Map(k -> Created(a,7))]
+5.1.0/map.avro: [Map(k -> Created(a,7))]
+5.1.0/envelope.bin: [Envelope(Created(a,7),41), Envelope(Created(,1),42)]
+5.1.0/envelope.json: [Envelope(Created(a,7),41), Envelope(Created(,1),42)]
+5.1.0/envelope.avro: [Envelope(Created(a,7),41), Envelope(Created(,1),42)]
+5.1.0/batch.bin: [Batch(List(Created(a,7), Created(,1)),Map(k -> Created(a,7)),43)]
+5.1.0/batch.json: [Batch(List(Created(a,7), Created(,1)),Map(k -> Created(a,7)),43)]
+5.1.0/batch.avro: [Batch(List(Created(a,7), Created(,1)),Map(k -> Created(a,7)),43)]
+5.1.0/only.bin: [Empty(), Empty()]
+5.1.0/only.json: [Empty(), Empty()]
+5.1.0/only.avro: [Empty(), Empty()]
+5.5.0/event.bin: java.lang.ArrayIndexOutOfBoundsException
+5.5.0/event.json: []
+5.5.0/event.avro: java.lang.IllegalArgumentException
+5.5.0/list.bin: java.lang.ArrayIndexOutOfBoundsException
+5.5.0/list.json: []
+5.5.0/list.avro: java.lang.IllegalArgumentException
+5.5.0/map.bin: java.lang.ArrayIndexOutOfBoundsException
+5.5.0/map.json: []
+5.5.0/map.avro: java.lang.IllegalArgumentException
+5.5.0/envelope.bin: java.lang.ArrayIndexOutOfBoundsException
+5.5.0/envelope.json: []
+5.5.0/envelope.avro: java.lang.IllegalArgumentException
+5.5.0/batch.bin: java.lang.ArrayIndexOutOfBoundsException
+5.5.0/batch.json: []
+5.5.0/batch.avro: java.lang.IllegalArgumentException
+5.5.0/only.bin: []
+5.5.0/only.json: []
+5.5.0/only.avro: java.lang.IllegalArgumentException
