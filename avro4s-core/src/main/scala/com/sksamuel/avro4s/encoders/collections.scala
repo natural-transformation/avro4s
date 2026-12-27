@@ -54,7 +54,12 @@ trait CollectionEncoders:
 
     override def directWriter(schema: Schema): DirectWriter[Array[T]] = {
       require(schema.getType == Schema.Type.ARRAY)
-      new ArrayDirectWriter[T](encoder.directWriter(schema.getElementType))
+      val element = schema.getElementType
+      if ((encoder eq Encoder.FloatEncoder) && (tag eq ClassTag.Float) && element.getType == Schema.Type.FLOAT)
+        FloatArrayWriter.asInstanceOf[DirectWriter[Array[T]]]
+      else if ((encoder eq Encoder.DoubleEncoder) && (tag eq ClassTag.Double) && element.getType == Schema.Type.DOUBLE)
+        DoubleArrayWriter.asInstanceOf[DirectWriter[Array[T]]]
+      else new ArrayDirectWriter[T](encoder.directWriter(element))
     }
   }
 
