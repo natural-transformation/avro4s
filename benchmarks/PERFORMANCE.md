@@ -1,5 +1,14 @@
 # Scala codec performance
 
+## Floating-point arrays
+
+Binary streams and the Kafka serde now copy blocks of built-in `Array[Float]` and
+`Array[Double]` values in little-endian order. In a 64-record batch trial,
+binary round trips at 128, 1,024 and 4,096 elements reached 4.03× to 8.44×
+the original throughput. The [experiment report](results/floating-point-arrays/README.md)
+compares typed loops, whole-block copies and bounded reads, including small
+messages, the mixed-field `Order` control and the raw measurements.
+
 ## Direct binary codecs (December 2026)
 
 avro4s writes Scala values straight to Avro's binary encoder, and reads them straight from its decoder. Before, it
