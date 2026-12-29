@@ -113,6 +113,17 @@ class FloatingPointArrayTest extends AnyFunSuite with StreamParity {
     }
   }
 
+  test("the array terminator cannot invalidate a view whose payload exactly fills the buffer") {
+    def check[T](values: Array[T], width: Int, schema: Schema, encoder: Encoder[Array[T]]): Unit = {
+      // The one-byte count and the payload fit. Only the final zero forces growth.
+      val scratch = new ScratchEncoder(1 + values.length * width)
+      encoder.directWriter(schema).write(values, scratch)
+      scratch.toByteArray shouldBe genericBytes(encoder, schema, values)
+    }
+    check(Array.tabulate(31)(i => i + 0.5f), 4, floats, Encoder[Array[Float]])
+    check(Array.tabulate(31)(i => i - 0.5d), 8, doubles, Encoder[Array[Double]])
+  }
+
   test("small fields after a large array fit without copying its payload again") {
     val scratch = new ScratchEncoder(ScratchEncoder.InitialSize)
     val values = Array.tabulate(1024)(_.toFloat)
@@ -188,10 +199,14 @@ class FloatingPointArrayTest extends AnyFunSuite with StreamParity {
     check(Encoder[Array[Double]], Decoder[Array[Double]], doubles, doubleValues ++ doubleValues, doubleBits)
   }
 
-  test("a custom boxing function for a float still runs even with the standard branch type") {
-    val custom = new BoxEncoder[Float](v => Float.box(v.asInstanceOf[Float] + 1f), Schema.Type.FLOAT)
-    val bytes = checkBytes(arrayEncoder(custom), floats, Array.fill(32)(1f))
-    direct(Decoder[Array[Float]], floats, bytes) shouldBe Array.fill(32)(2f)
+  test("custom boxing functions still run with the standard float and double branch types") {
+    val customFloat = new BoxEncoder[Float](v => Float.box(v.asInstanceOf[Float] + 1f), Schema.Type.FLOAT)
+    val floatBytes = checkBytes(arrayEncoder(customFloat), floats, Array.fill(32)(1f))
+    direct(Decoder[Array[Float]], floats, floatBytes) shouldBe Array.fill(32)(2f)
+
+    val customDouble = new BoxEncoder[Double](v => Double.box(v.asInstanceOf[Double] + 1d), Schema.Type.DOUBLE)
+    val doubleBytes = checkBytes(arrayEncoder(customDouble), doubles, Array.fill(32)(1d))
+    direct(Decoder[Array[Double]], doubles, doubleBytes) shouldBe Array.fill(32)(2d)
   }
 
   test("custom float and double element codecs still transform every array element") {

@@ -168,8 +168,8 @@ private[avro4s] final class ScratchEncoder(initialSize: Int, deferWriterErrors: 
     if (needed > buf.length) {
       // Leave space for trailing fields so a single scalar needn't copy the entire array.
       // Never round down an oversized request. grownCapacity must still reject it.
-      val roomy = if (needed <= ScratchEncoder.MaxCapacity - ScratchEncoder.InitialSize)
-        needed + ScratchEncoder.InitialSize else needed
+      val roomy = if (needed <= ScratchEncoder.MaxCapacity - ScratchEncoder.ArrayHeadroom)
+        needed + ScratchEncoder.ArrayHeadroom else needed
       buf = java.util.Arrays.copyOf(buf, grownCapacity(buf.length, roomy))
     }
     val block = ByteBuffer.wrap(buf, pos, length.toInt).order(ByteOrder.LITTLE_ENDIAN)
@@ -354,6 +354,9 @@ private[avro4s] object ScratchEncoder {
     * of their own, and 5300 on the generic path. In return it is written faster.
     */
   val InitialSize: Int = 128
+
+  // Extra bytes on array growth for small fields that follow the payload.
+  private inline val ArrayHeadroom = 64
 
   // The largest array the JVM allocates. A record must fit into it.
   private inline val MaxCapacity = 2147483639 // Int.MaxValue - 8
