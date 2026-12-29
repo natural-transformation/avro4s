@@ -38,9 +38,16 @@ class ArrayDecoder[T: ClassTag](decoder: Decoder[T]) extends Decoder[Array[T]] :
   // Reads the elements straight into the result array. Other schemas fall back.
   // A user's subclass falls back too, because it may override decode.
   override def directReader(schema: Schema): DirectReader[Array[T]] =
-    if ((getClass eq classOf[ArrayDecoder[?]]) && DirectReader.isPlain(schema, Schema.Type.ARRAY))
-      new ArrayDirectReader[T](decoder.directReader(schema.getElementType), schema.getElementType)
-    else super.directReader(schema)
+    if ((getClass eq classOf[ArrayDecoder[?]]) && DirectReader.isPlain(schema, Schema.Type.ARRAY)) {
+      val element = schema.getElementType
+      val tag = summon[ClassTag[T]]
+      // Each built-in has a distinct class that survives Java serialization.
+      if ((decoder.getClass eq Decoder[Float].getClass) && (tag eq ClassTag.Float) && DirectReader.isPlain(element, Schema.Type.FLOAT))
+        FloatArrayReader.asInstanceOf[DirectReader[Array[T]]]
+      else if ((decoder.getClass eq Decoder[Double].getClass) && (tag eq ClassTag.Double) && DirectReader.isPlain(element, Schema.Type.DOUBLE))
+        DoubleArrayReader.asInstanceOf[DirectReader[Array[T]]]
+      else new ArrayDirectReader[T](decoder.directReader(element), element)
+    } else super.directReader(schema)
 
 trait CollectionDecoders:
   given[T: ClassTag](using decoder: Decoder[T]): Decoder[Array[T]] = ArrayDecoder[T](decoder)

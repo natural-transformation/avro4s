@@ -3,9 +3,10 @@ package com.sksamuel.avro4s.decoders
 import com.sksamuel.avro4s.{DirectDecodingFailure, DirectReader, GenericValueReader}
 import org.apache.avro.{Schema, SystemLimitException}
 import org.apache.avro.generic.GenericDatumReader
-import org.apache.avro.io.{Decoder => AvroDecoder}
+import org.apache.avro.io.{BinaryDecoder, Decoder => AvroDecoder}
 
 import java.io.EOFException
+import java.nio.{ByteBuffer, ByteOrder}
 import scala.collection.immutable.{ArraySeq, VectorBuilder}
 import scala.collection.mutable
 import scala.collection.mutable.{ArrayBuffer, ListBuffer}
@@ -85,28 +86,93 @@ private[avro4s] object DirectArrays {
                              minBytes: Int,
                              inline start: Long => Unit,
                              inline add: T => Unit): Unit = {
+    var failure: DirectDecodingFailure = null
+    readBlocks(in, minBytes, start, count => {
+      var i = 0L
+      while (i < count) {
+        if (failure == null) {
+          try add(element.read(in))
+          catch { case e: DirectDecodingFailure => failure = e }
+        } else unconverted.read(in)
+        i += 1
+      }
+    })
+    if (failure != null) throw failure
+  }
+
+  inline def readBlocks(in: AvroDecoder, minBytes: Int, inline start: Long => Unit,
+                        inline readBlock: Long => Unit): Unit = {
     // A scope per array, as in the fast reader, keeps the zero-byte element cap cumulative.
     SystemLimitException.beginCollectionAllocationScope()
     try {
-      var failure: DirectDecodingFailure = null
       var count = in.readArrayStart()
       checkBlock(in, minBytes, count)
       start(count)
       while (count > 0) {
-        var i = 0L
-        while (i < count) {
-          if (failure == null) {
-            try add(element.read(in))
-            catch { case e: DirectDecodingFailure => failure = e }
-          } else unconverted.read(in)
-          i += 1
-        }
+        readBlock(count)
         count = in.arrayNext()
         checkBlock(in, minBytes, count)
       }
-      if (failure != null) throw failure
     } finally SystemLimitException.endCollectionAllocationScope()
   }
+}
+
+// Only an ordinary BinaryDecoder can read consecutive values as raw bytes.
+// Other decoders (including validating decoders) need one call per item.
+private object FloatingPointArrays {
+  inline def read[T: ClassTag](in: AvroDecoder, width: Int, inline scalar: => T,
+                               inline copy: (ByteBuffer, Array[T], Int, Int) => Unit): Array[T] = {
+    val binary = in.getClass eq classOf[BinaryDecoder]
+    var chunk: Array[T] = null
+    var bytes: ByteBuffer = null
+    var builder: mutable.ArrayBuilder[T] = null
+    DirectArrays.readBlocks(in, width, _ => (), count => {
+      // checkBlock has verified the first block fits when Avro knows the remaining
+      // length. Fill its result in place, keeping the temporary byte buffer bounded.
+      val whole = chunk == null && binary && in.remainingBytes() >= 0
+      if (whole) chunk = new Array[T](count.toInt)
+      var left = count
+      while (left > 0) {
+        val n = GenericDatumReader.initialCollectionCapacity(left)
+        // A second block (or a second chunk on an unknown-length stream)
+        // needs a builder. Save the first values before reusing their array.
+        if (!whole && chunk != null && builder == null) {
+          builder = mutable.ArrayBuilder.make[T]
+          builder.addAll(chunk)
+        }
+        if (chunk == null || chunk.length < n) chunk = new Array[T](n)
+        val offset = if (whole) (count - left).toInt else 0
+        if (n >= 16 && binary) {
+          val length = n * width
+          if (bytes == null || bytes.capacity() < length)
+            bytes = ByteBuffer.allocate(length).order(ByteOrder.LITTLE_ENDIAN)
+          in.readFixed(bytes.array(), 0, length)
+          copy(bytes, chunk, offset, n)
+        } else {
+          var i = 0
+          while (i < n) {
+            chunk(offset + i) = scalar
+            i += 1
+          }
+        }
+        if (builder != null) builder.addAll(chunk, 0, n)
+        left -= n
+      }
+    })
+    if (builder != null) builder.result()
+    else if (chunk != null) chunk
+    else new Array[T](0)
+  }
+}
+
+private[decoders] object FloatArrayReader extends DirectReader[Array[Float]] {
+  override def read(in: AvroDecoder): Array[Float] =
+    FloatingPointArrays.read[Float](in, 4, in.readFloat(), (bytes, result, at, n) => bytes.asFloatBuffer().get(result, at, n))
+}
+
+private[decoders] object DoubleArrayReader extends DirectReader[Array[Double]] {
+  override def read(in: AvroDecoder): Array[Double] =
+    FloatingPointArrays.read[Double](in, 8, in.readDouble(), (bytes, result, at, n) => bytes.asDoubleBuffer().get(result, at, n))
 }
 
 /**

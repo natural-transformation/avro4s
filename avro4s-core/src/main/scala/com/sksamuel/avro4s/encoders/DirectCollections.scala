@@ -1,6 +1,6 @@
 package com.sksamuel.avro4s.encoders
 
-import com.sksamuel.avro4s.{DirectWriter, Encoder, GenericFallbackWriter, NamedDirectWriter}
+import com.sksamuel.avro4s.{DirectWriter, Encoder, GenericFallbackWriter, NamedDirectWriter, ScratchEncoder}
 import org.apache.avro.Schema
 import org.apache.avro.io.{Encoder => AvroEncoder}
 
@@ -45,20 +45,38 @@ private[avro4s] final class SeqDirectWriter[T, C <: Iterable[T]](element: Direct
   }
 }
 
-/** Writes an Array as an ARRAY, element by element, as the generic list of mapped elements. */
-private[avro4s] final class ArrayDirectWriter[T](element: DirectWriter[T]) extends NamedDirectWriter[Array[T]]("array") {
-  override def write(value: Array[T], out: AvroEncoder): Unit = {
-    val size = value.length
+private[encoders] object ArrayDirectWriter {
+  inline def writeArray(size: Int, out: AvroEncoder)(inline writeItem: Int => Unit): Unit = {
     out.writeArrayStart()
     out.setItemCount(size)
     var i = 0
     while (i < size) {
       out.startItem()
-      // Boxes elements of primitive arrays, as the generic Array.map does.
-      element.write(value(i), out)
+      writeItem(i)
       i += 1
     }
     out.writeArrayEnd()
+  }
+}
+
+/** Writes an Array as an ARRAY, element by element, as the generic list of mapped elements. */
+private[avro4s] final class ArrayDirectWriter[T](element: DirectWriter[T]) extends NamedDirectWriter[Array[T]]("array") {
+  override def write(value: Array[T], out: AvroEncoder): Unit =
+    // Boxes elements of primitive arrays, as the generic Array.map does.
+    ArrayDirectWriter.writeArray(value.length, out)(i => element.write(value(i), out))
+}
+
+private[encoders] object FloatArrayWriter extends NamedDirectWriter[Array[Float]]("array") {
+  override def write(value: Array[Float], out: AvroEncoder): Unit = out match {
+    case scratch: ScratchEncoder if value.length >= 8 => scratch.reserveArrayBlock(value.length, 4).asFloatBuffer().put(value)
+    case _ => ArrayDirectWriter.writeArray(value.length, out)(i => out.writeFloat(value(i)))
+  }
+}
+
+private[encoders] object DoubleArrayWriter extends NamedDirectWriter[Array[Double]]("array") {
+  override def write(value: Array[Double], out: AvroEncoder): Unit = out match {
+    case scratch: ScratchEncoder if value.length >= 8 => scratch.reserveArrayBlock(value.length, 8).asDoubleBuffer().put(value)
+    case _ => ArrayDirectWriter.writeArray(value.length, out)(i => out.writeDouble(value(i)))
   }
 }
 

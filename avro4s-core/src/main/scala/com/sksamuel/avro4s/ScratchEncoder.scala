@@ -5,7 +5,7 @@ import org.apache.avro.generic.{GenericDatumWriter, GenericFixed}
 import org.apache.avro.io.{BinaryData, Encoder => AvroEncoder}
 import org.apache.avro.util.Utf8
 
-import java.nio.ByteBuffer
+import java.nio.{ByteBuffer, ByteOrder}
 import java.nio.charset.StandardCharsets
 import java.util.Objects
 import scala.annotation.nowarn
@@ -156,6 +156,26 @@ private[avro4s] final class ScratchEncoder(initialSize: Int, deferWriterErrors: 
     val offset = pos
     pos += n
     offset
+  }
+
+  // Floats and doubles have no framing between items. Grow once for the
+  // whole block, including its terminating zero. Check the full size before
+  // narrowing to Int, just as for a record written one element at a time.
+  def reserveArrayBlock(count: Int, width: Int): ByteBuffer = {
+    setItemCount(count)
+    val length = count.toLong * width
+    val needed = pos + length + 1
+    if (needed > buf.length) {
+      // Leave space for trailing fields so a single scalar needn't copy the entire array.
+      // Never round down an oversized request. grownCapacity must still reject it.
+      val roomy = if (needed <= ScratchEncoder.MaxCapacity - ScratchEncoder.ArrayHeadroom)
+        needed + ScratchEncoder.ArrayHeadroom else needed
+      buf = java.util.Arrays.copyOf(buf, grownCapacity(buf.length, roomy))
+    }
+    val block = ByteBuffer.wrap(buf, pos, length.toInt).order(ByteOrder.LITTLE_ENDIAN)
+    pos += length.toInt
+    writeArrayEnd()
+    block
   }
 
   /**
@@ -334,6 +354,9 @@ private[avro4s] object ScratchEncoder {
     * of their own, and 5300 on the generic path. In return it is written faster.
     */
   val InitialSize: Int = 128
+
+  // Extra bytes on array growth for small fields that follow the payload.
+  private inline val ArrayHeadroom = 64
 
   // The largest array the JVM allocates. A record must fit into it.
   private inline val MaxCapacity = 2147483639 // Int.MaxValue - 8
