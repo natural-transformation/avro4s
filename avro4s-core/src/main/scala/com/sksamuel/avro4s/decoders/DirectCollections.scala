@@ -121,31 +121,37 @@ private[avro4s] object DirectArrays {
 // Other decoders (including validating decoders) need one call per item.
 private object FloatingPointArrays {
   inline def read[T: ClassTag](in: AvroDecoder, width: Int, inline scalar: => T,
-                               inline copy: (ByteBuffer, Array[T], Int) => Unit): Array[T] = {
+                               inline copy: (ByteBuffer, Array[T], Int, Int) => Unit): Array[T] = {
+    val binary = in.getClass eq classOf[BinaryDecoder]
     var chunk: Array[T] = null
     var bytes: ByteBuffer = null
     var builder: mutable.ArrayBuilder[T] = null
     DirectArrays.readBlocks(in, width, _ => (), count => {
+      // checkBlock has verified the first block fits when Avro knows the remaining
+      // length. Fill its result in place, keeping the temporary byte buffer bounded.
+      val whole = chunk == null && binary && in.remainingBytes() >= 0
+      if (whole) chunk = new Array[T](count.toInt)
       var left = count
       while (left > 0) {
-        // Bound both buffers even for an untrusted count on a stream of unknown length.
         val n = GenericDatumReader.initialCollectionCapacity(left)
-        // The first chunk is the result unless another chunk or block follows.
-        if (chunk != null && builder == null) {
+        // A second block (or a second chunk on an unknown-length stream)
+        // needs a builder. Save the first values before reusing their array.
+        if (!whole && chunk != null && builder == null) {
           builder = mutable.ArrayBuilder.make[T]
           builder.addAll(chunk)
         }
         if (chunk == null || chunk.length < n) chunk = new Array[T](n)
-        if (n >= 16 && (in.getClass eq classOf[BinaryDecoder])) {
+        val offset = if (whole) (count - left).toInt else 0
+        if (n >= 16 && binary) {
           val length = n * width
           if (bytes == null || bytes.capacity() < length)
             bytes = ByteBuffer.allocate(length).order(ByteOrder.LITTLE_ENDIAN)
           in.readFixed(bytes.array(), 0, length)
-          copy(bytes, chunk, n)
+          copy(bytes, chunk, offset, n)
         } else {
           var i = 0
           while (i < n) {
-            chunk(i) = scalar
+            chunk(offset + i) = scalar
             i += 1
           }
         }
@@ -161,12 +167,12 @@ private object FloatingPointArrays {
 
 private[decoders] object FloatArrayReader extends DirectReader[Array[Float]] {
   override def read(in: AvroDecoder): Array[Float] =
-    FloatingPointArrays.read[Float](in, 4, in.readFloat(), (bytes, result, n) => bytes.asFloatBuffer().get(result, 0, n))
+    FloatingPointArrays.read[Float](in, 4, in.readFloat(), (bytes, result, at, n) => bytes.asFloatBuffer().get(result, at, n))
 }
 
 private[decoders] object DoubleArrayReader extends DirectReader[Array[Double]] {
   override def read(in: AvroDecoder): Array[Double] =
-    FloatingPointArrays.read[Double](in, 8, in.readDouble(), (bytes, result, n) => bytes.asDoubleBuffer().get(result, 0, n))
+    FloatingPointArrays.read[Double](in, 8, in.readDouble(), (bytes, result, at, n) => bytes.asDoubleBuffer().get(result, at, n))
 }
 
 /**

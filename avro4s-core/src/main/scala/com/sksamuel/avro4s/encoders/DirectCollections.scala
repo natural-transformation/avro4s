@@ -62,6 +62,7 @@ private[encoders] object ArrayDirectWriter {
 /** Writes an Array as an ARRAY, element by element, as the generic list of mapped elements. */
 private[avro4s] final class ArrayDirectWriter[T](element: DirectWriter[T]) extends NamedDirectWriter[Array[T]]("array") {
   override def write(value: Array[T], out: AvroEncoder): Unit =
+    // Boxes elements of primitive arrays, as the generic Array.map does.
     ArrayDirectWriter.writeArray(value.length, out)(i => element.write(value(i), out))
 }
 

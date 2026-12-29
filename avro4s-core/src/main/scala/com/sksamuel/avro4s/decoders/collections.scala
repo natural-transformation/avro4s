@@ -41,9 +41,10 @@ class ArrayDecoder[T: ClassTag](decoder: Decoder[T]) extends Decoder[Array[T]] :
     if ((getClass eq classOf[ArrayDecoder[?]]) && DirectReader.isPlain(schema, Schema.Type.ARRAY)) {
       val element = schema.getElementType
       val tag = summon[ClassTag[T]]
-      if ((decoder eq Decoder[Float]) && (tag eq ClassTag.Float) && DirectReader.isPlain(element, Schema.Type.FLOAT))
+      // Each built-in has a distinct class that survives Java serialization.
+      if ((decoder.getClass eq Decoder[Float].getClass) && (tag eq ClassTag.Float) && DirectReader.isPlain(element, Schema.Type.FLOAT))
         FloatArrayReader.asInstanceOf[DirectReader[Array[T]]]
-      else if ((decoder eq Decoder[Double]) && (tag eq ClassTag.Double) && DirectReader.isPlain(element, Schema.Type.DOUBLE))
+      else if ((decoder.getClass eq Decoder[Double].getClass) && (tag eq ClassTag.Double) && DirectReader.isPlain(element, Schema.Type.DOUBLE))
         DoubleArrayReader.asInstanceOf[DirectReader[Array[T]]]
       else new ArrayDirectReader[T](decoder.directReader(element), element)
     } else super.directReader(schema)

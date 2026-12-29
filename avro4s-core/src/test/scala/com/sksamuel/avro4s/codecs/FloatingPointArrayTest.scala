@@ -2,11 +2,13 @@ package com.sksamuel.avro4s.codecs
 
 import com.sksamuel.avro4s.*
 import com.sksamuel.avro4s.decoders.ArrayDecoder
+import com.sksamuel.avro4s.encoders.BoxEncoder
 import org.apache.avro.Schema
 import org.apache.avro.io.{DecoderFactory, Encoder as AvroEncoder}
 import org.scalatest.funsuite.AnyFunSuite
 
 import java.io.{ByteArrayInputStream, EOFException}
+import java.lang.management.ManagementFactory
 import scala.reflect.ClassTag
 
 object FloatingPointArrayTest {
@@ -24,7 +26,7 @@ class FloatingPointArrayTest extends AnyFunSuite with StreamParity {
   private val doubleValues = Array(0L, 0x8000000000000000L, 1L, 0x000fffffffffffffL,
     0x7fefffffffffffffL, 0x7ff0000000000000L, 0xfff0000000000000L,
     0x7ff8123456789abcL, 0xfff8abcdef012345L, 0x7ff0123456789abcL).map(java.lang.Double.longBitsToDouble)
-  private val sizes = List(0, 1, 7, 8, 15, 16, 17, 63, 64, 127, 128, 1023, 1024, 1025, 65537)
+  private val sizes = List(0, 1, 7, 8, 15, 16, 17, 63, 64, 127, 128, 1023, 1024, 1025, 1536, 3072, 65537)
 
   private def checkBytes[T](encoder: Encoder[T], schema: Schema, value: T): Array[Byte] = {
     val expected = genericBytes(encoder, schema, value)
@@ -38,9 +40,10 @@ class FloatingPointArrayTest extends AnyFunSuite with StreamParity {
     val expectedBits = expected.iterator.map(bits).toList
     generic(decoder, schema, bytes).iterator.map(bits).toList shouldBe expectedBits
     direct(decoder, schema, bytes).iterator.map(bits).toList shouldBe expectedBits
-    // Stream-backed decoders refill their buffer; array-backed ones expose their remaining size.
+    // Avro knows the length of an exact ByteArrayInputStream. A subclass hides it, as a socket does.
     val in = new DecoderFactory().configureDecoderBufferSize(32)
-      .binaryDecoder(new ByteArrayInputStream(bytes), null)
+      .binaryDecoder(new ByteArrayInputStream(bytes) {}, null)
+    in.remainingBytes() shouldBe -1
     DirectStreamReading.read(decoder.directReader(schema), in).iterator.map(bits).toList shouldBe expectedBits
     in.isEnd shouldBe true
   }
@@ -82,6 +85,44 @@ class FloatingPointArrayTest extends AnyFunSuite with StreamParity {
     intercept[Avro4sEncodingException](new ScratchEncoder(16).reserveArrayBlock(1 << 29, 8))
     val oversized = rawBytes { out => out.writeLong(1L << 61); out.writeLong(0) }
     intercept[UnsupportedOperationException](direct(Decoder[Array[Double]], doubles, oversized))
+  }
+
+  test("a huge count on a truncated stream of unknown length fails without allocating the claimed array") {
+    val bytes = rawBytes { out => out.writeLong(10_000_000); out.writeFloat(1f) }
+    val in = DecoderFactory.get().binaryDecoder(new ByteArrayInputStream(bytes) {}, null)
+    in.remainingBytes() shouldBe -1
+    val reader = Decoder[Array[Float]].directReader(floats)
+    val threads = ManagementFactory.getThreadMXBean.asInstanceOf[com.sun.management.ThreadMXBean]
+    assume(threads.isThreadAllocatedMemorySupported && threads.isThreadAllocatedMemoryEnabled)
+    val before = threads.getCurrentThreadAllocatedBytes
+    intercept[EOFException](DirectStreamReading.read(reader, in))
+    threads.getCurrentThreadAllocatedBytes - before should be < 10_000_000L
+  }
+
+  test("bulk blocks can grow or shrink after a first block spanning several chunks") {
+    for (first <- List(20, 1025, 1536)) {
+      val values = Array.tabulate(first + 60)(_.toFloat)
+      val bytes = rawBytes { out =>
+        for (block <- List(values.take(first), values.drop(first))) {
+          out.writeLong(block.length)
+          block.foreach(out.writeFloat(_))
+        }
+        out.writeLong(0)
+      }
+      checkBits(Decoder[Array[Float]], floats, bytes, values, floatBits)
+    }
+  }
+
+  test("small fields after a large array fit without copying its payload again") {
+    val scratch = new ScratchEncoder(ScratchEncoder.InitialSize)
+    val values = Array.tabulate(1024)(_.toFloat)
+    Encoder[Array[Float]].directWriter(floats).write(values, scratch)
+    val buffer = scratch.array
+    scratch.writeLong(Long.MaxValue)
+    scratch.writeBoolean(true)
+    scratch.array should be theSameInstanceAs buffer
+    scratch.toByteArray shouldBe (genericBytes(Encoder[Array[Float]], floats, values) ++
+      rawBytes { out => out.writeLong(Long.MaxValue); out.writeBoolean(true) })
   }
 
   test("a validating decoder receives individual items, including in a block large enough for bulk reads") {
@@ -131,6 +172,26 @@ class FloatingPointArrayTest extends AnyFunSuite with StreamParity {
   private def arrayEncoder[T: ClassTag](element: Encoder[T]): Encoder[Array[T]] = {
     given Encoder[T] = element
     Encoder[Array[T]]
+  }
+
+  test("restoring array codecs through Java serialization preserves the specialized reader and writer") {
+    import DirectDecodeParityTest.roundTrip
+    def check[T](encoder: Encoder[Array[T]], decoder: Decoder[Array[T]], schema: Schema,
+                 values: Array[T], bits: T => Long): Unit = {
+      val restoredEncoder = roundTrip(encoder)
+      val restoredDecoder = roundTrip(decoder)
+      restoredEncoder.directWriter(schema).getClass shouldBe encoder.directWriter(schema).getClass
+      restoredDecoder.directReader(schema).getClass shouldBe decoder.directReader(schema).getClass
+      checkBits(restoredDecoder, schema, checkBytes(restoredEncoder, schema, values), values, bits)
+    }
+    check(Encoder[Array[Float]], Decoder[Array[Float]], floats, floatValues ++ floatValues, floatBits)
+    check(Encoder[Array[Double]], Decoder[Array[Double]], doubles, doubleValues ++ doubleValues, doubleBits)
+  }
+
+  test("a custom boxing function for a float still runs even with the standard branch type") {
+    val custom = new BoxEncoder[Float](v => Float.box(v.asInstanceOf[Float] + 1f), Schema.Type.FLOAT)
+    val bytes = checkBytes(arrayEncoder(custom), floats, Array.fill(32)(1f))
+    direct(Decoder[Array[Float]], floats, bytes) shouldBe Array.fill(32)(2f)
   }
 
   test("custom float and double element codecs still transform every array element") {

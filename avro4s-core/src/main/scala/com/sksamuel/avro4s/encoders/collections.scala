@@ -55,9 +55,12 @@ trait CollectionEncoders:
     override def directWriter(schema: Schema): DirectWriter[Array[T]] = {
       require(schema.getType == Schema.Type.ARRAY)
       val element = schema.getElementType
-      if ((encoder eq Encoder.FloatEncoder) && (tag eq ClassTag.Float) && element.getType == Schema.Type.FLOAT)
+      // Java serialization copies the BoxEncoder, but preserves its singleton boxing
+      // function. A different function can transform values even for the same branch.
+      val box = if (encoder.isInstanceOf[BoxEncoder[?]]) encoder.encode(element) else null
+      if ((box eq PrimitiveBoxes.FloatBox) && (tag eq ClassTag.Float) && element.getType == Schema.Type.FLOAT)
         FloatArrayWriter.asInstanceOf[DirectWriter[Array[T]]]
-      else if ((encoder eq Encoder.DoubleEncoder) && (tag eq ClassTag.Double) && element.getType == Schema.Type.DOUBLE)
+      else if ((box eq PrimitiveBoxes.DoubleBox) && (tag eq ClassTag.Double) && element.getType == Schema.Type.DOUBLE)
         DoubleArrayWriter.asInstanceOf[DirectWriter[Array[T]]]
       else new ArrayDirectWriter[T](encoder.directWriter(element))
     }

@@ -165,7 +165,13 @@ private[avro4s] final class ScratchEncoder(initialSize: Int, deferWriterErrors: 
     setItemCount(count)
     val length = count.toLong * width
     val needed = pos + length + 1
-    if (needed > buf.length) buf = java.util.Arrays.copyOf(buf, grownCapacity(buf.length, needed))
+    if (needed > buf.length) {
+      // Leave space for trailing fields so a single scalar needn't copy the entire array.
+      // Never round down an oversized request. grownCapacity must still reject it.
+      val roomy = if (needed <= ScratchEncoder.MaxCapacity - ScratchEncoder.InitialSize)
+        needed + ScratchEncoder.InitialSize else needed
+      buf = java.util.Arrays.copyOf(buf, grownCapacity(buf.length, roomy))
+    }
     val block = ByteBuffer.wrap(buf, pos, length.toInt).order(ByteOrder.LITTLE_ENDIAN)
     pos += length.toInt
     writeArrayEnd()
