@@ -10,8 +10,9 @@ throughput** for binary round trips at the three larger sizes (128, 1,024
 and 4,096) in both run orders. Kafka
 serialization and deserialization each exceeded 3× at these sizes.
 Eight-element inputs improved less. The control showed no consistent
-change beyond 5%. The [review comparison](#review-comparison) measures
-the subsequent changes against that implementation.
+change beyond 5%. The [review comparison](#review-comparison) covers large
+reads and restored codecs. The [writer comparison](#space-for-trailing-fields)
+explains the final choice of 64 spare bytes.
 
 ## What changed
 
@@ -24,8 +25,9 @@ keep their existing paths. The wire format is unchanged.
 
 * **Writes.** A scratch encoder reserves the payload and the final zero together.
   At eight or more elements a little-endian typed buffer copies the array
-  into that space. When the buffer grows, the revised writer leaves room for
-  small trailing fields. Smaller arrays and other Avro encoders use typed loops
+  into that space. When the array forces growth, the writer requests 64 extra
+  bytes for trailing fields if the record limit allows it. The initial buffer
+  is still 128 bytes. Smaller arrays and other Avro encoders use typed loops
   with the normal per-item calls.
 * **Reads.** Only Avro's plain binary decoder reads contiguous bytes. Below
   16 elements, or with another decoder, the reader calls `readFloat` or
@@ -135,15 +137,49 @@ ratio for each run order. Each allocation column spans the two JVM medians.
   The byte buffer still holds at most 1,024 elements. A stream with an
   unknown remaining size still allocates in chunks.
 * **Trailing fields.** The `tail` fixture adds a timestamp and a boolean
-  after the array. Reserving 128 extra bytes on growth avoids copying the
-  whole array for these fields. This cost 128 bytes when the array came
-  last. Allocation improved consistently for `tail`, but timing changed
-  direction. Writes of 1,536 doubles with the array last were 5–7% slower.
+  after the array. The first revision reserved 128 extra bytes on growth
+  to avoid copying the payload again for those fields. The two timings
+  disagreed, while allocation nearly halved in both runs. Follow-up review
+  measurements found a consistent benefit for `tail` in 11 paired runs,
+  but slower writes when 1,024 floats or 1,536 doubles ended the record.
+  That prompted the comparison below.
 * **Java serialization.** Saving a fresh `GenericSerde` (`restored`) did
   not reproduce the slowdown. Using it once before saving it (`primed`)
   did. The revised checks recognize restored built-in codecs while preserving
   custom boxing functions. Only Kafka uses the restored serde in these cases.
   The binary round trip uses the original codecs as a control.
+
+## Space for trailing fields
+
+The [writer trial](headroom.csv.gz) compares the original bounded writer
+(`b2a9b620`, no extra room), the first revision (`d518549c`, 128 bytes)
+and the final writer (`22013491`, 64 bytes). Each input ran in six
+fresh JVMs, first in that order and then in reverse. The only production
+change between the last two versions is the amount of spare room requested
+when an array grows the buffer. The zero-byte version also predates the
+reader and serialization changes, so this comparison focuses on Kafka
+writes with fresh serdes.
+
+Each cell below gives the two median times in ns per Kafka write, with the
+forward run first. The ratio compares the final writer with the 128-byte
+version. A value above 1 means higher throughput with 64 bytes.
+
+| Input | No extra room | 128 bytes | 64 bytes | 64 vs 128 |
+| --- | ---: | ---: | ---: | ---: |
+| 1,024 floats, array last | 317.8 / 318.6 | 347.4 / 353.6 | 317.3 / 321.1 | 1.09× / 1.10× |
+| 1,536 doubles, array last | 1,051.9 / 1,006.7 | 1,075.2 / 1,102.4 | 998.5 / 1,001.2 | 1.08× / 1.10× |
+| 1,024 floats, two trailing fields | 478.4 / 492.6 | 278.4 / 284.1 | 278.5 / 296.6 | 1.00× / 0.96× |
+| 1,024 doubles, array last | 739.2 / 723.4 | 719.2 / 695.9 | 713.5 / 685.1 | 1.01× / 1.02× |
+| 1,536 floats, array last | 500.9 / 493.1 | 502.6 / 508.7 | 500.3 / 500.5 | 1.00× / 1.02× |
+
+We kept 64 bytes. It recovered the throughput lost on the first two
+array-last inputs and saved 64 bytes per write against 128 bytes for all
+four array-last inputs. With the timestamp and boolean after the array,
+64 bytes delivered 1.72× and 1.66× the throughput of no extra room and
+reduced allocation from 16,712 to 8,552 bytes. The 128-byte version was
+up to 4% faster on that input. Larger trailing fields can still force a
+second copy, particularly when they need between 65 and 128 bytes.
+The best setting may vary with the hardware and record layout.
 
 ## Method and limitations
 
@@ -175,7 +211,7 @@ confidence intervals or performance on another host.
 
 ## Reproduce
 
-From the candidate checkout, regenerate the tables from the three archived
+From the candidate checkout, regenerate the tables from the four archived
 logs, or run the comparison again with a fresh scratch directory. To try
 the [typed loops](loops.patch.gz) or [whole-block copy](bulk.patch.gz)
 again, apply the corresponding decompressed patch to a fresh export of
@@ -185,11 +221,12 @@ again, apply the corresponding decompressed patch to a fresh export of
 report=benchmarks/results/floating-point-arrays
 nix develop .#java21 --command python3 "$report/compare.py"
 work=$(mktemp -d)
-mkdir "$work/before" "$work/bounded" "$work/revised"
+mkdir "$work/before" "$work/bounded" "$work/revised" "$work/final"
 git archive 2cbc6461e0a9543f79d80294137d9d1b7844f92d | tar -x -C "$work/before"
 git archive b2a9b620025244d088ad5f8ea03f97cd077bf246 | tar -x -C "$work/bounded"
 git archive d518549c831de0c5c6900a04fc1f4b71738c923e | tar -x -C "$work/revised"
-for side in before bounded revised; do
+git archive 22013491abb387d5fefaa842166cf07c22f75e8e | tar -x -C "$work/final"
+for side in before bounded revised final; do
   cp "$report/BatchTrial.scala" "$work/$side/benchmarks/src/main/scala/benchmarks/performance/"
   nix develop .#java21 --command bash -ec '
     cd "$1"
@@ -213,7 +250,11 @@ nix develop .#java21 --command bash -ec '
   for shape in float-1024 tail-1024 restored-1024 float-1536 double-1536 float-4096 double-4096 primed-1024; do
     measure "$shape" bounded revised revised bounded
   done > review.csv
+  for shape in float-1024 double-1536 tail-1024 double-1024 float-1536; do
+    measure "$shape" bounded revised final final revised bounded
+  done > headroom.csv
 ' bash "$work"
 nix develop .#java21 --command python3 "$report/compare.py" "$work/confirm.csv"
 nix develop .#java21 --command python3 "$report/compare.py" "$work/review.csv" --review
+nix develop .#java21 --command python3 "$report/compare.py" "$work/headroom.csv" --headroom
 ```

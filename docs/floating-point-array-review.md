@@ -4,7 +4,8 @@ The main question is whether avro4s can copy primitive arrays in bulk while
 producing exactly the bytes and values that Avro would produce. Start with
 the [regression tests](../avro4s-core/src/test/scala/com/sksamuel/avro4s/codecs/FloatingPointArrayTest.scala),
 then follow one array through the writer and reader. Commit `d396efc7`
-introduced the optimized codecs and `d518549c` addresses the first review.
+introduced the optimized codecs, `d518549c` addressed the first review and
+`22013491` adjusted spare capacity and added boundary coverage.
 
 ## Trace a record across the boundaries
 
@@ -16,8 +17,9 @@ offset mistakes that a single array at the start of a stream can hide.
    and [`ArrayDecoder.directReader`](../avro4s-core/src/main/scala/com/sksamuel/avro4s/decoders/collections.scala).
    Verify the primitive `ClassTag` and element schema before each cast.
    Java serialization copies codec instances. The writer checks the built-in
-   boxing function and the reader checks the exact decoder class. A custom
-   function, mapped codec or logical conversion must still run.
+   boxing function and the reader checks the exact decoder class. Both
+   float and double tests use a custom function with the standard branch
+   type. Check that the transformation still runs.
 2. **Check framing and ownership.** The [array writers](../avro4s-core/src/main/scala/com/sksamuel/avro4s/encoders/DirectCollections.scala)
    use bulk writes only with `ScratchEncoder` and at least eight elements.
    In [`reserveArrayBlock`](../avro4s-core/src/main/scala/com/sksamuel/avro4s/ScratchEncoder.scala),
@@ -26,6 +28,9 @@ offset mistakes that a single array at the start of a stream can hide.
    floats. The count, final zero and space reserved for trailing fields
    must lie outside the typed view. When null weights cause the second
    write to fail, the first and third records must remain intact.
+   In the exact-fit test, the count and payload fill the buffer. The writer
+   must reserve the final zero before creating the view, or the view can
+   point at the old buffer after growth.
 3. **Check both input paths.** In [`FloatingPointArrays.read`](../avro4s-core/src/main/scala/com/sksamuel/avro4s/decoders/DirectCollections.scala),
    a known length lets the plain binary decoder fill the first block in
    place after `checkBlock` verifies the byte count. The last float lands
@@ -59,13 +64,13 @@ record buffer still scale with the data.
 | Binary round trips of 64 records | The initial bounded version reached 4.03×–8.44× baseline throughput at 128, 1,024 or 4,096 elements. |
 | Eight elements and the mixed `Order` control | Small arrays fell short of 2× in most comparisons. The control changed by about 5% or less. |
 | Kafka messages with 1,024 floats | The first baseline was slow for both operations. The repeat measured 10.81× for writes and 7.75× for reads. |
-| Review changes | Compare allocation with the array last and with two trailing fields. Check serialization before and after the first message. |
+| Review changes | Compare the [three spare capacity settings](../benchmarks/results/floating-point-arrays/README.md#space-for-trailing-fields) with the array last and with two trailing fields. Check serialization before and after the first message. |
 | Single-message latency | The reviewer ran the [JMH fixture](../benchmarks/src/main/scala/benchmarks/performance/FloatingPointArrayBenchmarks.scala) separately. The archived results measure batches. |
 
 ## Verify from the repository root
 
 ```sh
-git diff 2cbc6461 d518549c -- avro4s-core/src/main
+git diff 2cbc6461 22013491 -- avro4s-core/src/main
 nix develop .#java21 --command sbt 'avro4s-core/testOnly com.sksamuel.avro4s.codecs.FloatingPointArrayTest'
 nix develop .#java21 --command sbt test 'benchmarks/test' 'benchmarks/Jmh/compile'
 nix develop .#java21 --command python3 scripts/verify-java-target.py
@@ -73,6 +78,6 @@ nix develop .#java21 --command python3 benchmarks/results/floating-point-arrays/
 ```
 
 The last command checks the archived runs and prints 24 exploratory rows,
-27 confirmation rows and 24 review rows. For fresh timings, follow the
+27 confirmation rows, 24 review rows and 15 spare capacity rows. For fresh timings, follow the
 [reproduction instructions](../benchmarks/results/floating-point-arrays/README.md#reproduce)
 on a quiet host.
