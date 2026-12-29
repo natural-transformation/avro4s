@@ -5,11 +5,13 @@ an array. Each record has a long ID and either an `Array[Float]` (embedding)
 or an `Array[Double]` (samples). The control is the existing mixed-field
 [`Order` batch](../../src/main/scala/benchmarks/performance/StreamBenchmarks.scala).
 
-**Binary round trips reached 4.03× to 8.44× baseline throughput** at the
-three larger sizes (128, 1,024 and 4,096) in both run orders. Kafka
+**The first bounded implementation reached 4.03× to 8.44× baseline
+throughput** for binary round trips at the three larger sizes (128, 1,024
+and 4,096) in both run orders. Kafka
 serialization and deserialization each exceeded 3× at these sizes.
 Eight-element inputs improved less. The control showed no consistent
-change beyond 5%. These results apply to the measured array workloads.
+change beyond 5%. The [review comparison](#review-comparison) measures
+the subsequent changes against that implementation.
 
 ## What changed
 
@@ -22,16 +24,18 @@ keep their existing paths. The wire format is unchanged.
 
 * **Writes.** A scratch encoder reserves the payload and the final zero together.
   At eight or more elements a little-endian typed buffer copies the array
-  into that space. Smaller arrays and other Avro encoders use typed loops
+  into that space. When the buffer grows, the revised writer leaves room for
+  small trailing fields. Smaller arrays and other Avro encoders use typed loops
   with the normal per-item calls.
 * **Reads.** Only Avro's plain binary decoder reads contiguous bytes. Below
   16 elements, or with another decoder, the reader calls `readFloat` or
   `readDouble` for each value. The temporary byte buffer is local to one
   array and bounded by Avro's initial collection capacity, 1,024 elements
-  in 1.12.2 (4 or 8 KiB). The first chunk is the result unless more data
-  follows. Larger arrays and multiple blocks reuse chunk storage and copy
-  completed chunks into a builder. Every block still goes through Avro's
-  count checks and the existing minimum-byte check.
+  in 1.12.2 (4 or 8 KiB). With a known input length, the revised reader
+  fills an exactly sized first block after checking that its bytes fit.
+  On unknown-length streams it grows the result as data arrives. Further
+  blocks use a builder. Every block still goes through Avro's count checks
+  and the existing minimum-byte check.
 
 ## Experiments
 
@@ -56,14 +60,17 @@ Allocation is in bytes/record in the same version order.
    count fit Avro's initial capacity. Reading eight floats cost 160 extra
    bytes and 13.3 ns compared with the typed loop. The temporary also grew
    with the full payload for large array-backed inputs. Discarded this version.
-3. **Bounded copies with scalar handling for small arrays.** The retained
+3. **Bounded copies with scalar handling for small arrays.** The first bounded
    version caps temporary buffers and keeps the fast copy for large messages.
    The sizes 8 and 128 informed the cutoffs. The exact crossover depends
    on the JVM and hardware.
 
 ## Confirmation
 
-Each [confirmation run](confirm.csv.gz) measured the original, the bounded
+The [confirmation runs](confirm.csv.gz) used `2cbc6461` and `d396efc7`.
+The array was always the last field in the measured array records, so
+these writes avoided the cost of growing the buffer for subsequent fields.
+Each comparison measured the original, the bounded
 version, the bounded version again and the original again, in four fresh
 JVMs per input. The table shows both comparisons in that order. Throughput
 ratio is original time divided by bounded time, so 2× means 100% more records
@@ -86,13 +93,57 @@ and 12,569 or 12,681 bytes with bounded copies. For doubles those figures
 were 66,218 and 25,034 or 25,058. Bounded copies cost more on large reads
 than the exploratory whole-block version. For example, at 4,096 doubles
 the builder and chunks used about 74 KB per Kafka read versus 66 KB in
-that experiment and 156 KB originally.
+that experiment and 156 KB originally. For 4,096 floats the bounded Kafka
+read took 1,962–2,011 ns versus 1,429 ns for the whole-block experiment
+(about 1.4× as long). For doubles it took 3,690–3,789 ns versus 2,464 ns
+(about 1.5× as long). These measurements came from separate runs.
 
-The first 1,024-float Kafka write baseline was unusually slow (8,649 ns
-versus 3,453 ns on repeat and 3,429 ns in exploration). Treat the 26.96×
-ratio as an outlier. The control's Kafka read changed direction between runs.
+The first 1,024-float Kafka baseline was unusually slow in both directions.
+Writes took 8,649 ns versus 3,453 ns on repeat, and reads took 4,827 ns
+versus 3,158 ns. Treat both 26.96× and 11.87× as outliers. The repeat
+measured 10.81× for writes and 7.75× for reads. The control's Kafka read
+changed direction between runs.
 The [comparison script](compare.py) prints all per-JVM medians, including
 allocations and both directions, from the raw windows.
+
+## Review comparison
+
+The [review runs](review.csv.gz) compare the first bounded codecs
+(`b2a9b620`, same production sources as `d396efc7`) with `d518549c`.
+Each input ran in four fresh JVMs in the order bounded, revised, revised,
+bounded. The input values, per-record units and timing method match the
+confirmation runs. Host load varied substantially, so the allocation
+counts are more useful than small timing differences.
+
+The table gives median bytes allocated per Kafka message and the throughput
+ratio for each run order. Each allocation column spans the two JVM medians.
+
+| Input | Operation | Bounded B/record | Revised B/record | Throughput ratios |
+| --- | --- | ---: | ---: | ---: |
+| 1,536 floats | Read | 27,104–27,120 | 10,624–10,648 | 2.55× / 2.61× |
+| 1,536 doubles | Read | 53,728–53,744 | 20,888–20,912 | 2.46× / 2.55× |
+| 4,096 floats | Read | 37,344 | 20,888–20,904 | 1.69× / 1.73× |
+| 4,096 doubles | Read | 74,224 | 41,384–41,392 | 1.86× / 1.40× |
+| 1,024 floats, array last | Write | 8,456 | 8,584 | 0.96× / 1.30× |
+| 1,024 floats, two trailing fields | Write | 16,712 | 8,616–8,640 | 4.25× / 0.76× |
+| 1,024 floats, restored before first use | Write | 8,456 | 8,584 | 0.99× / 0.98× |
+| 1,024 floats, restored after first use | Write | 36,944 | 8,584 | 8.93× / 9.25× |
+| 1,024 floats, restored after first use | Read | 20,840 | 8,600–8,616 | 7.24× / 7.39× |
+
+* **Known input length.** Filling the first block directly removed the
+  intermediate builder for single-block messages above 1,024 elements.
+  The byte buffer still holds at most 1,024 elements. A stream with an
+  unknown remaining size still allocates in chunks.
+* **Trailing fields.** The `tail` fixture adds a timestamp and a boolean
+  after the array. Reserving 128 extra bytes on growth avoids copying the
+  whole array for these fields. This cost 128 bytes when the array came
+  last. Allocation improved consistently for `tail`, but timing changed
+  direction. Writes of 1,536 doubles with the array last were 5–7% slower.
+* **Java serialization.** Saving a fresh `GenericSerde` (`restored`) did
+  not reproduce the slowdown. Using it once before saving it (`primed`)
+  did. The revised checks recognize restored built-in codecs while preserving
+  custom boxing functions. Only Kafka uses the restored serde in these cases.
+  The binary round trip uses the original codecs as a control.
 
 ## Method and limitations
 
@@ -101,8 +152,10 @@ shell with Temurin 21.0.13+9, Scala 3.3.9 and Avro 1.12.2. The host was an
 Apple M4 Max with 16 cores and 128 GiB on macOS 27.2.1. Other jobs shared the
 machine. Three attempts to launch the new [single-message JMH fixture](../../src/main/scala/benchmarks/performance/FloatingPointArrayBenchmarks.scala)
 stopped at the shared JMH lock, including one after waiting for the previous
-holder. They produced no scores. All reported measurements come from a
-separate batch workload using the public APIs and JDK timers.
+holder. They produced no scores. The reviewer later ran that fixture with
+one fork per version and reported gains from 128 elements up. The archived
+tables here all come from the separate batch workload using the public APIs
+and JDK timers. They do not measure data file throughput.
 
 Each JVM uses a 512 MiB fixed heap, one worker and 64 distinct records from
 a fixed seed. Setup checks every decoded record and verifies that the
@@ -122,21 +175,21 @@ confidence intervals or performance on another host.
 
 ## Reproduce
 
-From the candidate checkout, regenerate the tables from the two archived
+From the candidate checkout, regenerate the tables from the three archived
 logs, or run the comparison again with a fresh scratch directory. To try
 the [typed loops](loops.patch.gz) or [whole-block copy](bulk.patch.gz)
 again, apply the corresponding decompressed patch to a fresh export of
-`2cbc6461` in place of copying the final sources. Each patch is independent.
+`2cbc6461` in place of the bounded version. Each patch is independent.
 
 ```sh
 report=benchmarks/results/floating-point-arrays
 nix develop .#java21 --command python3 "$report/compare.py"
 work=$(mktemp -d)
-mkdir "$work/before" "$work/bounded"
+mkdir "$work/before" "$work/bounded" "$work/revised"
 git archive 2cbc6461e0a9543f79d80294137d9d1b7844f92d | tar -x -C "$work/before"
-git archive 2cbc6461e0a9543f79d80294137d9d1b7844f92d | tar -x -C "$work/bounded"
-cp -R avro4s-core/src/main/. "$work/bounded/avro4s-core/src/main/"
-for side in before bounded; do
+git archive b2a9b620025244d088ad5f8ea03f97cd077bf246 | tar -x -C "$work/bounded"
+git archive d518549c831de0c5c6900a04fc1f4b71738c923e | tar -x -C "$work/revised"
+for side in before bounded revised; do
   cp "$report/BatchTrial.scala" "$work/$side/benchmarks/src/main/scala/benchmarks/performance/"
   nix develop .#java21 --command bash -ec '
     cd "$1"
@@ -145,13 +198,22 @@ for side in before bounded; do
 done
 nix develop .#java21 --command bash -ec '
   cd "$1"
-  for shape in float-1024 double-1024 float-8 double-8 float-128 double-128 float-4096 double-4096 order-0; do
-    for side in before bounded bounded before; do
+  measure() {
+    local shape="$1" side cpfile
+    shift
+    for side in "$@"; do
       cpfile="$side/benchmarks/target/streams/compile/fullClasspath/_global/streams/export"
       echo "trial,$side,$shape"
       java -Xms512m -Xmx512m -cp "$(cat "$cpfile")" benchmarks.performance.BatchTrial "${shape%-*}" "${shape#*-}"
     done
+  }
+  for shape in float-1024 double-1024 float-8 double-8 float-128 double-128 float-4096 double-4096 order-0; do
+    measure "$shape" before bounded bounded before
   done > confirm.csv
+  for shape in float-1024 tail-1024 restored-1024 float-1536 double-1536 float-4096 double-4096 primed-1024; do
+    measure "$shape" bounded revised revised bounded
+  done > review.csv
 ' bash "$work"
 nix develop .#java21 --command python3 "$report/compare.py" "$work/confirm.csv"
+nix develop .#java21 --command python3 "$report/compare.py" "$work/review.csv" --review
 ```

@@ -2,12 +2,13 @@
 
 ## Floating-point arrays
 
-Binary streams and the Kafka serde now copy blocks of built-in `Array[Float]` and
-`Array[Double]` values in little-endian order. In a 64-record batch trial,
-binary round trips at 128, 1,024 and 4,096 elements reached 4.03× to 8.44×
-the original throughput. The [experiment report](results/floating-point-arrays/README.md)
-compares typed loops, whole-block copies and bounded reads, including small
-messages, the mixed-field `Order` control and the raw measurements.
+Binary streams, Avro data files and the Kafka serde can copy blocks of built-in
+`Array[Float]` and `Array[Double]` values in little-endian order. In the initial
+64-record batch trial, binary round trips at 128, 1,024 and 4,096 elements
+reached 4.03× to 8.44× the original throughput. The
+[experiment report](results/floating-point-arrays/README.md) includes the raw
+measurements, discarded approaches and a separate comparison of the review
+changes for large arrays, trailing fields and Java serialization.
 
 ## Direct binary codecs (December 2026)
 

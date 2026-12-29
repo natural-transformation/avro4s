@@ -2,13 +2,14 @@ package benchmarks.performance
 
 import com.sksamuel.avro4s.*
 import com.sksamuel.avro4s.kafka.GenericSerde
-import java.io.ByteArrayOutputStream
+import java.io.{ByteArrayInputStream, ByteArrayOutputStream, ObjectInputStream, ObjectOutputStream}
 import java.lang.management.ManagementFactory
 import java.util.zip.CRC32
 
 /** Standalone end-to-end trial. Each operation processes all 64 distinct records. */
 object BatchTrial {
   case class Embedding(id: Long, values: Array[Float])
+  case class WithTail(id: Long, values: Array[Float], timestamp: Long, active: Boolean)
   case class Samples(id: Long, values: Array[Double])
 
   private val allocations = ManagementFactory.getThreadMXBean.asInstanceOf[com.sun.management.ThreadMXBean]
@@ -18,9 +19,13 @@ object BatchTrial {
     val size = args(1).toInt
     val random = new scala.util.Random(7)
     args(0) match {
-      case "float" =>
+      case "float" | "restored" | "primed" =>
         run(Array.tabulate(64)(i => Embedding(123456789L + i, Array.fill(size)(random.nextFloat() - 0.5f))),
-          (a, b) => a.id == b.id && a.values.sameElements(b.values))
+          (a, b) => a.id == b.id && a.values.sameElements(b.values), serdeMode = args(0))
+      case "tail" =>
+        run(Array.tabulate(64)(i => WithTail(123456789L + i, Array.fill(size)(random.nextFloat() - 0.5f),
+          1700000000000L + i, i % 2 == 0)), (a, b) => a.id == b.id && a.values.sameElements(b.values) &&
+          a.timestamp == b.timestamp && a.active == b.active)
       case "double" =>
         run(Array.tabulate(64)(i => Samples(987654321L + i, Array.fill(size)(random.nextGaussian()))),
           (a, b) => a.id == b.id && a.values.sameElements(b.values))
@@ -30,8 +35,22 @@ object BatchTrial {
     }
   }
 
-  private def run[T >: Null <: AnyRef : SchemaFor : Encoder : Decoder](records: Array[T], equal: (T, T) => Boolean): Unit = {
-    val serde = new GenericSerde[T]()
+  private def run[T >: Null <: AnyRef : SchemaFor : Encoder : Decoder](records: Array[T], equal: (T, T) => Boolean,
+                                                                      serdeMode: String = "fresh"): Unit = {
+    val original = new GenericSerde[T]()
+    // Only the Kafka measurements use the restored serde. The binary stream is a control.
+    val serde = if (serdeMode == "restored" || serdeMode == "primed") {
+      if (serdeMode == "primed") {
+        val first = original.serialize("trial", records.head)
+        require(equal(records.head, original.deserialize("trial", first)))
+      }
+      val saved = new ByteArrayOutputStream()
+      val out = new ObjectOutputStream(saved)
+      out.writeObject(original)
+      out.close()
+      val in = new ObjectInputStream(new ByteArrayInputStream(saved.toByteArray))
+      try in.readObject().asInstanceOf[GenericSerde[T]] finally in.close()
+    } else original
     val schema = serde.schema
     val output = new ByteArrayOutputStream()
     def write(): Array[Byte] = {
